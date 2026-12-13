@@ -4,6 +4,7 @@ import {
   Crosshair, DoorOpen, Eye, Footprints, MousePointer2, SlidersHorizontal, Snowflake, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import type { GuestLibrary } from './catalog'
+import { FocusButton } from './ShelfFocus'
 import { locationName } from './nook'
 import type { ZoneName } from './scene/layout'
 import type { explore } from './exploration'
@@ -108,6 +109,10 @@ function Room({ library, demo, close }: ExploreProps & { close: (failed: boolean
     <div className="tools">
       <button onClick={() => close(false)}><ArrowLeft size={18} />{demo ? 'Demo library' : 'Organizer'}</button>
       {ready && !locked && <>
+        <FocusButton library={library} selected={copy} onPause={paused => {
+          showSettings(false)
+          engine.current?.pause(paused)
+        }} />
         <button className="mouse" onClick={async () => {
           canvas.current!.focus()
           try {

@@ -1,8 +1,8 @@
 .nook-heading { flex-wrap: wrap; }
 .nook-heading .enter { width: auto; min-height: 44px; padding-inline: 18px; margin-left: auto; }
-.nook-heading > [role=alert] { width: 100%; }
+.nook-actions > [role=alert] { width: 100%; }
 @media (max-width: 520px) {
-  .nook-heading > span { order: 1; flex-basis: 100%; }
+  .nook-heading > span { order: 1; }
 }
 body:has(.explore[open]) { overflow: hidden; }
 .explore {

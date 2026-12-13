@@ -1,0 +1,168 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import {
+  ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Library, RotateCcw, RotateCw, X, ZoomIn, ZoomOut,
+} from 'lucide-react'
+import type { CompletedBook, GuestLibrary } from './catalog'
+import { locationName, occupant, shelves, type Placement } from './nook'
+import './focus.css'
+
+type Props = { library: GuestLibrary, selected?: Placement, onPause?: (paused: boolean) => void }
+
+export function FocusButton({ library, selected, onPause }: Props) {
+  const [open, setOpen] = useState(false)
+  function toggle(value: boolean) {
+    onPause?.(value)
+    setOpen(value)
+  }
+  return <>
+    <button className="focus-trigger" onClick={() => toggle(true)}>
+      <Library size={18} aria-hidden />Focus shelf
+    </button>
+    {open && createPortal(<ShelfFocus library={library} selected={selected} exit={() => toggle(false)} />, document.body)}
+  </>
+}
+
+function Zoom({ value, step, set }: { value: number, step: number, set: (n: number) => void }) {
+  return <div className="book-zoom">
+    <button aria-label="Zoom out" disabled={!value} onClick={() => set(value - 1)}><ZoomOut /></button>
+    <output aria-label="Zoom">{100 + value * step}%</output>
+    <button aria-label="Zoom in" disabled={value === 2} onClick={() => set(value + 1)}><ZoomIn /></button>
+  </div>
+}
+
+function ShelfFocus({ library, selected, exit }: Props & { exit: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const spine = useRef<HTMLButtonElement>(null)
+  const returnButton = useRef<HTMLButtonElement>(null)
+  const [shelf, setShelf] = useState(selected?.shelf ?? library.placements[0]?.shelf ?? 1)
+  const [zoom, setZoom] = useState(0)
+  const [inspecting, inspect] = useState(false)
+  const copies = shelves[shelf - 1].map(position => occupant(library.placements, position))
+  const filled = copies.filter((copy): copy is Placement => !!copy)
+  const [index, setIndex] = useState(() => selected ? filled.indexOf(selected) : 0)
+  const active = filled[index]
+  const book = library.books.find(b => b.id === active?.bookId)
+
+  useLayoutEffect(() => {
+    const modal = dialog.current!
+    modal.showModal()
+    return () => modal.close()
+  }, [])
+
+  useLayoutEffect(() => {
+    if (inspecting) returnButton.current?.focus()
+    else spine.current?.focus({ preventScroll: true })
+  }, [inspecting])
+
+  useLayoutEffect(() => {
+    if (!inspecting) spine.current?.scrollIntoView({ inline: 'center', block: 'nearest' })
+  }, [active, zoom, inspecting])
+
+  function browse(direction: number) {
+    setShelf(shelf + direction)
+    setIndex(0)
+  }
+
+  return <dialog ref={dialog} className="shelf-focus" aria-label={inspecting ? 'Inspect book' : 'Shelf Focus'}
+    onCancel={event => {
+      event.preventDefault()
+      event.stopPropagation()
+      if (inspecting) inspect(false)
+      else exit()
+    }}>
+    <div className="focus-bar">
+      {inspecting ? <button ref={returnButton} onClick={() => inspect(false)}><ArrowLeft />Return book</button>
+        : <h2>Shelf Focus</h2>}
+      <button onClick={exit} aria-label="Exit Shelf Focus"><X /></button>
+    </div>
+    <div className="browse" hidden={inspecting}>
+      <div className="shelf-nav">
+        <button aria-label="Previous shelf" disabled={shelf === 1} onClick={() => browse(-1)}><ChevronUp /></button>
+        <strong aria-live="polite">Shelf {shelf} of {shelves.length}</strong>
+        <button aria-label="Next shelf" disabled={shelf === shelves.length} onClick={() => browse(1)}><ChevronDown /></button>
+        <Zoom value={zoom} set={setZoom} step={50} />
+      </div>
+      <div className="shelf-window" key={shelf} role="group" aria-label={'Shelf ' + shelf}>
+        <div className="walnut" data-zoom={zoom}>
+          {copies.map((copy, slot) => {
+            const volume = library.books.find(b => b.id === copy?.bookId)
+            if (!copy || !volume) return <span key={slot} />
+            return <button className="binding" key={copy.copyId}
+              aria-label={`Inspect ${volume.title} by ${volume.author} · ${locationName(copy)}`}
+              aria-current={active === copy || undefined}
+              ref={active === copy ? spine : null}
+              onFocus={event => {
+                // A pointer needs the spine to stay under it until click.
+                if (event.currentTarget.matches(':focus-visible')) setIndex(filled.indexOf(copy))
+              }}
+              onClick={() => { setIndex(filled.indexOf(copy)); inspect(true) }}
+              data-binding={parseInt(copy.bookId[0], 16) % 3}>
+              <bdi>{volume.title}</bdi>
+            </button>
+          })}
+        </div>
+      </div>
+      <div className="browse-caption">
+        {book && active ? <>
+          <button aria-label="Previous book" disabled={index === 0} onClick={() => setIndex(index - 1)}><ChevronLeft /></button>
+          <button className="pull" onClick={() => inspect(true)} aria-live="polite">
+            <span><bdi>{book.title}</bdi> · <bdi>{book.author}</bdi><small>{locationName(active)} · Inspect</small></span>
+          </button>
+          <button aria-label="Next book" disabled={index === filled.length - 1} onClick={() => setIndex(index + 1)}><ChevronRight /></button>
+        </> : <p role="status">This shelf is empty.</p>}
+      </div>
+    </div>
+    {inspecting && active && book && <Inspect book={book} copy={active} />}
+  </dialog>
+}
+
+function Inspect({ book, copy }: { book: CompletedBook, copy: Placement }) {
+  const [yaw, turn] = useState(20)
+  const [pitch, tilt] = useState(-8)
+  const [zoom, setZoom] = useState(0)
+  const drag = useRef<{ x: number, y: number } | null>(null)
+  function rotate(x: number, y: number) {
+    turn(angle => angle + x)
+    tilt(angle => Math.min(90, Math.max(-90, angle + y)))
+  }
+
+  const scale = 1 + zoom / 4
+  return <div className="inspect">
+    <div className="turntable" role="img" aria-label={`${book.title} rotated ${Math.round(yaw)}°, tilted ${Math.round(pitch)}°`}
+      onPointerDown={e => {
+        if (!e.isPrimary || e.button !== 0) return
+        e.currentTarget.setPointerCapture(e.pointerId)
+        drag.current = { x: e.clientX, y: e.clientY }
+      }}
+      onLostPointerCapture={() => { drag.current = null }}
+      onPointerMove={e => {
+        if (!drag.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return
+        rotate((e.clientX - drag.current.x) * .8, (drag.current.y - e.clientY) * .6)
+        drag.current = { x: e.clientX, y: e.clientY }
+      }}>
+      <div className="volume" aria-hidden style={{
+        transform: `rotateX(${pitch}deg) rotateY(${yaw}deg) scale3d(${scale}, ${scale}, ${scale})`,
+      }} data-binding={parseInt(book.id[0], 16) % 3}>
+        <div className="cover front"><bdi>{book.title}</bdi><span>❧</span><bdi>{book.author}</bdi></div>
+        <div className="cover back"><span>❧</span></div>
+        <div className="binding"><bdi>{book.title}</bdi></div>
+        <div className="pages" /><div className="head" /><div className="tail" />
+      </div>
+    </div>
+    <div className="book-details">
+      <div className="metadata">
+        <p>{locationName(copy)}</p>
+        <h2 dir="auto">{book.title}</h2>
+        <p dir="auto">{book.author}</p>
+      </div>
+      <div className="rotate">
+        <button aria-label="Rotate left" onClick={() => rotate(-45, 0)}><RotateCcw /></button>
+        <button aria-label="Tilt up" onClick={() => rotate(0, 20)}><ChevronUp /></button>
+        <button aria-label="Tilt down" onClick={() => rotate(0, -20)}><ChevronDown /></button>
+        <button aria-label="Rotate right" onClick={() => rotate(45, 0)}><RotateCw /></button>
+      </div>
+      <Zoom value={zoom} set={setZoom} step={25} />
+    </div>
+  </div>
+}

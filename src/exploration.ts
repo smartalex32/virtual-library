@@ -41,6 +41,7 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
   const ray = new THREE.Raycaster()
   const abort = new AbortController()
   const options = { signal: abort.signal }
+  let paused = false
   let frame = 0
   let previous = 0
   let position = zones.Entrance
@@ -250,16 +251,26 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
     pointer = undefined
     joystick = { forward: 0, right: 0 }
   }, options)
-  document.addEventListener('visibilitychange', () => {
+  function schedule() {
     cancelAnimationFrame(frame)
     previous = 0
-    if (!document.hidden) frame = requestAnimationFrame(animate)
-  }, options)
+    if (!paused && !document.hidden) frame = requestAnimationFrame(animate)
+  }
+  document.addEventListener('visibilitychange', schedule, options)
   canvas.addEventListener('webglcontextlost', events.failed, options)
   observer.observe(canvas)
   frame = requestAnimationFrame(animate)
   return {
     dispose, travel, look, face,
+    pause(value: boolean) {
+      paused = value
+      // A trip interrupted by Shelf Focus must not resume behind the reader.
+      path = []
+      keys.clear()
+      pointer = undefined
+      joystick = { forward: 0, right: 0 }
+      schedule()
+    },
     magnify(enabled: boolean) {
       camera.zoom = enabled ? 2 : 1
       camera.updateProjectionMatrix()
