@@ -12,7 +12,9 @@ import './explore.css'
 const stops = { Entrance: DoorOpen, Armchair, Window: Snowflake, Bookcase: BookOpen }
 const names = Object.keys(stops) as ZoneName[]
 
-export function Explore({ library }: { library: GuestLibrary }) {
+type ExploreProps = { library: GuestLibrary, demo?: boolean }
+
+export function Explore({ library, demo }: ExploreProps) {
   const [open, setOpen] = useState(false)
   const [failure, setFailure] = useState(false)
   const close = useCallback((failed: boolean) => { setOpen(false); setFailure(failed) }, [])
@@ -21,11 +23,11 @@ export function Explore({ library }: { library: GuestLibrary }) {
       <Footprints size={18} aria-hidden />Explore
     </button>
     {failure && <div role="alert">3D unavailable. You can still use the organizer or try Explore again.</div>}
-    {open && <Room library={library} close={close} />}
+    {open && <Room library={library} demo={demo} close={close} />}
   </>
 }
 
-function Room({ library, close }: { library: GuestLibrary, close: (failed: boolean) => void }) {
+function Room({ library, demo, close }: ExploreProps & { close: (failed: boolean) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const engine = useRef<ReturnType<typeof explore> | null>(null)
@@ -95,7 +97,7 @@ function Room({ library, close }: { library: GuestLibrary, close: (failed: boole
     engine.current?.steer((r.top + r.height / 2 - e.clientY) / 40, (e.clientX - r.left - r.width / 2) / 40)
   }
 
-  return <dialog ref={dialog} className="explore" aria-label="Explore Reading Nook"
+  return <dialog ref={dialog} className="explore" aria-label={demo ? 'Explore demo library' : 'Explore Reading Nook'}
     onCancel={e => {
       e.preventDefault()
       if (locked) document.exitPointerLock()
@@ -104,7 +106,7 @@ function Room({ library, close }: { library: GuestLibrary, close: (failed: boole
     }}>
     <canvas ref={canvas} inert={!ready} tabIndex={0} aria-label="Reading Nook view" aria-describedby="movement-help" />
     <div className="tools">
-      <button onClick={() => close(false)}><ArrowLeft size={18} />Organizer</button>
+      <button onClick={() => close(false)}><ArrowLeft size={18} />{demo ? 'Demo library' : 'Organizer'}</button>
       {ready && !locked && <>
         <button className="mouse" onClick={async () => {
           canvas.current!.focus()

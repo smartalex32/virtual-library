@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BookOpen, BookPlus, Check, HardDrive, UserRound } from 'lucide-react'
+import { ArrowLeft, Compass, BookOpen, BookPlus, Check, HardDrive, UserRound } from 'lucide-react'
 import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/lora'
 import { addCompletedBook, openLibrary, type CompletedBook, type GuestLibrary } from './catalog'
+import { Demonstration } from './Demonstration'
 import { ReadingNook } from './ReadingNook'
 import { locationName, shelves } from './nook'
 import './style.css'
@@ -103,6 +104,7 @@ function Collection({ library, onSelect }: {
 }
 
 function Library() {
+  const [demo, setDemo] = useState(false)
   const [library, setLibrary] = useState<GuestLibrary>()
   const [selected, setSelected] = useState<CompletedBook>()
   const trigger = useRef<HTMLButtonElement | null>(null)
@@ -112,46 +114,57 @@ function Library() {
     openLibrary().then(setLibrary, () => setUnavailable(true))
   }, [])
 
+  const exitLabel = !library ? 'Back to my library' : library.books.length ? 'Resume my library' : 'Start my library'
+
   return (
     <>
       <header>
         <div className="wrap">
           <span className="brand"><BookOpen size={30} aria-hidden="true" />Virtual Library</span>
-          <span className="guest"><UserRound size={17} aria-hidden="true" />Guest</span>
+          {!demo && <span className="guest"><UserRound size={17} aria-hidden="true" />Guest</span>}
         </div>
       </header>
       <main className="wrap">
-        <h1>My library</h1>
-        <p className="storage">
-          <HardDrive size={18} aria-hidden="true" />
-          Saved only in this browser. Clearing site data will erase your library.
-        </p>
-        {unavailable ? (
-          <div role="alert">
-            Your library couldn’t open. Allow site storage, close other library tabs and reload.
-          </div>
-        ) : library ? (
-          <>
-            <ReadingNook library={library} selected={selected}
-              onCancel={() => {
-                setSelected(undefined)
-                requestAnimationFrame(() => trigger.current?.focus())
-              }}
-              onSaved={saved => {
-                setLibrary(saved)
-                setSelected(undefined)
-              }} />
-            <div className="layout" inert={!!selected}>
-              <BookForm onAdded={book => setLibrary(current => ({
-                ...current!, books: [book, ...current!.books],
-              }))} />
-              <Collection library={library} onSelect={(book, button) => {
-                trigger.current = button
-                setSelected(book)
-              }} />
+        <div className="library-heading">
+          <h1 aria-live="polite">{demo ? 'Demo library' : 'My library'}</h1>
+          {!selected && <button className="secondary" onClick={() => setDemo(!demo)}>
+            {demo ? <ArrowLeft size={18} aria-hidden /> : <Compass size={18} aria-hidden />}
+            {demo ? exitLabel : 'Tour the demo'}
+          </button>}
+        </div>
+        {demo && <Demonstration />}
+        <div hidden={demo}>
+          <p className="storage">
+            <HardDrive size={18} aria-hidden="true" />
+            Saved only in this browser. Clearing site data will erase your library.
+          </p>
+          {unavailable ? (
+            <div role="alert">
+              Your library couldn’t open. Allow site storage, close other library tabs and reload.
             </div>
-          </>
-        ) : <p role="status">Opening your library…</p>}
+          ) : library ? (
+            <>
+              <ReadingNook library={library} selected={selected}
+                onCancel={() => {
+                  setSelected(undefined)
+                  requestAnimationFrame(() => trigger.current?.focus())
+                }}
+                onSaved={saved => {
+                  setLibrary(saved)
+                  setSelected(undefined)
+                }} />
+              <div className="layout" inert={!!selected}>
+                <BookForm onAdded={book => setLibrary(current => ({
+                  ...current!, books: [book, ...current!.books],
+                }))} />
+                <Collection library={library} onSelect={(book, button) => {
+                  trigger.current = button
+                  setSelected(book)
+                }} />
+              </div>
+            </>
+          ) : <p role="status">Opening your library…</p>}
+        </div>
       </main>
     </>
   )

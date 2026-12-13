@@ -58,8 +58,8 @@
   box-shadow: 1px 0 2px #3213;
   overflow: hidden;
 }
-.spine[data-binding="1"] { background-color: #812e25; }
-.spine[data-binding="2"] { background-color: #2d475a; }
+.spine[data-binding="1"], .sample-shelves [data-binding="1"]::before { background-color: #812e25; }
+.spine[data-binding="2"], .sample-shelves [data-binding="2"]::before { background-color: #2d475a; }
 .spine bdi {
   writing-mode: vertical-rl;
   white-space: nowrap;

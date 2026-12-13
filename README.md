@@ -1,5 +1,7 @@
 # Virtual Library
 
+Choose **Tour the demo** to browse sample books by shelf or walk through the furnished Reading Nook with **Explore**. Return to **Demo library**, then choose **Start my library** or **Resume my library**. The sample books and placements never enter your collection.
+
 Start a guest catalog of finished books. Choose **Place on shelf** beside a completed book, select an open position in the Reading Nook by touch, click or arrow keys, then confirm or cancel. Data stays in this browser profile on this origin. Clearing site data erases the catalog and arrangement. The [PRD](PRD.md) describes the planned library experience.
 
 ## Explore the Reading Nook
