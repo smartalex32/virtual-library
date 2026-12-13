@@ -2,7 +2,7 @@
 
 The reader should be able to find a familiar spine, pull the book out, and rediscover what it meant to them. A carefully arranged shelf and a reflection written years later both belong to the reader. Imports, visual upgrades, and changes of device must respect that.
 
-The reader approved the recommendations through question 178 and delegated the remaining discovery decisions. The later choices below are recommendations made under that delegation. The [product requirements document](PRD.md) consolidates those decisions. Provider compatibility, operating assumptions, and performance still need evidence. Implementation and vertical slices await a separate instruction.
+The reader approved the recommendations through question 178 and delegated the remaining discovery decisions. The later choices below are recommendations made under that delegation. The [product requirements document](PRD.md) consolidates those decisions. Provider compatibility, operating assumptions, and performance still need evidence. After discovery, the reader approved the vertical slices. Follow the [issue tracker guide](docs/agents/issue-tracker.md) for the implementation backlog.
 
 ## Where the interview landed
 
