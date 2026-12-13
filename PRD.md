@@ -14,7 +14,7 @@ Readers want both the pleasure of wandering and the ability to find one title im
 
 ## Solution
 
-Build a personal reading museum with a walkable 3D environment and a complete, accessible 2D organizer. Both operate on the same catalog, journal, and saved arrangement. Readers can explore a populated example, start locally without registering, or sign in for synchronization and publishing.
+Build a personal reading museum with a fully walkable, first-person 3D game environment and a complete, accessible 2D organizer. In Explore, readers can move around furniture, turn to look behind them and approach a shelf from different angles. The organizer and Explore share the same catalog, journal, and saved arrangement. Readers can explore a populated example, start locally without registering, or sign in for synchronization and publishing.
 
 1. **Bring the history together.** Preview imports, reconcile duplicate evidence, and fill gaps manually. Preserve the reader's corrections and the original sources.
 2. **Give each book a place.** Suggest a room and an initial arrangement. Let the reader choose any scale, personalize the bindings and interior, and protect intentional placements.
@@ -57,7 +57,7 @@ Success means a first-time reader can find, inspect, move, and rediscover a book
 
 | ID | Story | Observable outcome |
 | --- | --- | --- |
-| S17 | As a desktop or mobile reader, I want to browse comfortably. | I can walk or teleport, reach high shelves, sit, bookmark locations, and resume in a valid position. My phone supports both orientations. |
+| S17 | As a desktop or mobile reader, I want to browse comfortably. | I can walk with WASD on desktop or tap a movement zone on my phone and look freely on either device. I can teleport, reach high shelves, sit, bookmark locations, and resume in a valid position. My phone supports both orientations. |
 | S18 | As a reader looking for one title, I want to reach it directly. | Search offers inspection, a map location, a route, travel to the destination, or a highlighted shelf view when applicable. Unplaced books show their status. |
 | S19 | As a reader using assistive technology or limited hardware, I want equivalent control. | I can import, inspect, organize, decorate, journal, and manage sharing using 2D controls without starting 3D or dragging objects. |
 | S20 | As a reader browsing the shelves, I want to handle a book without losing its place. | I can rotate, zoom, open, carry, browse related books, and return. Closing the app mid-interaction leaves the saved placement intact. |
@@ -156,7 +156,9 @@ Use authored floor plans assembled from reusable sections. All scales are select
 
 For bounded scales, test 20–30% spare capacity beyond the upper range at high occupancy with average upright volumes. This is a design target. Offer expansion within the scale and optional upgrades between scales. Transfer loaded bookcases with contents, rules, and labels intact. If a case cannot fit, preview alternatives preserving shelf order and identify conflicts. Save the previous environment before moving. Keep one editable library, with visitable and restorable historical snapshots.
 
-**Art direction.** Use cinematic stylized realism. Pair every floor plan with every theme. Let the theme change materials, lighting, fixtures, openings, ornament, compatible furnishings, and exterior scenery within fixed clearances. Preserve floor plans, routes, and placements. Offer all themes during onboarding, with Dark Academia leading promotional imagery.
+**Scene approval.** Start with a 2D concept for each authored room and theme pairing, including the first Reading Nook. Show the eye-level composition, lighting, furnishings, clear walking routes and phone movement zones. Obtain the user's explicit approval of that mockup before any 3D asset modeling, blockout or scene construction. [Record the approved revision and scope](docs/adr/0009-preserve-layouts-across-themes.md). Revisit approval when the design changes materially.
+
+**Art direction.** Give each space the warmth of a favorite place to read. A shaded lamp and candlelight can frame a snowy window in the nook. A larger parlor might gather chairs around a hearth. Choose details that suit the theme, keep book spines readable and preserve the atmosphere with motion and sound off. Use cinematic stylized realism. Pair every floor plan with every theme. Let the theme change materials, lighting, fixtures, openings, ornament, compatible furnishings, and exterior scenery within fixed clearances. Preserve floor plans, routes, and placements. Offer all themes during onboarding, with Dark Academia leading promotional imagery.
 
 | Theme | Visual signature | Exterior |
 | --- | --- | --- |
@@ -193,7 +195,9 @@ Allow wing and room overrides, curated and saved finish palettes, and reversible
 | Decorate | Switch among first-person, elevated, top-down, bookcase, and free-camera views. Preview, align, rotate, duplicate, and move selections. Confirm or cancel before changing the room. |
 | Ambient | Hide controls, use a saved fixed view or gentle motion, and offer a sleep timer and reduced-power rendering. Reveal controls to exit or open the catalog. |
 
-Desktop defaults to remappable keyboard movement and opt-in mouse look with a clear release action. Support click-to-move and keyboard-only use. Mobile defaults to tap-to-move, drag-to-look, and tap-to-select, with optional joystick and teleportation. Keep motion steady, prevent falls, and disable head bobbing by default. Comfort settings include snap turns, field of view, reduced movement, and instant or faded transitions.
+Desktop defaults to remappable WASD movement relative to the view, with opt-in mouse free look and a clear release action. Support click-to-move and keyboard-only use.
+
+On phones, tap a reachable movement zone to travel to it. Drag anywhere on the unobstructed scene to look around freely without moving. A tap on a book selects it. Looking around never triggers travel or selection on release. Preserve the reader’s chosen view direction on arrival. Offer a joystick, teleportation and accessible alternatives to dragging. Support portrait and landscape. Keep motion steady, prevent falls, and disable head bobbing by default. Comfort settings include snap turns, field of view, reduced movement, and instant or faded transitions.
 
 Support fixed, device-local, accelerated, and manually adjusted time. Weather includes clear, overcast, rain, storms, snow, fog, and wind. Seasons are manual or calendar-based with holiday decorations opt-in. Open spaces share compatible conditions. Enclosed rooms can override the atmosphere. Offer individual lights and room controls, minimum browsing illumination, inspection lighting, and optional darkness in Ambient Mode.
 
@@ -257,6 +261,7 @@ Use deterministic examples for matching, dates, geometry, and access decisions. 
 | S11–S15 | Preview the same crowded placement from 2D and 3D. Include a locked shelf, reserved gap, overlapping collections, and a group too large for one shelf. Cancel, confirm a valid alternative, and undo. | Both views agree on fit and conflicts. No silent split, duplicate, or blocked doorway occurs. Undo restores positions and decorations. |
 | S11–S13, S27 | Preview a reorganization, then reserve a gap from another device before confirming. | The stale proposal cannot consume the new reservation. The reader sees a revised preview or an explanation. |
 | S10, S14–S16 | Switch themes on occupied layouts and move a loaded case. Check all 100 scale and theme pairings for fit, routes, and readable labels. | The reader can still reach each display. Contents and labels travel with the case. Incompatible presets show a preview and cancellation preserves the room. |
+| S17, S19 | Walk from the entrance to a shelf with WASD, strafe around the chair and turn back. In both phone orientations, drag to look, tap a zone, then select a spine. | The room shows depth from changing viewpoints. Neither path crosses furniture or walls. Looking alone leaves the reader in place and selects nothing. Travel preserves view direction. Selecting the spine never moves the reader to a zone. |
 | S17–S20, S23 | Find a narrow spine on an upper floor, inspect it from search and Shelf Focus, sit, toggle Ambient Mode, and return. Repeat with reduced motion, muted sound, and graphics unavailable. | The same book is selected. Exits restore a valid viewpoint. Personal preferences prevail. The full 2D task remains available without 3D. |
 | S21–S24 | Add a dated memory years later, attach a page reference and photo, revise it, remove a decorative insert, and exclude the memory from reminders. | Book and unified journal agree. Dates and edition references survive. The previous revision is recoverable and the excluded memory stays out of reminders. |
 | S24 | Inspect a yearly total, correct a duplicate across an achievement threshold, then revisit the milestone. | Drill-down and table identify the same contributing works. Eligibility updates without removing or duplicating earned decor. Reconstructed history is clearly labeled. |
