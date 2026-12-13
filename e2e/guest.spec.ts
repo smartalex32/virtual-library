@@ -8,6 +8,8 @@ test('a guest can finish a book by keyboard offline and reopen the library', asy
   await context.setOffline(true)
 
   await page.keyboard.press('Tab')
+  await expect(page.getByRole('button', { name: 'Tour the demo' })).toBeFocused()
+  await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: 'Explore' })).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(page.getByLabel('Book title')).toBeFocused()

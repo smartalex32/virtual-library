@@ -31,7 +31,9 @@ export function occupant(placements: Placement[], position: Position) {
 
 export class PlacementConflict extends Error {}
 
-export function planPlacement(placements: Placement[], bookId: string, position: Position): Placement {
+export function planPlacement(
+  placements: Placement[], bookId: string, position: Position, copyId?: string,
+): Placement {
   const { shelf, offset } = position
   if (!shelves.some(row => row.some(p => p.shelf === shelf && p.offset === offset))) {
     throw new PlacementConflict('Choose a position on the bookcase.')
@@ -42,7 +44,7 @@ export function planPlacement(placements: Placement[], bookId: string, position:
     throw new PlacementConflict('The arrangement changed. Reload to see the latest positions.')
   }
   return {
-    shelf, offset, bookId, copyId: crypto.randomUUID(),
+    shelf, offset, bookId, copyId: copyId ?? crypto.randomUUID(),
     dimensions: { ...size }, orientation: 'upright',
   }
 }

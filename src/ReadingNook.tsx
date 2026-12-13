@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Explore } from './Explore'
 import { Plus } from 'lucide-react'
 import { placeBook, type CompletedBook, type GuestLibrary } from './catalog'
@@ -8,13 +8,21 @@ import table from './table.svg'
 import './nook.css'
 
 type Props = {
+  demo: true
+  library: GuestLibrary
+  selected?: never
+  onCancel?: never
+  onSaved?: never
+} | {
+  demo?: false
   library: GuestLibrary
   selected?: CompletedBook
   onCancel: () => void
   onSaved: (library: GuestLibrary) => void
 }
 
-export function ReadingNook({ library, selected, onCancel, onSaved }: Props) {
+export function ReadingNook({ library, selected, onCancel, onSaved, demo }: Props) {
+  const titleId = useId()
   const { books, placements } = library
   const [preview, setPreview] = useState<Position>()
   const [saving, setSaving] = useState(false)
@@ -48,11 +56,11 @@ export function ReadingNook({ library, selected, onCancel, onSaved }: Props) {
   }
 
   return (
-    <section className="nook" aria-labelledby="nook-title" ref={room} tabIndex={-1}>
+    <section className="nook" aria-labelledby={titleId} ref={room} tabIndex={-1}>
       <div className="nook-heading">
-        <h2 id="nook-title">Reading Nook</h2>
+        <h2 id={titleId}>Reading Nook</h2>
         <span>{placements.length} on display</span>
-        {!selected && <Explore library={library} />}
+        {!selected && <Explore library={library} demo={demo} />}
       </div>
       {selected && <p id="instructions">Choose an open position for <strong>“{selected.title}”</strong>.</p>}
       <div className="room" role={selected ? 'radiogroup' : 'group'}
