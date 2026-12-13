@@ -1,0 +1,60 @@
+import { test, expect } from '@playwright/test'
+
+test('a guest can finish a book by keyboard offline and reopen the library', async ({ page, context }) => {
+  await page.goto('/')
+  await expect(page.getByText(/Clearing site data will erase your library/)).toBeVisible()
+  await expect(page.getByText('Your shelf is waiting')).toBeVisible()
+  await page.evaluate(async () => { await navigator.serviceWorker.ready })
+  await context.setOffline(true)
+
+  await page.keyboard.press('Tab')
+  await expect(page.getByLabel('Book title')).toBeFocused()
+  await page.keyboard.type('A Wizard of Earthsea')
+  await page.keyboard.press('Tab')
+  await page.keyboard.type('Ursula K. Le Guin')
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('checkbox')).toBeFocused()
+  await page.keyboard.press('Space')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('status')).toContainText('Added')
+  await expect(page.getByLabel('Book title')).toBeFocused()
+
+  const reopened = await context.newPage()
+  await page.close()
+  await reopened.goto('/')
+  const books = reopened.getByRole('listitem')
+  await expect(books).toHaveCount(1)
+  await expect(books).toContainText('A Wizard of Earthsea')
+  await expect(books).toContainText('Ursula K. Le Guin')
+  await expect(books).toContainText('Finished')
+})
+
+test('a failed save preserves the draft and never announces success', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 780 })
+  await page.goto('/')
+  await page.getByLabel('Book title').fill('Beloved')
+  await page.getByLabel('Author').fill('Toni Morrison')
+  const submit = page.getByRole('button', { name: 'Add to library' })
+  await submit.click()
+  await expect(page.getByRole('checkbox')).toBeFocused()
+  await page.getByRole('checkbox').check()
+  await page.evaluate(() => {
+    IDBObjectStore.prototype.add = () => { throw new DOMException('Full', 'QuotaExceededError') }
+  })
+  await submit.click()
+  await expect(page.getByRole('alert')).toContainText('Book not saved')
+  await expect(page.getByRole('status')).toBeEmpty()
+  await expect(page.getByLabel('Book title')).toHaveValue('Beloved')
+  await expect(page.getByLabel('Author')).toHaveValue('Toni Morrison')
+  await expect(page.getByRole('checkbox')).toBeChecked()
+  await page.reload()
+  await expect(page.getByText('Your shelf is waiting')).toBeVisible()
+})
+
+test('unavailable browser storage is distinct from an empty catalog', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(window, 'indexedDB', { value: undefined }))
+  await page.goto('/')
+  await expect(page.getByRole('alert')).toContainText('couldn’t open')
+  await expect(page.getByText('Your shelf is waiting')).toHaveCount(0)
+})
