@@ -1,0 +1,186 @@
+import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import {
+  ArrowLeft, Armchair, BookOpen, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
+  Crosshair, DoorOpen, Eye, Footprints, MousePointer2, SlidersHorizontal, Snowflake, X, ZoomIn, ZoomOut,
+} from 'lucide-react'
+import type { GuestLibrary } from './catalog'
+import { locationName } from './nook'
+import type { ZoneName } from './scene/layout'
+import type { explore } from './exploration'
+import './explore.css'
+
+const stops = { Entrance: DoorOpen, Armchair, Window: Snowflake, Bookcase: BookOpen }
+const names = Object.keys(stops) as ZoneName[]
+
+export function Explore({ library }: { library: GuestLibrary }) {
+  const [open, setOpen] = useState(false)
+  const [failure, setFailure] = useState(false)
+  const close = useCallback((failed: boolean) => { setOpen(false); setFailure(failed) }, [])
+  return <>
+    <button className="enter" onClick={() => { setFailure(false); setOpen(true) }}>
+      <Footprints size={18} aria-hidden />Explore
+    </button>
+    {failure && <div role="alert">3D unavailable. You can still use the organizer or try Explore again.</div>}
+    {open && <Room library={library} close={close} />}
+  </>
+}
+
+function Room({ library, close }: { library: GuestLibrary, close: (failed: boolean) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const engine = useRef<ReturnType<typeof explore> | null>(null)
+  const [ready, setReady] = useState(false)
+  const [location, setLocation] = useState<ZoneName | undefined>('Entrance')
+  const [id, select] = useState<string>()
+  const [settings, showSettings] = useState(false)
+  const [instant, setInstant] = useState(false)
+  const [joystick, setJoystick] = useState(false)
+  const [zoom, setZoom] = useState(false)
+  const [locked, setLocked] = useState(false)
+  const [lockError, setLockError] = useState(false)
+  const [keys, setKeys] = useState(['w', 'a', 's', 'd'])
+  const copy = library.placements.find(p => p.copyId === id)
+  const book = copy && library.books.find(b => b.id === copy.bookId)
+
+  useLayoutEffect(() => {
+    const modal = dialog.current!
+    const view = canvas.current!
+    modal.showModal()
+    let active = true
+    function failed() {
+      if (active) close(true)
+    }
+    function lockChanged() {
+      if (document.pointerLockElement === view) showSettings(false)
+      setLocked(document.pointerLockElement === view)
+    }
+    function denied() {
+      setLockError(true)
+    }
+    document.addEventListener('pointerlockchange', lockChanged)
+    document.addEventListener('pointerlockerror', denied)
+    import('./exploration').then(({ explore }) => {
+      if (!active) return
+      engine.current = explore(view, library, { location: setLocation, select, failed })
+      setReady(true)
+    }).catch(failed)
+    return () => {
+      active = false
+      document.removeEventListener('pointerlockchange', lockChanged)
+      document.removeEventListener('pointerlockerror', denied)
+      engine.current?.dispose()
+      modal.close()
+    }
+  }, [library, close])
+
+  useLayoutEffect(() => {
+    if (ready) canvas.current?.focus()
+  }, [ready])
+
+  const stickVisible = joystick && !settings && !locked
+  useLayoutEffect(() => {
+    // Removing the element during a gesture also removes its capture listener.
+    if (!stickVisible) engine.current?.steer(0, 0)
+  }, [stickVisible])
+
+  function magnify(enabled: boolean) {
+    setZoom(enabled)
+    engine.current?.magnify(enabled)
+    canvas.current?.focus()
+  }
+
+  function steer(e: PointerEvent<HTMLDivElement>) {
+    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+    const r = e.currentTarget.getBoundingClientRect()
+    engine.current?.steer((r.top + r.height / 2 - e.clientY) / 40, (e.clientX - r.left - r.width / 2) / 40)
+  }
+
+  return <dialog ref={dialog} className="explore" aria-label="Explore Reading Nook"
+    onCancel={e => {
+      e.preventDefault()
+      if (locked) document.exitPointerLock()
+      else if (settings) showSettings(false)
+      else close(false)
+    }}>
+    <canvas ref={canvas} inert={!ready} tabIndex={0} aria-label="Reading Nook view" aria-describedby="movement-help" />
+    <div className="tools">
+      <button onClick={() => close(false)}><ArrowLeft size={18} />Organizer</button>
+      {ready && !locked && <>
+        <button className="mouse" onClick={async () => {
+          canvas.current!.focus()
+          try {
+            await canvas.current!.requestPointerLock()
+            setLockError(false)
+          } catch { setLockError(true) }
+        }}><MousePointer2 size={16} />Free look</button>
+        <button className="icon" aria-label={zoom ? 'Zoom out' : 'Zoom in'} onClick={() => magnify(!zoom)}>
+          {zoom ? <ZoomOut size={20} /> : <ZoomIn size={20} />}
+        </button>
+        <button className="icon" aria-expanded={settings} aria-label="Controls" onClick={() => showSettings(!settings)}>
+          {settings ? <X /> : <SlidersHorizontal size={20} />}
+        </button>
+      </>}
+    </div>
+    {!ready && <p className="message" role="status">Opening the nook…</p>}
+    {locked && <><span className="reticle" /><p className="message">Esc to release mouse</p></>}
+    {lockError && <p className="message" role="alert">Mouse capture unavailable. Drag to look.</p>}
+    {settings && <section className="preferences" aria-label="Movement controls">
+      <h2>Controls</h2>
+      <p>Choose a zone to travel. Drag to look, or use the arrow keys. Tap a spine to read its title.</p>
+      <div className="turn">
+        {(['left', 'up', 'down', 'right'] as const).map((direction, i) => {
+          const Icon = [ChevronLeft, ChevronUp, ChevronDown, ChevronRight][i]
+          return <button key={direction} aria-label={'Look ' + direction} onClick={() => {
+            engine.current?.look([-.4, 0, 0, .4][i], [0, -.25, .25, 0][i])
+          }}><Icon /></button>
+        })}
+      </div>
+      <label><input type="checkbox" checked={instant} onChange={e => {
+        setInstant(e.target.checked)
+        engine.current?.teleport(e.target.checked)
+      }} />Teleport between zones</label>
+      <label><input type="checkbox" checked={joystick} onChange={e => setJoystick(e.target.checked)} />Show joystick</label>
+      <fieldset>
+        <legend>Walking keys</legend>
+        {['Forward', 'Left', 'Back', 'Right'].map((action, index) =>
+          <label key={action}>{action}
+            <select value={keys[index]} onChange={e => {
+              const next = [...keys]
+              const taken = next.indexOf(e.target.value)
+              if (taken >= 0) next[taken] = next[index]
+              next[index] = e.target.value
+              setKeys(next)
+              engine.current?.remap(next)
+            }}>
+              {Array.from('abcdefghijklmnopqrstuvwxyz', key => <option value={key} key={key}>{key.toUpperCase()}</option>)}
+            </select>
+          </label>)}
+      </fieldset>
+      <button onClick={() => { showSettings(false); canvas.current?.focus() }}>Done</button>
+    </section>}
+    {stickVisible && <div className="joystick" aria-hidden="true"
+      onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); steer(e) }}
+      onPointerMove={steer} onPointerCancel={() => engine.current?.steer(0, 0)}
+      onLostPointerCapture={() => engine.current?.steer(0, 0)}><Crosshair /></div>}
+    <div className="dock" hidden={!ready || locked}>
+      {book && copy ? <button className="selection" onClick={() => select(undefined)}>
+        <span aria-live="polite"><strong>{book.title}</strong> · {book.author}<br />{locationName(copy)}</span><X size={18} />
+      </button> : location && <button className="face" onClick={() => {
+        magnify(false)
+        engine.current?.face(location)
+      }}><Eye size={17} />{location === 'Entrance' ? 'Reset view' : 'Face ' + location.toLowerCase()}</button>}
+      <nav aria-label="Movement zones">
+        {names.map(name => {
+          const Icon = stops[name]
+          return <button key={name} aria-current={location === name ? 'location' : undefined} onClick={() => {
+            engine.current?.travel(name)
+            canvas.current?.focus()
+          }}><Icon size={19} aria-hidden />{name}</button>
+        })}
+      </nav>
+      <p id="movement-help">
+        <span>{keys.join('').toUpperCase()} to walk · Arrows to look · </span>Drag to look · Choose a zone to move
+      </p>
+    </div>
+  </dialog>
+}

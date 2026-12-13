@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Explore } from './Explore'
 import { Plus } from 'lucide-react'
 import { placeBook, type CompletedBook, type GuestLibrary } from './catalog'
 import { locationName, occupant, PlacementConflict, shelves, type Position } from './nook'
@@ -51,6 +52,7 @@ export function ReadingNook({ library, selected, onCancel, onSaved }: Props) {
       <div className="nook-heading">
         <h2 id="nook-title">Reading Nook</h2>
         <span>{placements.length} on display</span>
+        {!selected && <Explore library={library} />}
       </div>
       {selected && <p id="instructions">Choose an open position for <strong>“{selected.title}”</strong>.</p>}
       <div className="room" role={selected ? 'radiogroup' : 'group'}
