@@ -279,6 +279,10 @@ _Avoid_: Environmental ambience
 
 ### Navigation
 
+**Movement zone**:
+A reachable area the reader can tap to travel to a safe standing position, such as beside a chair or in front of a bookcase. The reader can look freely from that position.
+_Avoid_: Fixed camera angle
+
 **Location bookmark**:
 A named destination in the **Library**. A bookmark attached to a chair or bookcase follows it when the reader moves it.
 _Avoid_: Page bookmark
