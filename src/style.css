@@ -1,0 +1,129 @@
+:root {
+  font-family: 'DM Sans Variable', sans-serif;
+  color: #233d35;
+  background: #faf8f1;
+  --pine: #184e40;
+  --muted: #57665e;
+  --line: #dcdace;
+  --serif: 'Lora Variable', Georgia, serif;
+  line-height: 1.5;
+}
+
+* { box-sizing: border-box; }
+body, h1, h2, h3, p, ul { margin: 0; }
+.wrap { width: min(1100px, 88%); margin-inline: auto; }
+header { border-bottom: 1px solid var(--line); }
+header .wrap, .brand, .guest, .storage, .confirmation, button, li, .completed {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+header .wrap { justify-content: space-between; height: 80px; }
+.brand { font: 600 22px var(--serif); letter-spacing: -.6px; color: var(--pine); }
+.guest { gap: 7px; font-size: 15px; }
+main { padding-block: clamp(32px, 5vw, 68px); }
+h1, h2, h3 { font-family: var(--serif); font-weight: 500; }
+h1 { font-size: clamp(40px, 5vw, 58px); line-height: 1.1; letter-spacing: -.045em; }
+h2 { font-size: 25px; letter-spacing: -.03em; }
+h3 { font-size: 22px; line-height: 1.35; }
+p { color: var(--muted); }
+.storage { margin: 16px 0 42px; font-size: 15px; gap: 8px; }
+.storage svg { flex-shrink: 0; }
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 38%);
+  gap: 7%;
+  align-items: start;
+}
+section { grid-area: 1 / 1; }
+section h2 { padding-block: 8px 17px; border-bottom: 1px solid var(--line); }
+.count {
+  display: inline-block;
+  font: 600 14px/26px 'DM Sans Variable', sans-serif;
+  background: #ebe9dc;
+  border-radius: 18px;
+  min-width: 30px;
+  padding-inline: 8px;
+  margin-left: 5px;
+  text-align: center;
+  vertical-align: 3px;
+}
+.empty { text-align: center; padding: 38px 0; }
+.empty img { display: block; margin: auto auto 22px; width: min(90%, 350px); }
+.empty p { max-width: 32ch; margin: 8px auto; }
+form {
+  position: relative;
+  background: #fffef9;
+  border: 1px solid var(--line);
+  padding: clamp(24px, 3vw, 38px);
+  border-radius: 14px;
+  box-shadow: 0 5px 16px #57473108, 0 2px 2px #57473105;
+}
+form::before {
+  content: '';
+  position: absolute;
+  right: 32px;
+  top: -1px;
+  width: 22px;
+  height: 38px;
+  background: #b95836;
+  clip-path: polygon(0 0,100% 0,100% 100%,50% 81%,0 100%);
+}
+form h2 { margin-bottom: 24px; }
+label { display: block; font-weight: 600; font-size: 15px; margin-block: 18px 7px; }
+input, button { font: inherit; }
+input:not([type]) {
+  width: 100%;
+  padding: 11px 12px;
+  color: inherit;
+  background: white;
+  border: 1px solid #aaa99d;
+  border-radius: 6px;
+}
+:focus-visible { outline: 3px solid #a24b27; outline-offset: 3px; }
+.confirmation { margin: 12px 0 18px; min-height: 44px; font-weight: 500; cursor: pointer; }
+input[type=checkbox] { accent-color: var(--pine); width: 19px; height: 19px; margin: 0; }
+button {
+  background: var(--pine);
+  color: white;
+  border: 0;
+  width: 100%;
+  min-height: 50px;
+  justify-content: center;
+  border-radius: 7px;
+  font-weight: 600;
+  cursor: pointer;
+}
+button:hover { background: #0b3e31; }
+button:disabled { opacity: .75; cursor: progress; }
+[role=alert] { color: #9b3318; }
+[role=status] { color: var(--pine); }
+form div:not(:empty) { margin-top: 16px; font-size: 15px; overflow-wrap: anywhere; }
+ul { padding: 0; }
+li { gap: 18px; padding-block: 22px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+li::before {
+  content: '';
+  flex: 0 0 40px;
+  height: 58px;
+  background: linear-gradient(to right, #0002 10%, #fff3 11%, transparent 15%), var(--pine);
+  border: 3px double #fcf5da;
+  outline: 1px solid #62523433;
+  border-radius: 4px 2px 2px 4px;
+}
+li:nth-child(3n+2)::before { background-color: #a15237; }
+li:nth-child(3n)::before { background-color: #c18c44; }
+li p { margin-top: 4px; }
+.completed { margin-left: auto; font-size: 14px; gap: 5px; color: var(--pine); }
+
+@media (max-width: 760px) {
+  .wrap { width: min(90%, 520px); }
+  header .wrap { height: 66px; }
+  .brand { font-size: 19px; }
+  .storage { align-items: flex-start; font-size: 14px; margin: 12px 0 26px; }
+  .storage svg { margin-top: 2px; }
+  .layout { display: flex; flex-direction: column; gap: 28px; align-items: stretch; }
+  h2 { font-size: 22px; }
+  li { gap: 12px; }
+  li h3 { font-size: 18px; }
+  .completed { font-size: 13px; }
+}

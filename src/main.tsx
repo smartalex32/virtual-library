@@ -1,0 +1,130 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { createRoot } from 'react-dom/client'
+import { BookOpen, BookPlus, Check, HardDrive, UserRound } from 'lucide-react'
+import '@fontsource-variable/dm-sans'
+import '@fontsource-variable/lora'
+import { addCompletedBook, listCompletedBooks, type CompletedBook } from './catalog'
+import reading from './reading.svg'
+import './style.css'
+
+function BookForm({ onAdded }: { onAdded: (book: CompletedBook) => void }) {
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const titleInput = useRef<HTMLInputElement>(null)
+
+  function clearFeedback() {
+    setError('')
+    setNotice('')
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (saving) return
+    const form = event.currentTarget
+    const data = new FormData(form)
+    clearFeedback()
+    setSaving(true)
+    try {
+      const book = await addCompletedBook({
+        title: String(data.get('title')),
+        author: String(data.get('author')),
+        completed: data.has('completed'),
+      })
+      onAdded(book)
+      form.reset()
+      setNotice('Added “' + book.title + '” to your library.')
+      titleInput.current?.focus()
+    } catch {
+      setError('Book not saved. Check that this browser allows site storage and has space, then try again.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <form onSubmit={save} onInput={clearFeedback} aria-labelledby="form-title">
+      <h2 id="form-title">Add a book</h2>
+      <label htmlFor="title">Book title</label>
+      <input id="title" name="title" ref={titleInput} required pattern=".*\S.*" readOnly={saving} />
+      <label htmlFor="author">Author</label>
+      <input id="author" name="author" required pattern=".*\S.*" readOnly={saving} />
+      <label className="confirmation">
+        <input type="checkbox" name="completed" required disabled={saving} />
+        I finished this book
+      </label>
+      <button disabled={saving}>
+        <BookPlus size={19} aria-hidden="true" />
+        {saving ? 'Saving…' : 'Add to library'}
+      </button>
+      <div role="alert">{error}</div>
+      <div role="status">{notice}</div>
+    </form>
+  )
+}
+
+function Collection({ books }: { books: CompletedBook[] }) {
+  return (
+    <section aria-labelledby="collection-title">
+      <h2 id="collection-title">Completed books <span className="count">{books.length}</span></h2>
+      {books.length === 0 ? (
+        <div className="empty">
+          <img src={reading} alt="" />
+          <h3>Your shelf is waiting</h3>
+          <p>Add the first book you’ve finished to start your collection.</p>
+        </div>
+      ) : (
+        <ul>
+          {books.map(book => (
+            <li key={book.id}>
+              <div>
+                <h3>{book.title}</h3>
+                <p>{book.author}</p>
+              </div>
+              <span className="completed"><Check size={16} aria-hidden="true" /> Finished</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function Library() {
+  const [books, setBooks] = useState<CompletedBook[]>()
+  const [unavailable, setUnavailable] = useState(false)
+
+  useEffect(() => {
+    listCompletedBooks().then(setBooks, () => setUnavailable(true))
+  }, [])
+
+  return (
+    <>
+      <header>
+        <div className="wrap">
+          <span className="brand"><BookOpen size={30} aria-hidden="true" />Virtual Library</span>
+          <span className="guest"><UserRound size={17} aria-hidden="true" />Guest</span>
+        </div>
+      </header>
+      <main className="wrap">
+        <h1>My library</h1>
+        <p className="storage">
+          <HardDrive size={18} aria-hidden="true" />
+          Saved only in this browser. Clearing site data will erase your library.
+        </p>
+        {unavailable ? (
+          <div role="alert">
+            Your library couldn’t open. Allow site storage, close other library tabs and reload.
+          </div>
+        ) : books ? (
+          <div className="layout">
+            <BookForm onAdded={book => setBooks([book, ...books])} />
+            <Collection books={books} />
+          </div>
+        ) : <p role="status">Opening your library…</p>}
+      </main>
+    </>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<Library />)
