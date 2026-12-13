@@ -595,7 +595,7 @@ function groundTexture(rng: Rng, q: number, bushes: Bush[]) {
   c.lineTo(X(2.2), Z(-6)); c.bezierCurveTo(X(1.6), Z(-16), X(-2.5), Z(-24), X(-2.8), Z(-34)); c.closePath()
   c.fillStyle = 'rgba(70,86,128,.35)'; c.fill()
   // Warm pools under the lanterns and the doorway.
-  for (const [x, z, r, a] of [[-4.5, -33.6, 5, 0.5], [-7, -22, 3.2, 0.55], [2.5, -15, 3.2, 0.55]] as const) {
+  for (const [x, z, r, a] of [[-4.5, -33.6, 5, 0.5], ...posts.map(([x, z]) => [x, z, 3.2, 0.55])] as const) {
     const pg = c.createRadialGradient(X(x), Z(z), 0, X(x), Z(z), r / 64 * W)
     pg.addColorStop(0, `rgba(255,190,120,${a})`); pg.addColorStop(1, 'rgba(255,170,100,0)')
     c.fillStyle = pg; c.fillRect(X(x) - r / 64 * W, Z(z) - r / 64 * W, r / 32 * W, r / 32 * W)
