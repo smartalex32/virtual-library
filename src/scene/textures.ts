@@ -293,23 +293,6 @@ export function panelling(rng: Rng, q: number): Surface {
     c.strokeStyle = 'rgba(255,195,140,.22)'; c.stroke(path(9 * s))
     c.restore()
   }
-  const carve = (cx: number, cy: number, radius: number, lobes: number) => {
-    for (const [ctx, ink, lit] of [[c, 'rgba(8,2,0,.65)', 'rgba(255,200,150,.18)'], [h, '#404040', '#d0d0d0']] as const) {
-      ctx.save()
-      ctx.lineWidth = W / 512 * 3
-      for (let k = 0; k < lobes; k++) {
-        const a = -Math.PI / 2 + k * Math.PI * 2 / lobes
-        ctx.beginPath()
-        ctx.arc(X(cx) + Math.cos(a) * X(radius) * 0.55, Y(cy) + Math.sin(a) * X(radius) * 0.55, X(radius) * 0.5, 0, Math.PI * 2)
-        ctx.strokeStyle = ink; ctx.stroke()
-        ctx.translate(1, 1); ctx.strokeStyle = lit; ctx.stroke(); ctx.translate(-1, -1)
-      }
-      ctx.beginPath()
-      ctx.arc(X(cx), Y(cy), X(radius) * 1.1, 0, Math.PI * 2)
-      ctx.strokeStyle = ink; ctx.stroke()
-      ctx.restore()
-    }
-  }
   // Skirting.
   c.fillStyle = 'rgba(8,2,0,.55)'; c.fillRect(0, Y(0.2), W, H)
   h.fillStyle = '#d0d0d0'; h.fillRect(0, Y(0.2), W, Y(0) - Y(0.2))
@@ -320,13 +303,11 @@ export function panelling(rng: Rng, q: number): Surface {
     ctx.fillStyle = b; ctx.fillRect(0, Y(0.94), W, Y(0.92) - Y(0.94))
   }
   field(0.13, 1.1, 0.92, 2.95, 0.38)
-  carve(0.525, 3.0, 0.13, 3)
-  carve(0.525, 1.85, 0.09, 4)
+  field(0.19, 1.16, 0.86, 2.91, 0.34)
   for (const [ctx, ink] of [[c, 'rgba(0,0,0,.5)'], [h, '#505050']] as const) {
     ctx.fillStyle = ink; ctx.fillRect(0, Y(3.55), W, Y(3.5) - Y(3.55))
   }
   field(0.13, 3.62, 0.92, 3.98, 0)
-  carve(0.3, 3.8, 0.07, 4); carve(0.75, 3.8, 0.07, 4)
   // Vertical stile shadow at the tile edges (between bays).
   for (const [ctx, ink] of [[c, 'rgba(0,0,0,.5)'], [h, '#606060']] as const) {
     ctx.fillStyle = ink
@@ -405,7 +386,7 @@ export function stone(rng: Rng, q: number): Surface {
 
 /** Dressed limestone for tracery and mouldings: no joints, soft tooling and weathering. One tile spans 0.6 m. */
 export function freestone(rng: Rng, q: number): Surface {
-  const S = Math.round(256 * q)
+  const S = Math.round(512 * q)
   const color = makeCanvas(S, S), height = makeCanvas(S, S)
   const c = context(color), h = context(height)
   c.fillStyle = '#9a8a70'; c.fillRect(0, 0, S, S)

@@ -1,3 +1,5 @@
+import type { Placement } from '../nook'
+
 // Reading Nook × Dark Academia floor plan. Metres, Y up, the entrance looks toward −Z.
 // Kept free of Three.js so movement, collision and tests can use it without graphics.
 
@@ -15,7 +17,7 @@ export const bounds: Rect = { minX: -2.15, maxX: 2.15, minZ: -3.95, maxZ: 0.95 }
 export const windowBay = { minX: -1.95, maxX: 0.65, depth: 0.75, seatHeight: 0.58, spring: 2.2 }
 
 export const armchair = { x: -1.35, z: -2.5, yaw: 0.69 }
-export const teaTable = { x: -1.95, z: -1.42, radius: 0.33, height: 0.66 }
+export const teaTable = { x: -1.72, z: -1.51, radius: 0.33, height: 0.66 }
 
 /**
  * Carved walnut case standing against the right wall and facing −X. Shelf 1 is the top
@@ -23,9 +25,19 @@ export const teaTable = { x: -1.95, z: -1.42, radius: 0.33, height: 0.66 }
  */
 export const bookcase = {
   /** Back of the case, held 35 mm off the panelling to clear the chair rail. */
-  x: 2.365, z: -1.6, depth: 0.3, outerWidth: 0.74,
+  x: 2.365, z: -1.8, depth: 0.3, outerWidth: 0.74,
   /** Clear interior width: the 300 mm slot run centred, with room beside it for bookends. */
   innerWidth: 0.56, slotMargin: 0.13,
+}
+
+/** Support the outermost copy on the side with more free shelf space. */
+export function bookend(placed: Placement[], shelf: number) {
+  const row = placed.filter(p => p.shelf === shelf)
+  if (!row.length) return
+  const start = bookcase.slotMargin - bookcase.innerWidth / 2
+  const left = start + Math.min(...row.map(p => p.offset)) / 1000
+  const right = start + Math.max(...row.map(p => p.offset + p.dimensions.thickness)) / 1000
+  return left + right > 0 ? { x: left, side: -1 } : { x: right, side: 1 }
 }
 
 /** Physical footprints of furnishings and fixed architecture, without a walking radius. */
@@ -33,24 +45,24 @@ export const obstacles: Rect[] = [
   // Armchair, turned toward the room (rotated footprint, enclosed).
   { minX: -2.04, maxX: -0.66, minZ: -3.19, maxZ: -1.81 },
   // Tripod tea table with the brass lamp standing on it.
-  { minX: -2.32, maxX: -1.58, minZ: -1.8, maxZ: -1.04 },
+  { minX: teaTable.x - 0.37, maxX: teaTable.x + 0.37, minZ: teaTable.z - 0.38, maxZ: teaTable.z + 0.38 },
   // Bookcase on its plinth.
-  { minX: 2.03, maxX: 2.4, minZ: -1.98, maxZ: -1.22 },
+  { minX: 2.03, maxX: 2.4, minZ: bookcase.z - 0.4, maxZ: bookcase.z + 0.4 },
   // Stone window seat projecting from the bay.
   { minX: -1.95, maxX: 0.65, minZ: -4.95, maxZ: -4.14 },
 ]
 
 export const zones: Record<ZoneName, Point> = {
   Entrance: { x: 0, z: 0.93 },
-  Armchair: { x: -0.4, z: -1.5 },
+  Armchair: { x: -0.26, z: -1.34 },
   Window: { x: -0.65, z: -3.55 },
-  Bookcase: { x: 1.35, z: -1.6 },
+  Bookcase: { x: 1.35, z: bookcase.z },
 }
 
 export const eyeHeight = 1.23
 /** Radians; negative looks down. */
 export const initialPitch = -0.085
 /** Radians about +Y (Three.js rotation.y); zero looks toward −Z, negative turns right. */
-export const initialYaw = -0.04
+export const initialYaw = -0.008
 /** Vertical field of view in degrees for desktop aspect ratios. */
 export const fov = 60

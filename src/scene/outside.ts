@@ -3,11 +3,12 @@
 // court, a wing receding on the right, snow-laden trees, lantern posts, hedges and falling
 // snow. Everything is unlit so the blue night stays cool against the warm room.
 import * as THREE from 'three'
-import { makeCanvas, texture, type Rng } from './textures'
-import { room, windowBay } from './layout'
+import { makeCanvas, seeded, texture, type Rng } from './textures'
 
 /** Courtyard ground level, below the room floor. */
 const ground = -0.5
+const trees = [[-4.1, -13, 7.4], [4.7, -24, 10], [-17, -26, 12]] as const
+const posts = [[-7, -22], [1.1, -15]] as const
 
 type Painter = {
   c: CanvasRenderingContext2D
@@ -25,6 +26,30 @@ function painter(width: number, height: number, x0: number, metresWide: number):
 }
 
 const px = (p: Painter, m: number, min = 1) => Math.max(min, p.S(m))
+
+/** Layer broad patches of weathering and fine grain without painting into transparent sky. */
+function weather(c: CanvasRenderingContext2D, stretch = 1) {
+  const rng = seeded(431)
+  const tile = makeCanvas(128, 128)
+  const tc = tile.getContext('2d')!
+  const grain = tc.createImageData(128, 128)
+  for (let i = 0; i < grain.data.length; i += 4) {
+    const v = Math.floor(rng() * 190)
+    grain.data.set([v, v + 12, v + 32, 255], i)
+  }
+  tc.putImageData(grain, 0, 0)
+  c.save()
+  c.globalCompositeOperation = 'source-atop'
+  c.fillStyle = c.createPattern(tile, 'repeat')!
+  for (const scale of [12, 4, 1]) {
+    c.save()
+    c.globalAlpha = scale === 1 ? 0.14 : 0.1
+    c.scale(scale * stretch, scale)
+    c.fillRect(0, 0, c.canvas.width / (scale * stretch), c.canvas.height / scale)
+    c.restore()
+  }
+  c.restore()
+}
 
 // ── Painting helpers ────────────────────────────────────────────────────────
 
@@ -236,6 +261,7 @@ type Range = {
 /** A college range: roof, wall, buttressed bays of mullioned windows and its parapet. */
 function collegeRange(p: Painter, rng: Rng, r: Range) {
   const { c, X, Y, S } = p
+  const stone = seeded(r.x0 + 114)
   roof(p, rng, r.x0 - 0.2, r.x1 + 0.2, r.eave + 0.6, r.rise, r.dormers ?? 0, r.lit)
   for (const x of r.chimneys ?? []) chimneys(p, rng, x, r.eave + 0.6 + r.rise * 0.55, 2 + (rng() < 0.5 ? 1 : 0))
   c.fillStyle = stoneFill(p, r.eave, 0, r.shade ?? 0)
@@ -243,14 +269,20 @@ function collegeRange(p: Painter, rng: Rng, r: Range) {
   // Ashlar coursing and weathering.
   c.save()
   c.beginPath(); c.rect(X(r.x0), Y(r.eave + 0.6), S(r.x1 - r.x0), S(r.eave + 0.6)); c.clip()
-  c.lineWidth = 0.6
+  c.lineWidth = px(p, 0.022)
   for (let y = 0.35, row = 0; y < r.eave + 0.6; y += 0.34, row++) {
-    c.strokeStyle = 'rgba(25,28,48,.22)'
+    c.strokeStyle = 'rgba(16,19,36,.55)'
     c.beginPath(); c.moveTo(X(r.x0), Y(y)); c.lineTo(X(r.x1), Y(y)); c.stroke()
     if (S(0.34) > 5) {
       c.beginPath()
-      for (let x = r.x0 + (row % 2) * 0.35; x < r.x1; x += 0.7 + rng() * 0.2) { c.moveTo(X(x), Y(y)); c.lineTo(X(x), Y(y + 0.34)) }
-      c.strokeStyle = 'rgba(25,28,48,.12)'; c.stroke()
+      for (let x = r.x0 + (row % 2) * 0.35; x < r.x1;) {
+        const w = 0.7 + rng() * 0.2
+        c.fillStyle = stone() < 0.5 ? 'rgba(8,12,27,.19)' : 'rgba(180,164,150,.10)'
+        c.fillRect(X(x), Y(y + 0.34), S(w), S(0.34))
+        c.moveTo(X(x), Y(y)); c.lineTo(X(x), Y(y + 0.34))
+        x += w
+      }
+      c.strokeStyle = 'rgba(16,19,36,.48)'; c.stroke()
     }
   }
   for (let i = 0; i < (r.x1 - r.x0) * 1.5; i++) {
@@ -273,15 +305,23 @@ function collegeRange(p: Painter, rng: Rng, r: Range) {
   // Buttresses with snow on each set-off, rising to pinnacles.
   for (let i = 0; i <= bays; i++) {
     const bx = r.x0 + bay * i, w = 0.42
+    const shade = c.createLinearGradient(X(bx), 0, X(bx + 0.98), 0)
+    shade.addColorStop(0, 'rgba(8,12,32,.85)'); shade.addColorStop(1, 'rgba(8,12,32,0)')
+    c.fillStyle = shade
+    c.fillRect(X(bx), Y(r.eave), S(0.98), S(r.eave))
     c.fillStyle = stoneFill(p, r.eave, 0, -0.06)
     c.fillRect(X(bx - w / 2), Y(r.eave + 0.3), S(w), S(r.eave + 0.3))
     c.fillStyle = 'rgba(18,22,40,.4)'
     c.fillRect(X(bx + w / 2 - 0.08), Y(r.eave + 0.3), px(p, 0.08), S(r.eave + 0.3))
-    for (const y of [r.eave * 0.33, r.eave * 0.66]) {
+    for (const y of [r.eave * 0.66, r.eave * 0.33]) {
       c.fillStyle = stoneFill(p, y + 0.5, y, -0.08)
       c.fillRect(X(bx - w / 2 - 0.08), Y(y), S(w + 0.16), S(y))
       ledge(p, rng, bx - w / 2 - 0.1, bx + w / 2 + 0.1, y, 0.12)
     }
+    c.fillStyle = 'rgba(12,16,34,.6)'
+    c.fillRect(X(bx + 0.08), Y(r.eave), S(0.14), S(r.eave))
+    c.fillStyle = 'rgba(160,178,214,.26)'
+    c.fillRect(X(bx - 0.2), Y(r.eave), S(0.06), S(r.eave))
     if (r.pinnacles) pinnacle(p, rng, bx, r.eave + 0.6, 0.38, 2.2)
   }
   if (r.parapet === 'battlements') battlements(p, rng, r.x0, r.x1, r.eave)
@@ -454,6 +494,10 @@ function hallLayer(rng: Rng, q: number) {
   for (let x = -46; x <= 38; x += 0.4) c.lineTo(X(x), Y(0.22 + Math.sin(x * 1.3) * 0.06 + rng() * 0.05))
   c.lineTo(W, Y(-0.2)); c.closePath()
   c.fillStyle = '#a3b2d4'; c.fill()
+  weather(c)
+  c.globalCompositeOperation = 'source-atop'
+  c.fillStyle = 'rgba(111,143,196,.18)'
+  c.fillRect(0, 0, W, H)
   return p.canvas
 }
 
@@ -463,6 +507,7 @@ function wingLayer(rng: Rng, q: number) {
   const p = painter(W, H, 0, 24)
   collegeRange(p, rng, { x0: 0, x1: 24, eave: 8.2, rise: 4.6, storeys: [{ y: 1.3, h: 2.8, w: 1.1, lights: 2 }, { y: 5.1, h: 2.5, w: 1.1, lights: 2 }], bay: 3, lit: 0.6, parapet: 'battlements', chimneys: [5, 16], shade: 0.18 })
   hedgeRow(p, rng, 0, 24, 1)
+  weather(p.c)
   return p.canvas
 }
 
@@ -490,6 +535,16 @@ function treeTexture(rng: Rng, q: number) {
   }
   // Trunk forks low into several great limbs.
   for (const [a, l] of [[1.2, 3.6], [1.62, 4.2], [2.0, 3.4], [1.45, 3.2]] as const) branch(0, 2.4, a + (rng() - 0.5) * 0.1, l, 0.28, 9)
+  // A quadratic stays inside the hull of its endpoints and control point. Fit that hull
+  // to the card before painting, leaving transparent padding for snow and mip filtering.
+  let halfWidth = 0, height = 0
+  for (const s of segs) {
+    halfWidth = Math.max(halfWidth, Math.abs(s.mx) + s.w, Math.abs(s.x1) + s.w)
+    height = Math.max(height, s.my + s.w, s.y1 + s.w)
+  }
+  c.translate(X(0), Y(0))
+  c.scale(7.5 / halfWidth, 15.2 / height)
+  c.translate(-X(0), -Y(0))
   const trunk = new Path2D()
   trunk.moveTo(X(-0.45), Y(0)); trunk.quadraticCurveTo(X(-0.25), Y(1.4), X(-0.22), Y(2.6))
   trunk.lineTo(X(0.22), Y(2.6)); trunk.quadraticCurveTo(X(0.28), Y(1.3), X(0.5), Y(0)); trunk.closePath()
@@ -519,14 +574,16 @@ function treeTexture(rng: Rng, q: number) {
   return p.canvas
 }
 
-function groundTexture(rng: Rng, q: number) {
+type Bush = [x: number, z: number, radius: number]
+
+function groundTexture(rng: Rng, q: number, bushes: Bush[]) {
   // 64 m × 40 m, x −34…30, z −40…0.
   const W = Math.round(1024 * q), H = Math.round(640 * q)
   const cv = makeCanvas(W, H)
   const c = cv.getContext('2d')!
   const X = (x: number) => (x + 34) / 64 * W, Z = (z: number) => (z + 40) / 40 * H
   const g = c.createLinearGradient(0, 0, 0, H)
-  g.addColorStop(0, '#62769f'); g.addColorStop(1, '#8a9dc6')
+  g.addColorStop(0, '#62769f'); g.addColorStop(1, '#b5caee')
   c.fillStyle = g; c.fillRect(0, 0, W, H)
   for (let i = 0; i < 900; i++) {
     c.fillStyle = `rgba(${rng() < 0.5 ? '235,242,255' : '90,108,150'},${0.04 + rng() * 0.08})`
@@ -543,6 +600,26 @@ function groundTexture(rng: Rng, q: number) {
     pg.addColorStop(0, `rgba(255,190,120,${a})`); pg.addColorStop(1, 'rgba(255,170,100,0)')
     c.fillStyle = pg; c.fillRect(X(x) - r / 64 * W, Z(z) - r / 64 * W, r / 32 * W, r / 32 * W)
   }
+  // Soft blue occlusion under individual plants, with longer shadows cast into the court.
+  function shadow(x: number, z: number, rx: number, rz: number, opacity: number) {
+    c.save()
+    c.translate(X(x), Z(z))
+    c.scale(rx * W / 64, rz * H / 40)
+    const shade = c.createRadialGradient(0, 0, 0, 0, 0, 1)
+    shade.addColorStop(0, `rgba(21,37,80,${opacity})`)
+    shade.addColorStop(1, 'rgba(21,37,80,0)')
+    c.fillStyle = shade
+    c.fillRect(-1, -1, 2, 2)
+    c.restore()
+  }
+  for (const [x, z, r] of bushes) shadow(x, z, r * 2.2, r * 1.65, 0.78)
+  for (const [x, z] of trees) {
+    shadow(x, z, 1.5, 1, 0.8)
+    shadow(x - 1.2, z, 5, 2.8, 0.38)
+  }
+  for (const [x, z] of posts) shadow(x, z, 0.5, 0.4, 0.9)
+  for (const x of [-18, 12]) shadow(x, -27, 5, 20, 0.8)
+  weather(c, 1.8)
   return cv
 }
 
@@ -573,8 +650,9 @@ export function buildOutside(parent: THREE.Object3D, rng: Rng, q: number) {
   plane(24, 14, wing, 12, ground, -28, -Math.PI / 2, 2)
   plane(24, 14, wing, -18, ground, -28, Math.PI / 2, 2)
 
+  const bushes = shrubLayout(seeded(155))
   const ground3 = new THREE.Mesh(new THREE.PlaneGeometry(64, 40), new THREE.MeshBasicMaterial({
-    map: texture(groundTexture(rng, q), { repeat: false }), toneMapped: false, fog: false,
+    map: texture(groundTexture(rng, q, bushes), { repeat: false }), toneMapped: false, fog: false,
   }))
   ground3.rotation.x = -Math.PI / 2
   ground3.position.set(-2, ground, -20)
@@ -583,9 +661,10 @@ export function buildOutside(parent: THREE.Object3D, rng: Rng, q: number) {
   // Snow-laden trees at different depths, one drawn texture mirrored and scaled.
   const treeMat = unlit(treeTexture(rng, q), true)
   treeMat.side = THREE.DoubleSide
-  plane(7.4, 7.4, treeMat, -4.1, ground, -13, 0, 4)
-  plane(10, 10, treeMat, 4.7, ground, -24, 0, 3).scale.x = -1
-  plane(12, 12, treeMat, -17, ground, -26, 0, 3)
+  for (const [x, z, size] of trees) {
+    const tree = plane(size, size, treeMat, x, ground, z, 0, z > -20 ? 4 : 3)
+    if (x > 0) tree.scale.x = -1
+  }
   for (const m of group.children) m.updateMatrix()
 
   // Lantern posts along the path.
@@ -593,7 +672,7 @@ export function buildOutside(parent: THREE.Object3D, rng: Rng, q: number) {
   const postMat = new THREE.MeshBasicMaterial({ color: '#141722', toneMapped: false, fog: false })
   const lanternMat = new THREE.MeshBasicMaterial({ color: '#ffd898', toneMapped: false, fog: false })
   const glowMat = new THREE.SpriteMaterial({ map: lanternSprite(), color: '#ffc982', blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false, fog: false })
-  for (const [x, z] of [[-7, -22], [2.5, -15]] as const) {
+  for (const [x, z] of posts) {
     const pm = new THREE.Mesh(post, postMat); pm.position.set(x, ground + 1.4, z); group.add(pm)
     const lm = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.32, 0.22), lanternMat); lm.position.set(x, ground + 2.95, z); group.add(lm)
     const cap = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.16, 4), new THREE.MeshBasicMaterial({ color: '#e2eaf8', toneMapped: false })); cap.position.set(x, ground + 3.19, z); cap.rotation.y = Math.PI / 4; group.add(cap)
@@ -601,7 +680,7 @@ export function buildOutside(parent: THREE.Object3D, rng: Rng, q: number) {
   }
 
   // Snow-covered shrubs just outside the glass for close parallax.
-  group.add(shrubs(rng))
+  group.add(shrubs(bushes, rng))
 
   // Falling snow between the glass and the court, animated on the GPU.
   const count = Math.round(1400 * Math.max(q, 0.5))
@@ -643,16 +722,7 @@ export function buildOutside(parent: THREE.Object3D, rng: Rng, q: number) {
   flakes.renderOrder = 5
   flakes.onBeforeRender = () => { uniforms.uTime.value = performance.now() / 1000 }
 
-  // Snow drifted against the outside of the glass.
-  const drift = new THREE.Mesh(
-    new THREE.CapsuleGeometry(0.07, windowBay.maxX - windowBay.minX - 0.1, 3, 8),
-    new THREE.MeshBasicMaterial({ color: '#c3d1ec', toneMapped: false }),
-  )
-  drift.rotation.z = Math.PI / 2
-  drift.scale.set(1, 1, 1.6)
-  drift.position.set((windowBay.minX + windowBay.maxX) / 2, windowBay.seatHeight + 0.03, room.minZ - windowBay.depth - 0.1)
-
-  group.add(flakes, drift)
+  group.add(flakes)
   parent.add(group)
   return group
 }
@@ -667,58 +737,61 @@ function lanternSprite() {
   return texture(cv, { repeat: false })
 }
 
-/** Low evergreen shrubs under fresh snow: displaced blobs with vertex-coloured snow caps. */
-function shrubs(rng: Rng) {
-  const parts: THREE.BufferGeometry[] = []
-  const leaf = new THREE.Color('#142019'), leafLit = new THREE.Color('#25362c'), snowShade = new THREE.Color('#61759f'), snowTop = new THREE.Color('#c4d0ea')
-  const col = new THREE.Color()
-  const spots: [number, number, number][] = []
+function shrubLayout(rng: Rng) {
+  const spots: Bush[] = []
   const cluster = (x: number, z: number, r: number) => {
     for (let k = 0; k < 3; k++) spots.push([x + (rng() - 0.5) * r * 1.6, z + (rng() - 0.5) * r, r * (0.55 + rng() * 0.35)])
   }
   for (let i = 0; i < 7; i++) cluster(-4.2 + i * 0.75 + rng() * 0.3, -6.2 - rng() * 0.8, 0.45 + rng() * 0.2)
   for (let i = 0; i < 6; i++) cluster(-6 + i * 1.9 + rng() * 0.5, -11 - rng() * 2, 0.6 + rng() * 0.3)
-  for (const [x, z, r] of spots) {
-    const g = new THREE.IcosahedronGeometry(1, 2)
-    const pos = g.getAttribute('position')
-    const colours = new Float32Array(pos.count * 3)
-    const a = rng() * 10, b = rng() * 10
-    const v = new THREE.Vector3()
-    for (let k = 0; k < pos.count; k++) {
-      v.fromBufferAttribute(pos, k)
-      const bump = 1 + 0.16 * Math.sin(v.x * 7 + a) * Math.sin(v.z * 6 + b) + 0.08 * Math.sin(v.y * 13 + v.x * 11)
-      const up = v.y
-      col.copy(leaf).lerp(leafLit, 0.5 + 0.5 * Math.sin(v.x * 17 + v.z * 13))
-      const snowy = THREE.MathUtils.smoothstep(up + 0.3 * Math.sin(v.x * 9 + a) * Math.cos(v.z * 8 + b), 0.3, 0.65)
-      col.lerp(snowShade, snowy).lerp(snowTop, snowy * THREE.MathUtils.smoothstep(up, 0.3, 0.9))
-      colours.set([col.r, col.g, col.b], k * 3)
-      v.multiplyScalar(bump)
-      pos.setXYZ(k, x + v.x * r * 1.2, ground + Math.max(-0.05, v.y * r * 0.75), z + v.z * r)
-    }
-    g.setAttribute('color', new THREE.BufferAttribute(colours, 3))
-    g.deleteAttribute('normal'); g.deleteAttribute('uv')
-    parts.push(g)
-  }
-  const merged = mergeSimple(parts)
-  parts.forEach(g => g.dispose())
-  const mesh = new THREE.Mesh(merged, new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: false }))
-  mesh.name = 'shrubs'
-  return mesh
+  return spots
 }
 
-function mergeSimple(parts: THREE.BufferGeometry[]) {
-  const flat = parts.map(g => g.index ? g.toNonIndexed() : g)
-  const total = flat.reduce((n, g) => n + g.getAttribute('position').count, 0)
-  const merged = new THREE.BufferGeometry()
-  for (const name of ['position', 'color']) {
-    const out = new Float32Array(total * 3)
-    let o = 0
-    for (const g of flat) {
-      const a = g.getAttribute(name).array as Float32Array
-      out.set(a, o); o += a.length
-    }
-    merged.setAttribute(name, new THREE.BufferAttribute(out, 3))
+/** One spray of winter foliage, with a rough cap of snow on its upper leaves. */
+function sprig() {
+  const cv = makeCanvas(128, 128)
+  const c = cv.getContext('2d')!
+  const rng = seeded(34)
+  for (let i = 0; i < 32; i++) {
+    const a = rng() * Math.PI * 2, d = rng() * 36
+    c.beginPath()
+    c.ellipse(64 + Math.cos(a) * d, 74 + Math.sin(a) * d, 17, 7, a, 0, Math.PI * 2)
+    c.fillStyle = ['#13202b', '#1e3236', '#31484b', '#111d26'][i % 4]!
+    c.fill()
   }
-  flat.forEach((g, i) => { if (g !== parts[i]) g.dispose() })
-  return merged
+  const snow = c.createLinearGradient(0, 14, 0, 68)
+  snow.addColorStop(0, '#f0f6ff')
+  snow.addColorStop(0.5, '#becfec')
+  snow.addColorStop(1, '#647fa7')
+  c.fillStyle = snow
+  for (let i = 0; i < 16; i++) {
+    const dx = rng() * 64 - 32
+    c.beginPath()
+    c.ellipse(64 + dx, 28 + dx * dx * 0.019 + rng() * 12, 10 + rng() * 8, 8 + rng() * 10, 0, 0, Math.PI * 2)
+    c.fill()
+  }
+  return texture(cv, { repeat: false })
+}
+
+/** Layer leafy sprays across each mound in depth, batched in a single opaque draw. */
+function shrubs(spots: Bush[], rng: Rng) {
+  const perBush = 84
+  const mat = new THREE.MeshBasicMaterial({ map: sprig(), alphaTest: 0.45, toneMapped: false, fog: false })
+  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(), mat, perBush * spots.length)
+  mesh.name = 'shrubs'
+  const spray = new THREE.Object3D()
+  const color = new THREE.Color()
+  let index = 0
+  for (const [x, z, r] of spots) {
+    for (let i = 0; i < perBush; i++) {
+      const a = i * 2.4, up = i / perBush, d = Math.sqrt(1 - up * up) * r * (0.78 + rng() * 0.24)
+      spray.position.set(x + Math.cos(a) * d * 1.15, ground + up * r * 1.1, z + Math.sin(a) * d)
+      spray.rotation.set(-0.25, (rng() - 0.5) * 0.9, (rng() - 0.5) * 0.8)
+      spray.scale.setScalar(r * (0.45 + rng() * 0.36))
+      spray.updateMatrix()
+      mesh.setMatrixAt(index, spray.matrix)
+      mesh.setColorAt(index++, color.setScalar((0.22 + up * 0.78) * (0.65 + rng() * 0.35)))
+    }
+  }
+  return mesh
 }

@@ -3,7 +3,7 @@
 import * as THREE from 'three'
 import type { GuestLibrary } from '../catalog'
 import { buildBooks } from './books'
-import { buildFurniture, type Shadow } from './furniture'
+import { buildBookends, buildFurniture, type Shadow } from './furniture'
 import { Batch, type Bake } from './geometry'
 import { bookcase, obstacles, room, windowBay } from './layout'
 import { makeMaterials } from './materials'
@@ -125,9 +125,9 @@ export function buildNook(scene: THREE.Scene, library: GuestLibrary, options: No
   const batch = new Batch(bake)
   buildRoom(batch, mat, rng)
   const fixtures = buildFurniture(batch, mat, rng)
-  const solids: THREE.Object3D[] = batch.flush(group)
-
   const books = buildBooks(library, q, fixtures.shadows)
+  if (books) buildBookends(batch, mat, books.placed)
+  const solids: THREE.Object3D[] = batch.flush(group)
   group.add(windowGlass(mat), contactShadows(fixtures.shadows), ...fixtures.extras)
   buildOutside(group, rng, q)
 
@@ -146,9 +146,9 @@ export function buildNook(scene: THREE.Scene, library: GuestLibrary, options: No
   const candleCentre = fixtures.candles.reduce((a, b) => a.clone().add(b)).multiplyScalar(1 / fixtures.candles.length)
   const candles = new THREE.PointLight(lighting.candles.color, lighting.candles.intensity, 4, 2)
   candles.position.copy(candleCentre).add(new THREE.Vector3(-0.26, 0.09, 0))
-  const sky = new THREE.SpotLight(lighting.window.color, lighting.window.intensity, 0, 0.8, 0.9, 2)
+  const sky = new THREE.SpotLight(lighting.window.color, lighting.window.intensity, 0, 0.58, 1, 2)
   sky.position.set(windowCentre.x, 3.6, room.minZ - 2)
-  sky.target.position.set(-0.2, 0, -2.2)
+  sky.target.position.set(-0.15, 0, -2.75)
   // Diffuse light reflected from the entrance side picks out the binding lettering.
   const bounce = new THREE.DirectionalLight('#ffe5c5', 1.18)
   bounce.position.set(-1, 0.55, 0.75)
@@ -179,7 +179,7 @@ export function buildNook(scene: THREE.Scene, library: GuestLibrary, options: No
     return s
   }
   halo(fixtures.lamp.clone().add(new THREE.Vector3(0, -0.04, 0)), 0.22, 0.68)
-  halo(fixtures.sconce.clone().add(new THREE.Vector3(0, -0.05, 0)), 0.48, 0.68)
+  halo(fixtures.sconce.clone().add(new THREE.Vector3(0, -0.05, 0)), 0.42, 0.32)
   const flameHalos = fixtures.candles.map(p => halo(p, 0.16))
   // Candle flicker, driven while the flames are drawn.
   const flames = fixtures.extras.find(o => o.name === 'candle flames')

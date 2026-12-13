@@ -98,6 +98,16 @@ export function buildRoom(batch: Batch, mat: Materials, rng: Rng) {
     }
   }
 
+  // Slim ribs and gilt fillets break up the span of ceiling above the entrance.
+  const rib = new RoundedBoxGeometry(0.084, 0.12, D, 2, 0.014)
+  const fillet = new THREE.BoxGeometry(0.017, 0.006, D)
+  for (const x of [-1.7, -0.57, 0.57, 1.7]) {
+    batch.add(rib, mat.walnut, m4(x, height - 0.06, midZ))
+    batch.add(fillet, mat.agedBrass, m4(x, height - 0.121, midZ))
+  }
+  rib.dispose()
+  fillet.dispose()
+
   // Panelled side and front walls.
   const side = new THREE.PlaneGeometry(D, height, 18, 14)
   batch.add(side, mat.panel, m4(minX, height / 2, midZ, 0, Math.PI / 2))
@@ -150,8 +160,16 @@ export function buildRoom(batch: Batch, mat: Materials, rng: Rng) {
   const seat = new THREE.BoxGeometry(x1 - x0, windowBay.seatHeight - 0.06, seatDepth, 8, 2, 3)
   batch.add(seat, mat.stone, m4((x0 + x1) / 2, (windowBay.seatHeight - 0.06) / 2, minZ - windowBay.depth + seatDepth / 2))
   seat.dispose()
-  const slab = new RoundedBoxGeometry(x1 - x0, 0.065, seatDepth + 0.05, 2, 0.012)
-  batch.add(slab, mat.stone, m4((x0 + x1) / 2, windowBay.seatHeight - 0.03, minZ - windowBay.depth + (seatDepth + 0.05) / 2), { offset: [0.37, 0.11] })
+  // Turn the stone grain continuously over the rounded nosing of each sill block.
+  const block = (x1 - x0) / 4
+  const slab = new RoundedBoxGeometry(block - 0.002, 0.065, seatDepth + 0.05, 3, 0.009)
+  const pos = slab.getAttribute('position'), uv = slab.getAttribute('uv')
+  for (let i = 0; i < pos.count; i++) {
+    uv.setXY(i, (pos.getX(i) + pos.getY(i) * 0.15) / 0.21, (pos.getY(i) - pos.getZ(i)) / 0.21)
+  }
+  for (let i = 0; i < 4; i++) {
+    batch.add(slab, mat.dressed, m4(x0 + block * (i + 0.5), windowBay.seatHeight - 0.03, minZ - windowBay.depth + (seatDepth + 0.05) / 2), { uv: 'keep' })
+  }
   slab.dispose()
 
   // Tracery: four slender cusped lights, paired under foiled heads, with a great quatrefoil
@@ -222,25 +240,36 @@ function ivy(batch: Batch, mat: Materials, rng: Rng) {
   const leaf = new THREE.PlaneGeometry(1, 1)
   leaf.translate(0, 0.45, 0)
   const sill = windowBay.seatHeight
-  const front = minZ + 0.06
+  const front = minZ + 0.09
   const strands: THREE.Vector3[][] = []
-  for (let s = 0; s < 7; s++) {
-    const x = 0.05 + rng() * 0.55
-    const hang = 0.15 + rng() * 0.35
+  for (let s = 0; s < 6; s++) {
+    const x = 0.12 + rng() * 0.43
+    const hang = 0.06 + rng() * 0.21
     strands.push([
       new THREE.Vector3(x - 0.1, sill + 0.01, minZ - 0.55 + rng() * 0.2),
-      new THREE.Vector3(x, sill + 0.03, minZ - 0.1),
+      new THREE.Vector3(x, sill + 0.05, minZ - 0.1),
+      new THREE.Vector3(x, sill + 0.026, front),
       new THREE.Vector3(x + (rng() - 0.5) * 0.1, sill - 0.04, front + 0.02),
       new THREE.Vector3(x + (rng() - 0.5) * 0.15, sill - hang, front + 0.03),
       new THREE.Vector3(x + (rng() - 0.5) * 0.2, Math.max(0.05, sill - hang * 1.6), front + 0.04),
+    ])
+  }
+  // Branches fan out from the corner, resting on the ledge before turning up.
+  for (let s = 0; s < 13; s++) {
+    const z = minZ - 0.47 + rng() * 0.45
+    const reach = rng() * 0.65
+    strands.push([
+      new THREE.Vector3(0.54, sill + 0.02, minZ - 0.32),
+      new THREE.Vector3(0.49 - reach / 2, sill + 0.08, z),
+      new THREE.Vector3(0.52 - reach, sill + (0.12 + rng() * 0.23) * (1 - reach), z + 0.05),
     ])
   }
   for (let s = 0; s < 3; s++) {
     const z = minZ - 0.6 + rng() * 0.4
     strands.push([
       new THREE.Vector3(windowBay.maxX - 0.02, sill + 0.01, z),
-      new THREE.Vector3(windowBay.maxX - 0.03, sill + 0.4 + rng() * 0.3, z + 0.05),
-      new THREE.Vector3(windowBay.maxX - 0.02, sill + 0.8 + rng() * 0.5, z + (rng() - 0.5) * 0.2),
+      new THREE.Vector3(windowBay.maxX - 0.03, sill + 0.16 + rng() * 0.14, z + 0.05),
+      new THREE.Vector3(windowBay.maxX - 0.02, sill + 0.35 + rng() * 0.21, z + (rng() - 0.5) * 0.2),
     ])
   }
   for (const pts of strands) {
@@ -248,12 +277,13 @@ function ivy(batch: Batch, mat: Materials, rng: Rng) {
     const stem = new THREE.TubeGeometry(curve, 20, 0.004, 4)
     batch.add(stem, mat.twig, new THREE.Matrix4())
     stem.dispose()
-    const count = 18
+    const count = Math.ceil(curve.getLength() / 0.035)
     for (let i = 0; i < count; i++) {
       const t = (i + rng() * 0.5) / count
       const p = curve.getPointAt(Math.min(1, t))
-      const size = 0.05 + rng() * 0.035
-      const m = m4(p.x + (rng() - 0.5) * 0.05, p.y, p.z + (rng() - 0.5) * 0.04, -0.4 + rng() * 0.9, rng() * 6.28, (rng() - 0.5) * 1.6, size)
+      const size = 0.073 + rng() * 0.051
+      const tilt = p.y < sill ? Math.PI : 0
+      const m = m4(p.x, p.y, p.z, -0.8 + rng() * 1.4, (rng() - 0.5) * 2.6, tilt + (i % 2 ? 1 : -1) * (0.3 + rng()), size)
       batch.add(leaf, mat.ivy, m, { uv: 'keep' })
     }
   }

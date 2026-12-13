@@ -162,7 +162,7 @@ function bookParts(t: number, h: number, d: number) {
   return parts
 }
 
-export type BookShelf = { mesh: THREE.Mesh; copyAt(faceIndex: number): string | undefined }
+export type BookShelf = { placed: Placement[]; mesh: THREE.Mesh; copyAt(faceIndex: number): string | undefined }
 
 export function buildBooks(library: GuestLibrary, q: number, shadows: Shadow[]): BookShelf | undefined {
   const titles = new Map(library.books.map(b => [b.id, b]))
@@ -233,7 +233,7 @@ export function buildBooks(library: GuestLibrary, q: number, shadows: Shadow[]):
   mesh.matrixAutoUpdate = false
 
   return {
-    mesh,
+    placed, mesh,
     copyAt(faceIndex) {
       let lo = 0, hi = ranges.length - 1
       while (lo < hi) {

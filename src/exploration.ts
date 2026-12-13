@@ -16,6 +16,7 @@ function release(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   const materials = new Set<THREE.Material>()
   scene.traverse(object => {
     if (object instanceof THREE.SpotLight) object.shadow.dispose()
+    if (object instanceof THREE.InstancedMesh) object.dispose()
     if (object instanceof THREE.Mesh || object instanceof THREE.Points || object instanceof THREE.Sprite) {
       object.geometry.dispose()
       for (const mat of [object.material].flat()) materials.add(mat)
@@ -52,7 +53,7 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
   let pointer: { id: number, x: number, y: number, dragged: boolean } | undefined
   const portrait = () => canvas.clientWidth < canvas.clientHeight
   let yaw = 0, pitch = 0
-  let viewingShelf = false
+  let framing: ZoneName | undefined
   // Explicitly facing the shelf brings the reader level with the middle row.
   const shelfHeight = shelfTops[1] + .11
   const mobile = matchMedia('(pointer: coarse)').matches
@@ -65,9 +66,13 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
     renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 2 : 1.5, Math.sqrt(2_000_000 / (width * height))))
     renderer.setSize(width, height, false)
     camera.aspect = width / height
-    camera.fov = viewingShelf
-      ? (portrait() ? 78 : 72)
-      : Math.min(116, Math.max(fov, 2 * Math.atan(1.03 / camera.aspect) * 180 / Math.PI))
+    // Preserve the room at the entrance. Tighten the portrait close-ups when
+    // explicitly facing a furnishing, then restore the walking lens on departure.
+    const roomView = Math.min(113, Math.max(fov, 2 * Math.atan(1 / camera.aspect) * 180 / Math.PI))
+    camera.fov = roomView
+    if (framing === 'Bookcase') camera.fov = portrait() ? 78 : 72
+    if (framing === 'Armchair') camera.fov = THREE.MathUtils.clamp(roomView, 68, 105)
+    if (framing === 'Window') camera.fov = Math.min(roomView, 100)
     camera.updateProjectionMatrix()
   }
 
@@ -77,11 +82,11 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
   }
 
   function face(zone: ZoneName) {
-    viewingShelf = zone === 'Bookcase'
+    framing = zone
     resize()
     const directions = {
       Entrance: [initialYaw, initialPitch],
-      Armchair: [portrait() ? .94 : .98, -.41],
+      Armchair: [portrait() ? 1.06 : .99, -.35],
       Window: [0, .03],
       Bookcase: [-Math.PI / 2, portrait() ? 0 : -.08],
     }
@@ -90,8 +95,8 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
   }
 
   function setLocation(zone?: ZoneName) {
-    if (viewingShelf && zone !== 'Bookcase') {
-      viewingShelf = false
+    if (framing && zone !== framing) {
+      framing = undefined
       resize()
     }
     if (zone !== current) {
@@ -131,7 +136,7 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
         position = { x: position.x + (to.x - position.x) * ratio, z: position.z + (to.z - position.z) * ratio }
       }
     }
-    camera.position.set(position.x, viewingShelf ? shelfHeight : eyeHeight, position.z)
+    camera.position.set(position.x, framing === 'Bookcase' ? shelfHeight : eyeHeight, position.z)
     camera.rotation.set(pitch, yaw, 0, 'YXZ')
     renderer.render(scene, camera)
   }
