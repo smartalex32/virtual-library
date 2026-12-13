@@ -74,15 +74,15 @@ function ShelfFocus({ library, selected, exit }: Props & { exit: () => void }) {
     <div className="focus-bar">
       {inspecting ? <button ref={returnButton} onClick={() => inspect(false)}><ArrowLeft />Return book</button>
         : <h2>Shelf Focus</h2>}
-      <button onClick={exit} aria-label="Exit Shelf Focus"><X /></button>
-    </div>
-    <div className="browse" hidden={inspecting}>
-      <div className="shelf-nav">
+      {!inspecting && <div className="shelf-nav">
         <button aria-label="Previous shelf" disabled={shelf === 1} onClick={() => browse(-1)}><ChevronUp /></button>
         <strong aria-live="polite">Shelf {shelf} of {shelves.length}</strong>
         <button aria-label="Next shelf" disabled={shelf === shelves.length} onClick={() => browse(1)}><ChevronDown /></button>
         <Zoom value={zoom} set={setZoom} step={50} />
-      </div>
+      </div>}
+      <button onClick={exit} aria-label="Exit Shelf Focus"><X /></button>
+    </div>
+    <div hidden={inspecting}>
       <div className="shelf-window" key={shelf} role="group" aria-label={'Shelf ' + shelf}>
         <div className="walnut" data-zoom={zoom}>
           {copies.map((copy, slot) => {

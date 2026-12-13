@@ -69,6 +69,27 @@ test.describe('touch browsing without 3D', () => {
     await expect(spine).toBeVisible()
   })
 
+  test('landscape zoom leaves room for the title and separates zoom from exit', async ({ page }) => {
+    await page.setViewportSize({ width: 844, height: 390 })
+    await page.goto('/')
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    await button('Tour the demo').tap()
+    await button('Focus shelf').tap()
+    const zoom = await button('Zoom in').boundingBox()
+    const exit = await button('Exit Shelf Focus').boundingBox()
+    expect(Math.max(exit!.x - zoom!.x - zoom!.width, zoom!.y - exit!.y - exit!.height)).toBeGreaterThanOrEqual(8)
+
+    await button('Zoom in').tap()
+    const shelf = page.getByRole('dialog').getByRole('group')
+    for (const title of ['North and South', 'The Invisible Man', 'The Call of the Wild']) {
+      if (title !== 'North and South') await button('Next shelf').tap()
+      const label = shelf.getByText(title, { exact: true })
+      await label.scrollIntoViewIfNeeded()
+      await expect(label).toBeInViewport()
+      expect(await label.evaluate(el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth)).toBe(true)
+    }
+  })
+
   test('exiting or reloading during inspection keeps the original guest placement', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.goto('/')

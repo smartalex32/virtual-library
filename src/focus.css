@@ -33,7 +33,7 @@ body:has(.shelf-focus[open]) { overflow: hidden; }
 }
 .shelf-focus::backdrop { background: #100c0ac9; }
 .shelf-focus p, .shelf-focus output { color: inherit; }
-.shelf-focus button {
+dialog.shelf-focus button {
   min-width: 44px;
   min-height: 44px;
   width: auto;
@@ -45,7 +45,10 @@ body:has(.shelf-focus[open]) { overflow: hidden; }
   gap: 6px;
 }
 .shelf-focus button:disabled { opacity: .42; cursor: default; }
-.shelf-focus button:hover:enabled { background-color: #794c33; }
+@media (hover: hover) {
+  .shelf-focus button:hover:enabled { background-color: #794c33; }
+  .walnut button.binding:hover { filter: brightness(1.15); }
+}
 .shelf-focus button:focus-visible { outline: 3px solid #ffdfa0; }
 .shelf-focus svg { width: 19px; height: 19px; }
 .focus-bar, .shelf-nav, .book-zoom, .rotate {
@@ -54,8 +57,8 @@ body:has(.shelf-focus[open]) { overflow: hidden; }
   justify-content: center;
   gap: 8px;
 }
-.focus-bar { justify-content: space-between; }
-.shelf-nav { margin: 12px 0 20px; flex-wrap: wrap; }
+.focus-bar { justify-content: space-between; flex-wrap: wrap; }
+.shelf-nav { order: 1; flex-basis: 100%; margin: 4px 0 20px; flex-wrap: wrap; }
 .shelf-nav strong { min-width: 100px; text-align: center; }
 .book-zoom output { width: 48px; text-align: center; font-variant-numeric: tabular-nums; }
 .shelf-nav .book-zoom { margin-left: auto; }
@@ -116,7 +119,8 @@ body:has(.shelf-focus[open]) { overflow: hidden; }
   padding: 6% 0;
 }
 .walnut > span, .walnut button.binding {
-  width: calc(var(--scale) * clamp(44px, 6vw, 64px));
+  grid-template-columns: minmax(0, 1fr);
+  width: calc(var(--scale) * clamp(44px, 6vw, 60px));
   padding: 14px 0;
   font-size: min(calc(var(--scale) * clamp(16px, 1.65vw, 21px)), 3.6dvh, 29px);
 }
@@ -131,7 +135,7 @@ body:has(.shelf-focus[open]) { overflow: hidden; }
   }
   .shelf-focus .binding bdi { padding-bottom: 1.6em; }
 }
-.walnut button.binding:is(:hover, [aria-current]) {
+.walnut button.binding[aria-current] {
   transform: translateY(-7px);
   filter: brightness(1.25);
   z-index: 1;
@@ -148,6 +152,14 @@ body:has(.shelf-focus[open]) { overflow: hidden; }
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.walnut .binding bdi {
+  width: 88%;
+  white-space: normal;
+  text-wrap: balance;
+  align-content: center;
+  line-height: 1.3;
 }
 
 .inspect {
@@ -226,15 +238,26 @@ body:has(.shelf-focus[open]) { overflow: hidden; }
   .walnut > * { height: min(calc(39dvh * var(--scale)), 100dvh - 340px, 420px); }
   .browse-caption { font-size: 14px; }
   .walnut button.binding { font-size: clamp(15px, calc(var(--scale) * 2.5dvh), 24px); }
-  .shelf-nav { margin-block: 6px 10px; }
+  .shelf-nav { margin-block: 0 10px; }
 }
 @media (max-height: 530px) {
   .shelf-focus { padding-block: 8px; }
-  .shelf-nav { margin: 0 0 6px; }
-  .walnut button.binding { font-size: clamp(13px, calc(var(--scale) * 3.2dvh), 17px); padding-block: 6px; }
+  .shelf-nav { margin: 0 0 8px; }
+  .walnut button.binding { font-size: clamp(13px, calc(var(--scale) * 3.4dvh), 17px); padding-block: 6px; }
   .walnut { padding-top: 12px; border-width: 5px 10px 12px; }
   .walnut > * { height: calc(100dvh - 224px); min-height: 106px; }
   .browse-caption { margin-top: 4px; font-size: 14px; }
   .book-details { gap: 6px; }
   .metadata h2 { font-size: 21px; margin-block: 3px; }
+}
+
+/* Keep the shelf tools on one line when height is scarce. Reserve enough
+   room between zoom and dismissal for two separate touch targets. */
+@media (max-height: 530px) and (min-width: 510px) {
+  .focus-bar { gap: 20px; margin-bottom: 8px; }
+  .shelf-nav { order: 0; flex: 1; margin: 0; }
+  .walnut > * { height: calc(96dvh - 158px); }
+}
+@media (max-height: 530px) and (510px <= width < 680px) {
+  .focus-bar h2 { display: none; }
 }
