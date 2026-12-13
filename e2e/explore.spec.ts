@@ -1,7 +1,11 @@
 import { test, expect, type Page } from '@playwright/test'
 
 // Full Chromium supports pointer lock. The standalone headless shell rejects it.
-test.use({ channel: 'chromium' })
+test.use({ channel: 'chromium', actionTimeout: 25_000 })
+
+// Software WebGL on hosted runners makes each frame slower. Allow time for
+// the full journey while keeping individual actions and assertions bounded.
+const webglJourneyTimeout = process.env.CI ? 150_000 : 60_000
 
 async function shelve(page: Page) {
   await page.goto('/')
@@ -32,7 +36,7 @@ test('Explore failure keeps the same saved organizer available and focused', asy
 })
 
 test('keyboard travel and picking work offline, and graphics loss returns to the organizer', async ({ page, context }) => {
-  test.setTimeout(60_000)
+  test.setTimeout(webglJourneyTimeout)
   await page.setViewportSize({ width: 800, height: 520 })
   await shelve(page)
   await page.evaluate(async () => { await navigator.serviceWorker.ready })
@@ -66,7 +70,7 @@ test.describe('phone', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' })
 
   test('a drag never activates a zone or spine and travel preserves the view', async ({ page, context }) => {
-    test.setTimeout(60_000)
+    test.setTimeout(webglJourneyTimeout)
     await shelve(page)
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     await button('Explore').tap()
