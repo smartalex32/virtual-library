@@ -3,8 +3,9 @@ import { createRoot } from 'react-dom/client'
 import { BookOpen, BookPlus, Check, HardDrive, UserRound } from 'lucide-react'
 import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/lora'
-import { addCompletedBook, listCompletedBooks, type CompletedBook } from './catalog'
-import reading from './reading.svg'
+import { addCompletedBook, openLibrary, type CompletedBook, type GuestLibrary } from './catalog'
+import { ReadingNook } from './ReadingNook'
+import { locationName, shelves } from './nook'
 import './style.css'
 
 function BookForm({ onAdded }: { onAdded: (book: CompletedBook) => void }) {
@@ -63,27 +64,38 @@ function BookForm({ onAdded }: { onAdded: (book: CompletedBook) => void }) {
   )
 }
 
-function Collection({ books }: { books: CompletedBook[] }) {
+function Collection({ library, onSelect }: {
+  library: GuestLibrary
+  onSelect: (book: CompletedBook, button: HTMLButtonElement) => void
+}) {
+  const { books, placements } = library
+  const full = placements.length === shelves.flat().length
   return (
     <section aria-labelledby="collection-title">
       <h2 id="collection-title">Completed books <span className="count">{books.length}</span></h2>
       {books.length === 0 ? (
         <div className="empty">
-          <img src={reading} alt="" />
           <h3>Your shelf is waiting</h3>
           <p>Add the first book you’ve finished to start your collection.</p>
         </div>
       ) : (
         <ul>
-          {books.map(book => (
-            <li key={book.id}>
-              <div>
-                <h3>{book.title}</h3>
-                <p>{book.author}</p>
-              </div>
-              <span className="completed"><Check size={16} aria-hidden="true" /> Finished</span>
-            </li>
-          ))}
+          {books.map(book => {
+            const copy = placements.find(p => p.bookId === book.id)
+            return (
+              <li key={book.id}>
+                <div>
+                  <h3>{book.title}</h3>
+                  <p>{book.author}</p>
+                  <span className="completed"><Check size={16} aria-hidden="true" /> Finished</span>
+                </div>
+                {copy ? <span>{locationName(copy)}</span> : full ? <span>Bookcase full</span> : (
+                  <button className="secondary" aria-label={`Place on shelf · ${book.title}`}
+                    onClick={event => onSelect(book, event.currentTarget)}>Place on shelf</button>
+                )}
+              </li>
+            )
+          })}
         </ul>
       )}
     </section>
@@ -91,11 +103,13 @@ function Collection({ books }: { books: CompletedBook[] }) {
 }
 
 function Library() {
-  const [books, setBooks] = useState<CompletedBook[]>()
+  const [library, setLibrary] = useState<GuestLibrary>()
+  const [selected, setSelected] = useState<CompletedBook>()
+  const trigger = useRef<HTMLButtonElement | null>(null)
   const [unavailable, setUnavailable] = useState(false)
 
   useEffect(() => {
-    listCompletedBooks().then(setBooks, () => setUnavailable(true))
+    openLibrary().then(setLibrary, () => setUnavailable(true))
   }, [])
 
   return (
@@ -116,11 +130,27 @@ function Library() {
           <div role="alert">
             Your library couldn’t open. Allow site storage, close other library tabs and reload.
           </div>
-        ) : books ? (
-          <div className="layout">
-            <BookForm onAdded={book => setBooks([book, ...books])} />
-            <Collection books={books} />
-          </div>
+        ) : library ? (
+          <>
+            <ReadingNook library={library} selected={selected}
+              onCancel={() => {
+                setSelected(undefined)
+                requestAnimationFrame(() => trigger.current?.focus())
+              }}
+              onSaved={saved => {
+                setLibrary(saved)
+                setSelected(undefined)
+              }} />
+            <div className="layout" inert={!!selected}>
+              <BookForm onAdded={book => setLibrary(current => ({
+                ...current!, books: [book, ...current!.books],
+              }))} />
+              <Collection library={library} onSelect={(book, button) => {
+                trigger.current = button
+                setSelected(book)
+              }} />
+            </div>
+          </>
         ) : <p role="status">Opening your library…</p>}
       </main>
     </>

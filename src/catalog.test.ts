@@ -1,6 +1,7 @@
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { addCompletedBook, listCompletedBooks } from './catalog'
+import { addCompletedBook, listCompletedBooks, openLibrary, placeBook } from './catalog'
+import { shelves } from './nook'
 
 const book = { title: 'The Dispossessed', author: 'Ursula K. Le Guin', completed: true }
 
@@ -70,4 +71,35 @@ test('unavailable storage reports a failure for both reading and saving', async 
   vi.stubGlobal('indexedDB', undefined)
   await expect(listCompletedBooks()).rejects.toThrow()
   await expect(addCompletedBook(book)).rejects.toThrow()
+})
+
+test('placing a completed book preserves the catalog and reopens at the same position', async () => {
+  const saved = await addCompletedBook(book)
+  const position = shelves[1][4]
+  expect(await openLibrary()).toEqual({ books: [saved], placements: [] })
+  const library = await placeBook(saved.id, position)
+  expect(library.books).toEqual([saved])
+  expect(library.placements).toEqual([expect.objectContaining({ bookId: saved.id, ...position })])
+  expect(await placeBook(saved.id, position)).toEqual(library)
+  await expect(placeBook(saved.id, shelves[0][0])).rejects.toThrow()
+  expect(await openLibrary()).toEqual(library)
+})
+
+test('two readers of the same local save cannot claim the same space', async () => {
+  const first = await addCompletedBook(book)
+  const second = await addCompletedBook({ ...book, title: 'The Tombs of Atuan' })
+  const claims = await Promise.allSettled([first, second].map(b => placeBook(b.id, shelves[0][0])))
+  expect(claims.filter(c => c.status === 'fulfilled')).toHaveLength(1)
+  const library = await openLibrary()
+  expect(library.placements).toHaveLength(1)
+  const other = library.placements[0].bookId === first.id ? second : first
+  expect((await placeBook(other.id, shelves[0][1])).placements).toHaveLength(2)
+})
+
+test('a placement needs a real completed book and a valid shelf position', async () => {
+  const saved = await addCompletedBook(book)
+  await expect(placeBook('unknown', shelves[0][0])).rejects.toThrow()
+  await expect(placeBook(saved.id, { shelf: 1, offset: -1 })).rejects.toThrow()
+  await expect(placeBook(saved.id, { shelf: 4, offset: 0 })).rejects.toThrow()
+  expect(await openLibrary()).toEqual({ books: [saved], placements: [] })
 })
