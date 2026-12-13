@@ -1,7 +1,7 @@
 .nook { margin-bottom: 32px; overflow-wrap: anywhere; }
 .nook-heading, .placement { display: flex; align-items: center; gap: 12px; }
 .nook-heading { justify-content: space-between; margin-bottom: 14px; }
-.nook-heading span { font-size: 14px; font-weight: 600; }
+.nook-heading > span { font-size: 14px; font-weight: 600; }
 #instructions { margin-bottom: 12px; }
 .room {
   display: flex;
