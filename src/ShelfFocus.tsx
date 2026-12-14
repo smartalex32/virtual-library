@@ -31,8 +31,18 @@ function Zoom({ value, step, set }: { value: number, step: number, set: (n: numb
   </div>
 }
 
-function ShelfFocus({ library, selected, exit }: Props & { exit: () => void }) {
+function useModal() {
   const dialog = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const modal = dialog.current!
+    modal.showModal()
+    return () => modal.close()
+  }, [])
+  return dialog
+}
+
+function ShelfFocus({ library, selected, exit }: Props & { exit: () => void }) {
+  const dialog = useModal()
   const spine = useRef<HTMLButtonElement>(null)
   const returnButton = useRef<HTMLButtonElement>(null)
   const [shelf, setShelf] = useState(selected?.shelf ?? library.placements[0]?.shelf ?? 1)
@@ -43,12 +53,6 @@ function ShelfFocus({ library, selected, exit }: Props & { exit: () => void }) {
   const [index, setIndex] = useState(() => selected ? filled.indexOf(selected) : 0)
   const active = filled[index]
   const book = library.books.find(b => b.id === active?.bookId)
-
-  useLayoutEffect(() => {
-    const modal = dialog.current!
-    modal.showModal()
-    return () => modal.close()
-  }, [])
 
   useLayoutEffect(() => {
     if (inspecting) returnButton.current?.focus()
@@ -117,7 +121,20 @@ function ShelfFocus({ library, selected, exit }: Props & { exit: () => void }) {
   </dialog>
 }
 
-function Inspect({ book, copy }: { book: CompletedBook, copy: Placement }) {
+type Inspection = { book: CompletedBook, copy?: Placement }
+
+export function CatalogInspection({ book, copy, exit }: Inspection & { exit: () => void }) {
+  const dialog = useModal()
+  return <dialog ref={dialog} className="shelf-focus" aria-label="Inspect book"
+    onCancel={event => { event.preventDefault(); exit() }}>
+    <div className="focus-bar">
+      <button onClick={exit}><ArrowLeft />Back to catalog</button>
+    </div>
+    <Inspect book={book} copy={copy} />
+  </dialog>
+}
+
+function Inspect({ book, copy }: Inspection) {
   const [yaw, turn] = useState(20)
   const [pitch, tilt] = useState(-8)
   const [zoom, setZoom] = useState(0)
@@ -144,15 +161,19 @@ function Inspect({ book, copy }: { book: CompletedBook, copy: Placement }) {
       <div className="volume" aria-hidden style={{
         transform: `rotateX(${pitch}deg) rotateY(${yaw}deg) scale3d(${scale}, ${scale}, ${scale})`,
       }} data-binding={parseInt(book.id[0], 16) % 3}>
-        <div className="cover front"><bdi>{book.title}</bdi><span>❧</span><bdi>{book.author}</bdi></div>
+        <div className="cover front">
+          <bdi className={book.title.length > 40 ? 'long-title' : undefined}>{book.title}</bdi>
+          <span>❧</span>
+          <bdi>{book.author}</bdi>
+        </div>
         <div className="cover back"><span>❧</span></div>
         <div className="binding"><bdi>{book.title}</bdi></div>
         <div className="pages" /><div className="head" /><div className="tail" />
       </div>
     </div>
     <div className="book-details">
-      <div className="metadata">
-        <p>{locationName(copy)}</p>
+      <div className="metadata" tabIndex={0} role="group" aria-label="Book details">
+        <p>{copy ? locationName(copy) : 'Unshelved'}</p>
         <h2 dir="auto">{book.title}</h2>
         <p dir="auto">{book.author}</p>
       </div>
