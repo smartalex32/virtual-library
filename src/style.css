@@ -75,7 +75,7 @@ p { color: var(--muted); }
   gap: 7%;
   align-items: start;
 }
-.layout section { grid-area: 1 / 1; }
+.collection { grid-area: 1 / 1; min-width: 0; }
 .layout section > h2 { padding-block: 8px 17px; border-bottom: 1px solid var(--line); }
 .count {
   display: inline-block;
@@ -214,3 +214,7 @@ button.secondary:hover { background: #e4ece4; }
 .sample-shelves li { padding-block: 14px; flex-wrap: nowrap; }
 .sample-shelves li > div { margin: 0; flex: 1; min-width: 0; }
 .sample-shelves h3 { font-size: 18px; }
+
+.collection section + section { margin-top: 32px; }
+.layout button.plan { width: 100%; margin-top: 10px; }
+.reading-state { display: block; margin-top: 5px; font-size: 14px; color: #844022; }

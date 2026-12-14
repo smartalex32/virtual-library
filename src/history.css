@@ -70,3 +70,37 @@
 @media (max-width: 420px) {
   .history .dates, .history .named { grid-template-columns: 1fr; gap: 0; }
 }
+
+.history .planned { margin-bottom: 12px; }
+.history .abandoned { margin: 12px 0; }
+.history .tracking, .history .start-reading { margin-bottom: 20px; }
+.history progress { width: 100%; accent-color: var(--pine); }
+.history .progress-input { display: flex; gap: 10px; margin: 6px 0 10px; }
+.history .progress-input input {
+  border: 1px solid #858478;
+  border-radius: 6px;
+  width: 30%;
+  min-width: 70px;
+  color: inherit;
+  padding: 8px;
+}
+.history .tracking .history-actions { margin-top: 14px; }
+.history .history-actions button { padding-block: 8px; }
+.history [role=alert] { margin-bottom: 12px; }
+
+@media (min-width: 620px) and (max-height: 520px) {
+  .history:has(.tracking) { width: min(660px, 94vw); padding: 16px 24px; }
+  .history:has(.tracking) .work { margin-bottom: 8px; }
+  .history .tracking {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 20px;
+    align-items: center;
+    margin-bottom: 8px;
+  }
+  .history .tracking h3 { grid-area: 1 / 1; }
+  .history .tracking progress { grid-area: 2 / 1; }
+  .history .tracking label { grid-area: 1 / 2; margin: 0; }
+  .history .progress-input { grid-area: 2 / 2; }
+  .history .tracking .history-actions { grid-area: 3 / 2; margin-top: 0; }
+}

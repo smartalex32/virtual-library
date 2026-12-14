@@ -5,7 +5,7 @@ export type Edition = { id: string; format: typeof formats[number]; name: string
 export type Read = { id: string; editionIds: string[]; started: string | null; finished: string | null }
 export type ReadingHistory = { editions: Edition[]; reads: Read[] }
 
-export function historyOf(book: { id: string; readingHistory?: ReadingHistory }): ReadingHistory {
+export function historyOf(book: { id: string; completed: true; readingHistory?: ReadingHistory }): ReadingHistory {
   // A quick entry (including an older save) already represents one completion.
   return book.readingHistory ?? {
     editions: [],
@@ -56,5 +56,47 @@ export function validateHistory(history: ReadingHistory) {
         throw new ReadingError('The finish date can’t be before the start date.')
       }
     }
+  }
+}
+
+// Only confirmed reads enter ReadingHistory. An abandoned attempt keeps its
+// last known progress when the reader starts again.
+export type Attempt = { id: string; state: 'planned' | 'reading' | 'abandoned'; percent: number }
+export type ReadingAction =
+  | { type: 'start' }
+  | { type: 'progress' | 'abandon' | 'finish'; percent: number }
+
+export function validateAttempts(attempts: Attempt[], completed: boolean, reads: Read[]) {
+  const ids = new Set(reads.map(read => read.id))
+  if (!Array.isArray(attempts) || (!completed && !attempts.length)) throw new ReadingError('Invalid reading list.')
+  for (const [index, attempt] of attempts.entries()) {
+    if (!attempt || typeof attempt.id !== 'string' || !attempt.id.trim() || ids.has(attempt.id) ||
+        !['planned', 'reading', 'abandoned'].includes(attempt.state) ||
+        (attempt.state === 'planned' && (completed || attempts.length !== 1 || attempt.percent !== 0)) ||
+        (attempt.state !== 'abandoned' && index !== attempts.length - 1) ||
+        !Number.isInteger(attempt.percent) || attempt.percent < 0 || attempt.percent > 100) {
+      throw new ReadingError('Invalid reading attempt or progress.')
+    }
+    ids.add(attempt.id)
+  }
+}
+
+export function updateAttempts(attempts: Attempt[], action: ReadingAction) {
+  const last = attempts.at(-1)
+  if (action.type === 'start') {
+    if (last?.state === 'reading') throw new ReadingError('Already reading this book.')
+    if (last?.state === 'planned') last.state = 'reading'
+    else attempts.push({ id: crypto.randomUUID(), state: 'reading', percent: 0 })
+    return
+  }
+  if (last?.state !== 'reading') throw new ReadingError('Start reading first.')
+  if (!Number.isInteger(action.percent) || action.percent < 0 || action.percent > 100) {
+    throw new ReadingError('Enter a whole percentage from 0 to 100.')
+  }
+  switch (action.type) {
+    case 'progress': last.percent = action.percent; return
+    case 'abandon': last.state = 'abandoned'; last.percent = action.percent; return
+    case 'finish': return attempts.pop()
+    default: throw new ReadingError('Unknown reading action.')
   }
 }

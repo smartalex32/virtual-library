@@ -27,6 +27,8 @@ test('search and inspect placed and unshelved books by keyboard offline', async 
   const details = page.getByRole('dialog', { name: 'Inspect book' })
   await expect(search).toBeVisible()
   await page.getByRole('button', { name: 'Add to library' }).press('Tab')
+  await expect(page.getByRole('button', { name: 'Plan to read' })).toBeFocused()
+  await page.keyboard.press('Tab')
   await expect(search).toBeFocused()
   await page.keyboard.insertText('نهاية الشتاء')
   await expect(results).toHaveCount(1)

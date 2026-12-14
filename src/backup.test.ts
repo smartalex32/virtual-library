@@ -1,6 +1,7 @@
+import { encodeCatalog, verifyCatalog } from './backup'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { addCompletedBook, exportCatalog, openLibrary, restoreCatalog, ShelfHistory, type GuestLibrary } from './catalog'
+import { addCompletedBook, exportCatalog, openLibrary, planBook, restoreCatalog, ShelfHistory, type GuestLibrary } from './catalog'
 
 const input = { title: '雪国', author: '川端 康成', completed: true }
 
@@ -100,4 +101,29 @@ test('a rescue includes the unsaved book and the current library without changin
   const restored = await restoreCatalog(rescue)
   expect(restored.books).toEqual([expect.objectContaining(draft), ...saved.books])
   expect(restored.placements).toEqual(saved.placements)
+})
+
+test('even a checksummed file cannot place an unfinished work or invent progress or completions', async () => {
+  await example()
+  const plan = await planBook({ title: '山の音', author: '川端 康成' })
+  const file = await exportCatalog()
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  const edits: ((data: GuestLibrary) => void)[] = [
+    data => { data.placements[0].bookId = plan.id },
+    data => { data.unfinished![0].id = data.books[0].id },
+    data => { data.unfinished![0].attempts[0].percent = 80 },
+    data => { data.unfinished![0].attempts = [] },
+    data => { Object.assign(data.unfinished![0], { readingHistory: { editions: [], reads: [] } }) },
+    data => { Object.assign(data.unfinished![0], { completed: true }) },
+    data => { data.books[0].attempts = [{ id: data.books[0].id, state: 'reading', percent: 30 }] },
+  ]
+  for (const edit of edits) {
+    await expect(restoreCatalog(await rewrite(file, edit))).rejects.toThrow()
+    expect(await openLibrary()).toEqual({ books: [], placements: [] })
+  }
+})
+
+test('the portable format accepts an explicitly empty reading list', async () => {
+  const library = { ...await example(), unfinished: [] }
+  expect(await verifyCatalog(await encodeCatalog(library))).toEqual(library)
 })

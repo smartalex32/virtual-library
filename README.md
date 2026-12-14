@@ -4,6 +4,12 @@ Choose **Tour the demo** to browse sample books by shelf or walk through the fur
 
 Start a guest catalog of finished books. Choose **Place on shelf** beside a completed book, select an open position in the Reading Nook by touch, click or arrow keys, then confirm or cancel. Data stays in this browser profile on this origin. Clearing site data erases the catalog and arrangement. The [PRD](PRD.md) describes the planned library experience.
 
+## Track a book in progress
+
+Enter a title and author and choose **Plan to read**. In the reading list, open **Track reading** → **Start reading**. Save progress as a whole percentage. Even 100% leaves the book in the reading list until you choose **Mark finished** → **Confirm completion**.
+
+**Abandon** keeps the percentage where you stopped. **Start again** begins at zero. After finishing, open **Reading history** to edit dates and editions, start tracking a reread or record one you already finished. Rereading preserves previous reads and the book’s shelf position.
+
 ## Back up a guest library
 
 After the production app has loaded and installed its offline files, reopen the same address in the same browser to work offline. Choose **Export & restore** → **Export catalog** to download a private JSON file with your saved books and shelf and desk positions. Keep it outside browser storage. The file is unencrypted.
