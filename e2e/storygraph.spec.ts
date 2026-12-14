@@ -32,3 +32,18 @@ test('review StoryGraph rereads separately offline and reopen the original score
   await expect(dialog).toContainText('10 skipped · 0 invalid')
   await expect(button('Import selected (0)')).toBeDisabled()
 })
+
+test('keep generic mapping available for logs with reading status and date columns', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Import CSV' }).click()
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: 'Choose CSV' }).click()
+  await (await chooser).setFiles({
+    name: 'log.csv', mimeType: 'text/csv',
+    buffer: Buffer.from('Title,Author,Finished,Read Status,Dates Read\nOne,A,2021,finished,2021'),
+  })
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('combobox', { name: 'Finish date' })).toHaveValue('2')
+  await dialog.getByRole('button', { name: 'Review rows' }).click()
+  await expect(dialog).toContainText('Finished · 2021')
+})

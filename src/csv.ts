@@ -79,7 +79,9 @@ export function parseCsv(text: string): Csv {
 }
 
 export type CsvMapping = Mapping | 'goodreads' | 'storygraph'
-type Review = Candidate & {
+// A StoryGraph line can offer several independently selectable reads.
+type Entry = Candidate & { selectionId: number }
+export type ReviewedRow = Entry & {
   status: 'list' | 'add' | 'skip' | 'error' | 'match' | 'update'
   update?: {
     workId: string
@@ -94,9 +96,6 @@ type Review = Candidate & {
   defaultChoice?: number
   imported?: boolean
 }
-
-// A StoryGraph line can offer several independently selectable reads.
-export type ReviewedRow = Review & { selectionId: number }
 
 function mappedColumns(headers: string[], mapping: Mapping) {
   const { title, author, finished, source, ...extra } = mapping
@@ -177,7 +176,9 @@ export function reviewCsv({ headers, records }: Csv, mapping: CsvMapping, librar
     return error ? [{ candidate: items[0].candidate, error }] : items
   })
   if (entries.length > 500) throw new ReadingError('Choose up to 500 entries including rereads.')
-  const parsed = entries.map(({ candidate, error }) => {
+  let next = records.at(-1)!.line
+  const parsed = entries.map(({ candidate: item, error }) => {
+    const candidate = { ...item, selectionId: (item.storygraph?.ordinal ?? 1) > 1 ? ++next : item.line }
     if (!error && !candidate.title.trim()) error = 'Missing title.'
     if (!error && !candidate.author.trim()) error = 'Missing author.'
     if (!error) {
@@ -202,8 +203,8 @@ export function reviewCsv({ headers, records }: Csv, mapping: CsvMapping, librar
 
   const completions = new Set(parsed.filter(({ candidate, error, record }) =>
     !error && !conflicts.has(record) && (candidate.goodreads?.shelf ?? candidate.storygraph?.status) === 'read').map(({ candidate }) => workKey(candidate)))
-  const pending = new Map<string, Candidate>()
-  const rows = parsed.map<Review>(({ candidate, record, error }) => {
+  const pending = new Map<string, Entry[]>()
+  const rows = parsed.map<ReviewedRow>(({ candidate, record, error }) => {
     if (error) return { ...candidate, status: 'error', reason: error }
     const { line, format, rating } = candidate
     const id = workKey(candidate)
@@ -246,12 +247,13 @@ export function reviewCsv({ headers, records }: Csv, mapping: CsvMapping, librar
     }
     const reason = blocked.get(id)
     if (reason) return { ...candidate, status: 'skip', reason }
-    const first = pending.get(id)
+    const targets = pending.get(id) ?? []
+    const first = targets[0]
     const group = books.get(id)
     if (state) {
       if (first || group || completions.has(id)) return { ...candidate, status: 'skip',
         reason: 'Already in your catalog or listed elsewhere in this file. Check your reading history.' }
-      pending.set(id, candidate)
+      pending.set(id, [candidate])
       return { ...candidate, status: 'list' }
     }
     // Keep the original mapper conservative for anonymous, imprecise repeats.
@@ -260,15 +262,15 @@ export function reviewCsv({ headers, records }: Csv, mapping: CsvMapping, librar
         ' Enter a source name to review matches.' }
     }
     if (group) return { ...candidate, status: 'match', ...suggest(candidate, group) }
-    if (first?.line === line) return { ...candidate, status: 'add' }
-    if (first) return { ...candidate, status: 'match', ...suggestInFile(candidate, first) }
-    pending.set(id, candidate)
+    if (first && first.line !== line) return { ...candidate, status: 'match', ...suggestInFile(candidate, targets) }
+    targets.push(candidate)
+    pending.set(id, targets)
     return { ...candidate, status: 'add' }
   })
 
   // Two distinct records from the same log could be genuine same-day
   // rereads. Don't automatically fold both into a single saved read.
-  const automatic = new Map<string, Review>()
+  const automatic = new Map<string, ReviewedRow>()
   for (const row of rows) {
     const choice = row.defaultChoice === undefined ? undefined : row.choices?.[row.defaultChoice]
     if (!choice?.readId) continue
@@ -279,11 +281,7 @@ export function reviewCsv({ headers, records }: Csv, mapping: CsvMapping, librar
       previous.reason = row.reason = 'Multiple rows match this read. Review each one separately.'
     } else automatic.set(id, row)
   }
-  let next = records.at(-1)!.line
-  return {
-    rows: rows.map(row => ({ ...row, selectionId: (row.storygraph?.ordinal ?? 1) > 1 ? ++next : row.line })),
-    missing: [...missing.values()],
-  }
+  return { rows, missing: [...missing.values()] }
 }
 
 // A file can revise several records for one read. Preview the same combined

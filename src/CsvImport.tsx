@@ -293,8 +293,8 @@ function ReviewRow({ row, choice, choose, checked, toggle }: {
           </select>
         </label>
         {option?.read && reads.length > 1 && <p>{option.label} shows <DateText date={option.read.finished} /></p>}
-        {option?.linkToFirst && <p>Keep both records as one completion. Select row {option.afterLine} too.</p>}
-        {option && !option.readId && !option.linkToFirst && <p>{option.workId || option.afterLine
+        {option?.linkSelection && <p>Keep both records as one completion. Select {row.storygraph ? 'the matching read in ' : ''}row {option.afterLine} too.</p>}
+        {option && !option.readId && !option.linkSelection && <p>{option.workId || option.afterLine
           ? 'Add a completion to the same work.' : 'Add a new work and one completion.'}</p>}
       </div>
       {confirm}

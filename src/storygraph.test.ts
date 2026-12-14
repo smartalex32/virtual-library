@@ -86,3 +86,28 @@ test('select a single reread, then reconcile the other read and a revised rating
   const later = await preview(entry.replace('read,2,"', 'read,3,"2024/02, ').replace('14/09/2023', '2024/02'))
   expect(later.rows.map(row => row.status)).toEqual(['skip', 'skip', 'match'])
 })
+
+test.each([true, false])('link audio to the selected print reread by date (include earlier read: %s)', async includeEarlier => {
+  const rows = [
+    'One,A,read,2,"2025/02/10, 2019/07/15",2025/02/10,4,123,hardcover,',
+    'One,A,read,1,2025/02/10,,4.75,456,audio,',
+  ]
+  const draft = await preview(...rows)
+  const [earlier, later, audio] = draft.rows
+  const index = audio.choices!.findIndex(choice => choice.label === 'Link to 2025-02-10')
+  expect(index).toBeGreaterThanOrEqual(0)
+  const decisions = { [audio.selectionId]: index }
+  await expect(draft.apply([earlier.selectionId, audio.selectionId], decisions)).rejects.toThrow(/matching read/)
+  expect((await openLibrary()).books).toEqual([])
+  const ids = [later.selectionId, audio.selectionId]
+  if (includeEarlier) ids.push(earlier.selectionId)
+  const { library } = await draft.apply(ids, decisions)
+  expect(library.books).toHaveLength(1)
+  const { reads } = historyOf(library.books[0])
+  expect(reads).toHaveLength(includeEarlier ? 2 : 1)
+  if (includeEarlier) expect(reads[0].links).toBeUndefined()
+  expect(reads.at(-1)).toMatchObject({
+    finished: '2025-02-10', links: [{ format: 'Audiobook', rating: '4.75' }],
+  })
+  expect((await preview(...rows)).rows.slice(1).map(row => row.status)).toEqual(['skip', 'skip'])
+})

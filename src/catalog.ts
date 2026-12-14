@@ -204,6 +204,7 @@ export async function previewCsv(text: string, columns: CsvMapping) {
         const existing = new Map(library.books.map(book => [book.id, book]))
         const changed = new Set<CompletedBook>()
         const additions = new Map<number, CompletedBook>()
+        const newReadIds = new Map<number, string>()
         for (const row of current) {
           const { selectionId, status, choices: options, defaultChoice, reason, imported, update, ...record } = row
           if (status === 'list') {
@@ -229,6 +230,10 @@ export async function previewCsv(text: string, columns: CsvMapping) {
           const index = choices[selectionId] ?? defaultChoice
           const choice = index !== undefined && Number.isInteger(index) ? options?.[index] : undefined
           if (status === 'match' && !choice) throw new ReadingError('Choose how to save row ' + row.line + '.')
+          const readId = choice?.linkSelection ? newReadIds.get(choice.linkSelection) : choice?.readId
+          if (choice?.linkSelection && !readId) {
+            throw new ReadingError('Select row ' + choice.afterLine + ' with the matching read before linking row ' + row.line + '.')
+          }
           let book: CompletedBook
           if (choice?.afterLine) {
             const earlier = additions.get(choice.afterLine)
@@ -246,8 +251,8 @@ export async function previewCsv(text: string, columns: CsvMapping) {
             additions.set(row.line, book)
           }
           book.readingHistory ??= historyOf(book)
-          const readId = choice?.linkToFirst ? book.readingHistory.reads[0].id : choice?.readId
           importRead(book.readingHistory, { ...record, batchId }, readId)
+          if (!readId) newReadIds.set(selectionId, book.readingHistory.reads.at(-1)!.id)
         }
         for (const book of [...changed, ...additions.values()]) {
           validateHistory(book.readingHistory!)

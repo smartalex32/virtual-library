@@ -3,7 +3,7 @@ import type { Candidate } from './reconcile'
 
 export function isStoryGraph(headers: string[]) {
   const names = headers.map(name => name.toLowerCase())
-  return names.includes('read status') && (names.includes('dates read') || names.includes('isbn/uid'))
+  return ['authors', 'read status', 'read count', 'dates read', 'star rating'].every(key => names.includes(key))
 }
 
 // Dates Read uses year-first ranges. Older exports also used day/month/year
