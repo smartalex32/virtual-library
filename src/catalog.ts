@@ -220,7 +220,8 @@ export async function previewCsv(text: string, columns: Mapping) {
             additions.set(row.line, book)
           }
           book.readingHistory ??= historyOf(book)
-          importRead(book.readingHistory, { ...record, batchId }, choice?.readId)
+          const readId = choice?.linkToFirst ? book.readingHistory.reads[0].id : choice?.readId
+          importRead(book.readingHistory, { ...record, batchId }, readId)
         }
         for (const book of [...changed, ...additions.values()]) {
           validateHistory(book.readingHistory!)

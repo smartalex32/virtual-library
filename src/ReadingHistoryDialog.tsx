@@ -234,6 +234,7 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
             <SourceDetails record={record} />
             <div className="source-actions">
               {(['reread', 'work'] as const).map(as => <button key={as} className="secondary" disabled={busy}
+                aria-label={`Separate ${as} · ${record.source ?? 'CSV'} · Row ${record.line}`}
                 onClick={() => setSplit({ record, action: { readId: read.id, link, as } })}>
                 {as === 'reread' ? 'Separate reread' : 'Separate work'}
               </button>)}

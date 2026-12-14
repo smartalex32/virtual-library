@@ -160,7 +160,7 @@ export function CsvImport({ onSaved, close }: {
       {preview && <fieldset disabled={!!busy}>
         <legend>{count('add')} new · {matches ? matches + (matches === 1 ? ' match · ' : ' matches · ') : ''}{count('skip')} skipped · {count('error')} invalid</legend>
         <p>Check only books you finished. {matches
-          ? 'Linking keeps the saved date and score. You can separate records in Reading history.'
+          ? 'The count includes linked rows. Linking keeps the first date and score. Separate records in Reading history.'
           : 'Each new work adds one completion and one unshelved book.'}</p>
         <button className="secondary change-columns" onClick={() => { setError(''); setPreview(undefined) }}>Change columns</button>
         {preview.rows.map(row => <ReviewRow key={row.line} row={row}
@@ -214,7 +214,8 @@ function ReviewRow({ row, choice, choose, checked, toggle }: {
         </select>
       </label>
       {option?.readId && reads.length > 1 && <p>{option.details}</p>}
-      {option && !option.readId && <p>{option.workId || option.afterLine
+      {option?.linkToFirst && <p>Keep both records as one completion. Select row {option.afterLine} too.</p>}
+      {option && !option.readId && !option.linkToFirst && <p>{option.workId || option.afterLine
         ? 'Add a completion to the same work.' : 'Add a new work and one completion.'}</p>}
     </div>}
     {(status === 'add' || choices) && <label className="confirm-row">

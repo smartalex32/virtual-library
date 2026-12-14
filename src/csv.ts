@@ -1,4 +1,4 @@
-import { finishDate, recordKey, suggest, workKey, type Candidate, type Choice } from './reconcile'
+import { finishDate, recordKey, suggest, suggestInFile, workKey, type Candidate, type Choice } from './reconcile'
 import type { CompletedBook, GuestLibrary } from './catalog'
 import { checkDate, evidence, formats, historyOf, ReadingError } from './reading'
 
@@ -101,7 +101,7 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping, library: 
   }
   for (const book of library.unfinished ?? []) blocked.set(workKey(book), 'Already on your reading list. Finish it there.')
   const seen = new Map<string, number>()
-  const pending = new Map<string, number>()
+  const pending = new Map<string, Candidate>()
   const rows = records.map<ReviewedRow>(({ line, cells, error }) => {
     const field = (column?: number) => column !== undefined && cells[column]?.trim() ? cells[column] : undefined
     const medium = field(extra.format)
@@ -142,13 +142,12 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping, library: 
     const group = books.get(id)
     // Keep the original mapper conservative for anonymous, imprecise repeats.
     if ((first || group) && !candidate.source && !format && !candidate.recordId && !rating && finishDate(candidate)?.length !== 10) {
-      return { ...candidate, status: 'skip', reason: (first ? 'Same title and author as row ' + first + '.' : 'Already in your catalog.') +
+      return { ...candidate, status: 'skip', reason: (first ? 'Same title and author as row ' + first.line + '.' : 'Already in your catalog.') +
         ' Enter a source name to review matches.' }
     }
     if (group) return { ...candidate, status: 'match', ...suggest(candidate, group) }
-    if (first) return { ...candidate, status: 'match', reason: 'Same title and author as row ' + first + '.',
-      choices: [{ label: 'Reread of row ' + first, afterLine: first }, { label: 'Different work' }] }
-    pending.set(id, line)
+    if (first) return { ...candidate, status: 'match', ...suggestInFile(candidate, first) }
+    pending.set(id, candidate)
     return { ...candidate, status: 'add' }
   })
 

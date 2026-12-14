@@ -27,7 +27,7 @@ export function recordKey(row: Candidate) {
     [source, workKey(row), row.format, normalize(row.edition), finishDate(row)])
 }
 
-function sameEdition(record: Candidate, edition: Edition) {
+function sameEdition(record: Candidate, edition: EditionDetails) {
   return record.format === edition.format && normalize(record.edition) === normalize(edition.name)
 }
 
@@ -37,21 +37,53 @@ export type Choice = {
   workId?: string
   readId?: string
   afterLine?: number
+  linkToFirst?: boolean
 }
 
-function compare(row: Candidate, read: Read, editions: Edition[]) {
-  const date = finishDate(row)
-  if (date?.length !== 10 || read.finished?.length !== 10) return 'uncertain'
-  const days = Math.abs(Date.parse(date) - Date.parse(read.finished)) / 86400000
+type EditionDetails = Pick<Edition, 'format' | 'name'>
+
+function sourceEditions(record: Candidate): EditionDetails[] {
+  return record.format ? [{ format: record.format, name: record.edition ?? '' }] : []
+}
+
+function compare(row: Candidate, date: string | null, editions: EditionDetails[]) {
+  const finished = finishDate(row)
+  if (finished?.length !== 10 || date?.length !== 10) return 'uncertain'
+  const days = Math.abs(Date.parse(finished) - Date.parse(date)) / 86400000
   if (days > 3) return 'reread'
-  // Format alone cannot identify an edition. An exact match also needs
-  // independent sources, never two records from the same log.
-  if (row.edition && editions.some(e => sameEdition(row, e))) {
-    if (days) return 'near'
-    if (!evidence(read).some(r => normalize(r.source ?? 'CSV') === normalize(row.source ?? 'CSV'))) return 'exact'
-  }
+  if (row.edition && editions.some(e => sameEdition(row, e))) return days ? 'near' : 'exact'
   if (!days && row.format && editions.length && !editions.some(e => e.format === row.format)) return 'mixed'
   return 'uncertain'
+}
+
+// Keep each source's date paired with its own edition. A linked audio
+// edition, for instance, didn't necessarily finish on the print date.
+function compareRead(row: Candidate, read: Read, editions: Edition[]) {
+  const records = evidence(read)
+  const results = records.map(record => compare(row, finishDate(record), sourceEditions(record)))
+  const base = editions.filter(e => !read.linkedEditionIds?.includes(e.id))
+  results.push(compare(row, read.finished, base))
+  if (results.includes('exact')) {
+    const repeated = records.some(r => normalize(r.source ?? 'CSV') === normalize(row.source ?? 'CSV'))
+    return repeated ? 'same-source' : 'exact'
+  }
+  if (results.includes('near')) return 'near'
+  if (results.includes('mixed')) return 'mixed'
+  return results.every(kind => kind === 'reread') ? 'reread' : 'uncertain'
+}
+
+export function suggestInFile(row: Candidate, first: Candidate) {
+  const kind = compare(row, finishDate(first), sourceEditions(first))
+  const earlier = 'row ' + first.line
+  const reason = kind === 'mixed' ? 'Same day, different formats. One mixed-format read with ' + earlier + '?'
+    : kind === 'near' ? 'Same edition within three days of ' + earlier + '. Possibly the same read.'
+    : 'Same title and author as ' + earlier + '.'
+  // Within one source, even identical dates require a choice.
+  return { reason, choices: [
+    { label: 'Reread of ' + earlier, afterLine: first.line },
+    { label: 'Different work' },
+    { label: 'Link to ' + earlier, afterLine: first.line, linkToFirst: true },
+  ] }
 }
 
 export function suggest(row: Candidate, books: CompletedBook[]) {
@@ -62,19 +94,24 @@ export function suggest(row: Candidate, books: CompletedBook[]) {
     const prefix = books.length > 1 ? 'Book ' + (index + 1) + ' · ' : ''
     for (const [i, read] of history.reads.entries()) {
       const used = history.editions.filter(e => read.editionIds.includes(e.id))
-      const sources = evidence(read).map(r => r.source ?? 'CSV').join(', ')
+      const sources = evidence(read).map(record => {
+        const source = record.source ?? 'CSV'
+        const date = finishDate(record)
+        return date === read.finished ? source :
+          [source, date ?? 'Unknown date', record.format, record.edition].filter(Boolean).join(' · ')
+      }).join(', ')
       const label = prefix + 'Read ' + (i + 1)
       const details = [read.finished ?? 'Unknown date',
         used.map(editionLabel).join(' + ') || 'Unknown edition', sources,
         read.rating != null ? read.rating + ' / 5' : 'Unrated'].filter(Boolean).join(' · ')
       const choice = choices.push({ label, details, workId: book.id, readId: read.id }) - 1
-      matches.push({ choice, kind: compare(row, read, used) })
+      matches.push({ choice, kind: compareRead(row, read, used) })
     }
     choices.push({ label: prefix + 'Separate reread', workId: book.id })
   }
   choices.push({ label: 'Different work' })
   const exact = matches.filter(m => m.kind === 'exact')
-  if (books.length === 1 && exact.length === 1) {
+  if (books.length === 1 && exact.length === 1 && !matches.some(m => m.kind === 'same-source')) {
     return { choices, defaultChoice: exact[0].choice, reason: 'Same edition and date. Link without adding a completion.' }
   }
   if (books.length === 1 && matches.every(m => m.kind === 'reread')) {
@@ -82,7 +119,7 @@ export function suggest(row: Candidate, books: CompletedBook[]) {
   }
   const suggestion = matches.find(m => m.kind === 'near' || m.kind === 'mixed')
   const reason = exact.length || books.length > 1 ? 'Several possible matches. Choose a read or keep this separate.'
-    : suggestion?.kind === 'near' ? 'Same edition within three days. Link to read ' + (suggestion.choice + 1) + '?'
+    : suggestion?.kind === 'near' ? 'Same edition within three days. Possibly the same as read ' + (suggestion.choice + 1) + '.'
     : suggestion?.kind === 'mixed' ? 'Same day, different formats. Was read ' + (suggestion.choice + 1) + ' a mixed-format read?'
     : 'The details are inconclusive. Choose a read or keep this separate.'
   return { choices, reason, defaultChoice: undefined }
