@@ -24,6 +24,10 @@ export function finishDate(record: Candidate) {
 // completion evidence, never the line number or a mutable score.
 export function recordKey(row: Candidate) {
   const source = sourceKey(row.source)
+  if (row.storygraph) {
+    const { uid, status } = row.storygraph
+    return JSON.stringify([source, 'export', uid || [workKey(row), row.format], status === 'read', finishDate(row)])
+  }
   return JSON.stringify(row.recordId ? [source, row.recordId.trim()] :
     [source, workKey(row), row.format, normalize(row.edition), finishDate(row)])
 }
@@ -52,7 +56,7 @@ export type Choice = {
   workId?: string
   readId?: string
   afterLine?: number
-  linkToFirst?: boolean
+  linkSelection?: number
 }
 
 type EditionDetails = Pick<Edition, 'format' | 'name'>
@@ -95,17 +99,23 @@ function sourceRecord(record: Candidate): SourceRecord {
     edition: [record.format, record.edition].filter(Boolean).join(' · ') }
 }
 
-export function suggestInFile(row: Candidate, first: Candidate) {
+export function suggestInFile(row: Candidate, targets: (Candidate & { selectionId: number })[]) {
+  const first = targets[0]
   const kind = compare(row, finishDate(first), sourceEditions(first))
   const earlier = 'row ' + first.line
-  const reason = kind === 'mixed' ? 'Same day, different formats. One mixed-format read with ' + earlier + '?'
+  const multiple = Number(first.storygraph?.count) > 1
+  const reason = multiple ? 'Several reads in ' + earlier + '. Choose the finish date to link or keep this separate.'
+    : kind === 'mixed' ? 'Same day, different formats. One mixed-format read with ' + earlier + '?'
     : kind === 'near' ? 'Same edition within three days of ' + earlier + '. Possibly the same read.'
     : 'Same title and author as ' + earlier + '.'
   // Within one source, even identical dates require a choice.
   return { reason, choices: [
     { label: 'Reread of ' + earlier, afterLine: first.line },
     { label: 'Different work' },
-    { label: 'Link to ' + earlier, afterLine: first.line, linkToFirst: true },
+    ...targets.map(target => ({
+      label: 'Link to ' + (multiple ? target.finished : earlier),
+      afterLine: first.line, linkSelection: target.selectionId,
+    })),
   ] }
 }
 
@@ -172,7 +182,7 @@ export function importRead(history: ReadingHistory, record: ImportRecord, readId
     return
   }
   const read: Read = {
-    id: crypto.randomUUID(), started: null, finished: finishDate(record),
+    id: crypto.randomUUID(), started: record.storygraph?.started ?? null, finished: finishDate(record),
     editionIds: editionId ? [editionId] : [], csv: record,
   }
   const score = nativeScore(latestScore(record))

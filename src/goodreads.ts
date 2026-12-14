@@ -1,17 +1,9 @@
 import type { Candidate } from './reconcile'
-import { ReadingError, type Attempt } from './reading'
+import { ReadingError, listState } from './reading'
 
 export function isGoodreads(headers: string[]) {
   const names = headers.map(name => name.toLowerCase())
   return names.includes('exclusive shelf') && (names.includes('book id') || names.includes('date read'))
-}
-
-export function listState(shelf?: string): Attempt['state'] | undefined {
-  switch (shelf) {
-    case 'currently-reading': return 'reading'
-    case 'to-read': return 'planned'
-    case 'did-not-finish': return 'abandoned'
-  }
 }
 
 // Goodreads wraps numeric identifiers as spreadsheet strings to retain
@@ -52,7 +44,7 @@ export function goodreadsColumns(headers: string[]) {
       ...(format && { format, edition: isbn13 ?? isbn }),
       ...(rating && rating !== '0' && { rating, scale: '5' }),
     }
-    const error = shelf !== 'read' && !listState(shelf) ? 'Unrecognized Goodreads shelf. Check the exclusive shelf.'
+    const error = shelf !== 'read' && !listState(candidate) ? 'Unrecognized Goodreads shelf. Check the exclusive shelf.'
       : rating && !/^[0-5]$/.test(rating) ? 'Use a Goodreads rating from 0 to 5.' : undefined
     return { candidate, error }
   }

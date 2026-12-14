@@ -1,8 +1,9 @@
-import { goodreadsColumns, listState } from './goodreads'
+import { storyGraphColumns } from './storygraph'
+import { goodreadsColumns } from './goodreads'
 import { latestScore, ratingState, resolveRating, sourceKey, type RatingState } from './importRatings'
 import { finishDate, recordKey, suggest, suggestInFile, workKey, type Candidate, type Choice } from './reconcile'
 import type { CompletedBook, GuestLibrary } from './catalog'
-import { checkDate, evidence, formats, historyOf, ReadingError, type Read } from './reading'
+import { checkDate, listState, evidence, formats, historyOf, ReadingError, type Read } from './reading'
 
 export const maxCsvBytes = 256 * 1024
 export type Mapping = {
@@ -77,7 +78,10 @@ export function parseCsv(text: string): Csv {
   return { headers: header.cells.map(cell => cell.trim()), records }
 }
 
-export type ReviewedRow = Candidate & {
+export type CsvMapping = Mapping | 'goodreads' | 'storygraph'
+// A StoryGraph line can offer several independently selectable reads.
+type Entry = Candidate & { selectionId: number }
+export type ReviewedRow = Entry & {
   status: 'list' | 'add' | 'skip' | 'error' | 'match' | 'update'
   update?: {
     workId: string
@@ -124,11 +128,12 @@ function mappedColumns(headers: string[], mapping: Mapping) {
   }
 }
 
-export function reviewCsv({ headers, records }: Csv, mapping: Mapping | 'goodreads', library: GuestLibrary) {
-  const goodreads = mapping === 'goodreads'
-  const mappedRow = goodreads ? goodreadsColumns(headers) : mappedColumns(headers, mapping)
-  const hasRatings = goodreads ? headers.some(h => h.toLowerCase() === 'my rating') : mapping.rating !== undefined
-  const source = goodreads ? 'Goodreads' : mapping.source
+export function reviewCsv({ headers, records }: Csv, mapping: CsvMapping, library: GuestLibrary) {
+  const mappedRow = mapping === 'storygraph' ? storyGraphColumns(headers)
+    : mapping === 'goodreads' ? goodreadsColumns(headers) : mappedColumns(headers, mapping)
+  const hasRatings = mapping === 'storygraph' || (mapping === 'goodreads'
+    ? headers.some(h => h.toLowerCase() === 'my rating') : mapping.rating !== undefined)
+  const source = mapping === 'storygraph' ? 'StoryGraph' : mapping === 'goodreads' ? 'Goodreads' : mapping.source
   const books = new Map<string, CompletedBook[]>()
   const blocked = new Map<string, string>()
   const log = sourceKey(source?.trim() || undefined)
@@ -164,11 +169,16 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping | 'goodrea
   // contradict the first one even when one matches the saved score exactly.
   const seen = new Map<string, Candidate>()
   const conflicts = new Set<string>()
-  const parsed = records.map(({ line, cells, error }) => {
+  const entries = records.flatMap(({ line, cells, error }) => {
     const result = mappedRow(line, cells)
-    const { candidate } = result
-    error ??= result.error
+    const items: { candidate: Candidate; error?: string }[] = Array.isArray(result) ? result : [result]
     if (!error && cells.length !== headers.length) error = `Expected ${headers.length} columns, found ${cells.length}.`
+    return error ? [{ candidate: items[0].candidate, error }] : items
+  })
+  if (entries.length > 500) throw new ReadingError('Choose up to 500 entries including rereads.')
+  let next = records.at(-1)!.line
+  const parsed = entries.map(({ candidate: item, error }) => {
+    const candidate = { ...item, selectionId: (item.storygraph?.ordinal ?? 1) > 1 ? ++next : item.line }
     if (!error && !candidate.title.trim()) error = 'Missing title.'
     if (!error && !candidate.author.trim()) error = 'Missing author.'
     if (!error) {
@@ -181,7 +191,9 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping | 'goodrea
       const first = seen.get(record)
       if (!first) seen.set(record, candidate)
       else if (first.rating !== candidate.rating || first.scale !== candidate.scale || workKey(first) !== workKey(candidate) ||
-          (goodreads && (first.finished !== candidate.finished || first.goodreads?.shelf !== candidate.goodreads?.shelf ||
+          (candidate.storygraph && (first.storygraph?.status !== candidate.storygraph.status ||
+            first.storygraph.started !== candidate.storygraph.started || first.storygraph.binding !== candidate.storygraph.binding)) ||
+          (mapping === 'goodreads' && (first.finished !== candidate.finished || first.goodreads?.shelf !== candidate.goodreads?.shelf ||
             first.goodreads?.isbn !== candidate.goodreads?.isbn || first.goodreads?.isbn13 !== candidate.goodreads?.isbn13))) {
         conflicts.add(record)
       }
@@ -190,8 +202,8 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping | 'goodrea
   })
 
   const completions = new Set(parsed.filter(({ candidate, error, record }) =>
-    !error && !conflicts.has(record) && candidate.goodreads?.shelf === 'read').map(({ candidate }) => workKey(candidate)))
-  const pending = new Map<string, Candidate>()
+    !error && !conflicts.has(record) && (candidate.goodreads?.shelf ?? candidate.storygraph?.status) === 'read').map(({ candidate }) => workKey(candidate)))
+  const pending = new Map<string, Entry[]>()
   const rows = parsed.map<ReviewedRow>(({ candidate, record, error }) => {
     if (error) return { ...candidate, status: 'error', reason: error }
     const { line, format, rating } = candidate
@@ -205,11 +217,12 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping | 'goodrea
     const firstLine = seen.get(record)!.line
     if (line !== firstLine) return { ...candidate, status: 'skip', reason: 'Same record as row ' + firstLine + '.' }
     const priorList = listed.get(record)
-    const state = listState(candidate.goodreads?.shelf)
+    const state = listState(candidate)
     if (priorList || (saved && state)) {
       const prior = priorList ?? evidence(saved!.read)[saved!.index]
       if (workKey(prior) !== id) return { ...candidate, status: 'error', reason: 'This record ID belongs to another book.' }
-      return { ...candidate, status: 'skip', imported: prior.goodreads?.shelf === candidate.goodreads?.shelf,
+      return { ...candidate, status: 'skip', imported: prior.goodreads?.shelf === candidate.goodreads?.shelf &&
+        prior.storygraph?.status === candidate.storygraph?.status,
         reason: 'Already in your catalog. Manage progress in Reading history.' }
     }
     if (saved) {
@@ -219,7 +232,10 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping | 'goodrea
         return { ...candidate, status: 'error', reason: 'This record ID belongs to another book. Check the source and ID.' }
       }
       const prior = latestScore(original)
-      if (hasRatings && (prior.rating !== rating || prior.scale !== candidate.scale)) {
+      // Earlier reads have no score column of their own. A new reread
+      // must never propose erasing the previous last read's rating.
+      const ratedRow = !candidate.storygraph || candidate.storygraph.ordinal === Number(candidate.storygraph.count)
+      if (ratedRow && hasRatings && (prior.rating !== rating || prior.scale !== candidate.scale)) {
         return { ...candidate, status: 'update', update: {
           workId: book.id, readId: read.id, readNumber, finished: read.finished, index, state: ratingState(read),
         } }
@@ -231,12 +247,13 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping | 'goodrea
     }
     const reason = blocked.get(id)
     if (reason) return { ...candidate, status: 'skip', reason }
-    const first = pending.get(id)
+    const targets = pending.get(id) ?? []
+    const first = targets[0]
     const group = books.get(id)
     if (state) {
       if (first || group || completions.has(id)) return { ...candidate, status: 'skip',
         reason: 'Already in your catalog or listed elsewhere in this file. Check your reading history.' }
-      pending.set(id, candidate)
+      pending.set(id, [candidate])
       return { ...candidate, status: 'list' }
     }
     // Keep the original mapper conservative for anonymous, imprecise repeats.
@@ -245,8 +262,9 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping | 'goodrea
         ' Enter a source name to review matches.' }
     }
     if (group) return { ...candidate, status: 'match', ...suggest(candidate, group) }
-    if (first) return { ...candidate, status: 'match', ...suggestInFile(candidate, first) }
-    pending.set(id, candidate)
+    if (first && first.line !== line) return { ...candidate, status: 'match', ...suggestInFile(candidate, targets) }
+    targets.push(candidate)
+    pending.set(id, targets)
     return { ...candidate, status: 'add' }
   })
 
@@ -272,7 +290,7 @@ export function proposedRating(row: ReviewedRow, selected: ReviewedRow[], decisi
   const { state, workId, readId } = row.update!
   const scores = state.scores.slice()
   for (const item of new Set([...selected, row])) {
-    const index = decisions[item.line] ?? item.defaultChoice
+    const index = decisions[item.selectionId] ?? item.defaultChoice
     const target = item.update ?? (index === undefined ? undefined : item.choices?.[index])
     if (target?.workId !== workId || target.readId !== readId) continue
     const { rating, scale } = item

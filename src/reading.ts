@@ -14,12 +14,24 @@ export type ImportRecord = {
   finished: string | null
   source?: string
   recordId?: string
+  storygraph?: {
+    status: string; uid: string; binding: string; raw: string; started: string | null
+    count: string; ordinal: number; last: string
+  }
   goodreads?: { shelf: string; isbn?: string; isbn13?: string; rawDate: string }
   format?: Edition['format']
   edition?: string
   rating?: string
   scale?: string
   ratingChanges?: { batchId: string; line: number; rating?: string; scale?: string }[]
+}
+
+export function listState(record: Pick<ImportRecord, 'goodreads' | 'storygraph'>): Attempt['state'] | undefined {
+  switch (record.goodreads?.shelf ?? record.storygraph?.status) {
+    case 'currently-reading': return 'reading'
+    case 'to-read': return 'planned'
+    case 'did-not-finish': return 'abandoned'
+  }
 }
 
 export function evidence(read: Read) {
@@ -101,6 +113,17 @@ export function validateImportRecord(source: ImportRecord) {
         !Number.isSafeInteger(item.line) || item.line < 2 || !!item.rating !== !!item.scale ||
         [item.rating, item.scale].some(value => value !== undefined && (typeof value !== 'string' || !value.trim()))))) {
     throw new ReadingError('Invalid rating history.')
+  }
+  if (source.storygraph !== undefined) {
+    const data = source.storygraph
+    if (source.source !== 'StoryGraph' || !data || (data.status !== 'read' && !listState(source)) ||
+        [data.uid, data.binding, data.raw, data.last, data.count].some(value => typeof value !== 'string') ||
+        !Number.isSafeInteger(data.ordinal) || data.ordinal < 1 || data.ordinal > Math.max(1, Number(data.count)) ||
+        !/^\d*$/.test(data.count) || (data.status === 'read') !== (Number(data.count) > 0)) {
+      throw new ReadingError('Invalid StoryGraph record.')
+    }
+    checkDate(data.started)
+    checkDate(source.finished)
   }
   if (source.goodreads !== undefined) {
     const data = source.goodreads

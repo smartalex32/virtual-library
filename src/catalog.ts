@@ -1,11 +1,10 @@
 import {
-  evidence, historyOf, ReadingError, updateAttempts, validateAttempts, validateHistory,
+  evidence, historyOf, listState, ReadingError, updateAttempts, validateAttempts, validateHistory,
   type Attempt, type Edition, type ImportRecord, type Read, type ReadingAction, type ReadingHistory,
 } from './reading'
 import { importRead, separate, type Separation } from './reconcile'
 import { protectedRating, ratingState, resolveRating } from './importRatings'
-import { listState } from './goodreads'
-import { parseCsv, proposedRating, reviewCsv, type Mapping } from './csv'
+import { parseCsv, proposedRating, reviewCsv, type CsvMapping } from './csv'
 import { saveOmnibus, type OmnibusDraft } from './omnibus'
 import { encodeCatalog, verifyCatalog } from './backup'
 import { completedEditions, intendedVolumes, validateDisplay, volumes, type Display } from './display'
@@ -176,18 +175,18 @@ export async function addCompletedBook(input: BookInput) {
 
 // The confirmation belongs to a specific file and mapping. Re-evaluate matches
 // under the write lock so concurrent imports cannot create a second completion.
-export async function previewCsv(text: string, columns: Mapping | 'goodreads') {
+export async function previewCsv(text: string, columns: CsvMapping) {
   const csv = parseCsv(text)
-  const mapping = columns === 'goodreads' ? columns : { ...columns }
+  const mapping = typeof columns === 'string' ? columns : { ...columns }
   const { rows, missing } = reviewCsv(csv, mapping, await openLibrary())
   const offered = new Map(rows.filter(row => row.status !== 'error' && row.status !== 'skip')
-    .map(row => [row.line, row]))
+    .map(row => [row.selectionId, row]))
   return {
     rows: structuredClone(rows), missing,
-    async apply(lines: number[], decisions: Record<number, number> = {}) {
-      const selected = new Set(lines)
+    async apply(selectionIds: number[], decisions: Record<number, number> = {}) {
+      const selected = new Set(selectionIds)
       const choices = { ...decisions }
-      if (!selected.size || lines.some(line => !offered.has(line))) {
+      if (!selected.size || selectionIds.some(id => !offered.has(id))) {
         throw new ReadingError('Select only reviewed additions, matches or updates.')
       }
       return transact('readwrite', async (books, placements) => {
@@ -196,20 +195,21 @@ export async function previewCsv(text: string, columns: Mapping | 'goodreads') {
         ])
         const key = new Map(catalog.map((book, i) => [book.id, keys[i]]))
         const library = partition(catalog, arrangement)
-        const current = reviewCsv(csv, mapping, library).rows.filter(row => selected.has(row.line))
+        const current = reviewCsv(csv, mapping, library).rows.filter(row => selected.has(row.selectionId))
         if (current.every(row => row.imported)) return { library, added: 0 }
-        if (current.some(row => JSON.stringify(row) !== JSON.stringify(offered.get(row.line)))) {
+        if (current.some(row => JSON.stringify(row) !== JSON.stringify(offered.get(row.selectionId)))) {
           throw new ReadingError('Your catalog changed. Review the file again before importing.')
         }
         const batchId = crypto.randomUUID()
         const existing = new Map(library.books.map(book => [book.id, book]))
         const changed = new Set<CompletedBook>()
         const additions = new Map<number, CompletedBook>()
+        const newReadIds = new Map<number, string>()
         for (const row of current) {
-          const { status, choices: options, defaultChoice, reason, imported, update, ...record } = row
+          const { selectionId, status, choices: options, defaultChoice, reason, imported, update, ...record } = row
           if (status === 'list') {
             const book = plannedBook(record)
-            book.attempts[0].state = listState(record.goodreads?.shelf)!
+            book.attempts[0].state = listState(record)!
             book.listSource = { ...record, batchId }
             await result(books.add(book))
             library.unfinished ??= []
@@ -227,9 +227,13 @@ export async function previewCsv(text: string, columns: Mapping | 'goodreads') {
             changed.add(book)
             continue
           }
-          const index = choices[row.line] ?? defaultChoice
+          const index = choices[selectionId] ?? defaultChoice
           const choice = index !== undefined && Number.isInteger(index) ? options?.[index] : undefined
           if (status === 'match' && !choice) throw new ReadingError('Choose how to save row ' + row.line + '.')
+          const readId = choice?.linkSelection ? newReadIds.get(choice.linkSelection) : choice?.readId
+          if (choice?.linkSelection && !readId) {
+            throw new ReadingError('Select row ' + choice.afterLine + ' with the matching read before linking row ' + row.line + '.')
+          }
           let book: CompletedBook
           if (choice?.afterLine) {
             const earlier = additions.get(choice.afterLine)
@@ -238,14 +242,17 @@ export async function previewCsv(text: string, columns: Mapping | 'goodreads') {
           } else if (choice?.workId) {
             book = existing.get(choice.workId)!
             changed.add(book)
+          } else if (additions.has(row.line)) {
+            // Multiple selected dates from one StoryGraph row share a work.
+            book = additions.get(row.line)!
           } else {
             book = completedBook({ ...record, completed: true })
             book.readingHistory = { editions: [], reads: [] }
             additions.set(row.line, book)
           }
           book.readingHistory ??= historyOf(book)
-          const readId = choice?.linkToFirst ? book.readingHistory.reads[0].id : choice?.readId
           importRead(book.readingHistory, { ...record, batchId }, readId)
+          if (!readId) newReadIds.set(selectionId, book.readingHistory.reads.at(-1)!.id)
         }
         for (const book of [...changed, ...additions.values()]) {
           validateHistory(book.readingHistory!)
