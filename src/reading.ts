@@ -95,12 +95,17 @@ function checkRating(score: number) {
   }
 }
 
-export function checkDate(value: string | null) {
+export function dateLabel(value: string | null) {
+  return value?.replace(/^~/, 'Around ') ?? 'Unknown'
+}
+
+export function checkDate(value: string | null,
+  message = 'Enter a valid date like 2024-02-29, 2024-02, 2024 or ~2024. Leave unknown dates blank.') {
   if (value === null) return
   if (typeof value === 'string' && /^(?:~\d{4}|\d{4}(?:-(?:0[1-9]|1[0-2])(?:-\d{2})?)?)$/.test(value) &&
       !value.includes('0000') && (value.length !== 10 ||
         new Date(value).toJSON()?.slice(0, 10) === value)) return
-  throw new ReadingError('Enter a valid date like 2024-02-29, 2024-02, 2024 or ~2024. Leave unknown dates blank.')
+  throw new ReadingError(message)
 }
 
 export function validateImportRecord(source: ImportRecord) {

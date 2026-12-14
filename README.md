@@ -44,6 +44,12 @@ Enter a title and author and choose **Plan to read**. In the reading list, open 
 
 **Abandon** keeps the percentage where you stopped. **Start again** begins at zero. After finishing, open **Reading history** to edit dates and editions, start tracking a reread or record one you already finished. Rereading preserves previous reads and the book’s shelf position.
 
+## Write a private note
+
+Choose **Journal** beside a book, then **Write a note**. Attach it to the whole work, a saved edition or a particular read. Use **Reading history** to record editions and rereads. The event date can be a day (`2004-09-18`), month (`2004-09`), year (`2004`), approximate year (`~2004`) or blank. Choose **Save note** before leaving the editor.
+
+Open **Reading journal** near the top of My library to find notes across books, most recently edited first. Either view lets you edit the same note. Its original writing time stays separate from its event date. Notes stay in this browser and are included in private catalog exports. Undo keeps a book for review if a note would lose its book, edition or read.
+
 ## Rate a read
 
 Open **Reading history** and edit a read or add a reread. Choose **Unrated** or a score from 0 to 5 in quarter stars. Zero counts as a rating. The catalog and Inspect show the latest rated read. Finish dates take priority when they distinguish reads. For ties, overlapping dates or unknown dates, the last recorded eligible read wins.
@@ -60,7 +66,7 @@ Each finished book starts with one copy. Record the editions you used in **Readi
 
 ## Back up a guest library
 
-After the production app has loaded and installed its offline files, reopen the same address in the same browser to work offline. Choose **Export & restore** → **Export catalog** to download a private JSON file with your saved books and shelf and desk positions. Keep it outside browser storage. The file is unencrypted.
+After the production app has loaded and installed its offline files, reopen the same address in the same browser to work offline. Choose **Export & restore** → **Export catalog** to download a private JSON file with your saved books, private notes, and shelf and desk positions. Keep it outside browser storage. The file is unencrypted.
 
 In an empty guest library, choose **Export & restore** → **Choose file**. Check the book and display counts, then choose **Restore catalog**. The app checks the version, checksum, records and arrangement before saving them together. Restore never merges with or replaces an existing catalog.
 

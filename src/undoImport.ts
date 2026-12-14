@@ -1,3 +1,4 @@
+import { validateJournal } from './journal'
 import type { CatalogBook } from './catalog'
 import { validateDisplay } from './display'
 import { latestScore, nativeScore, protectedRating, ratingState, resolveRating, type Score } from './importRatings'
@@ -231,7 +232,10 @@ export function planUndo(catalog: CatalogBook[], placed: Set<string>, batchId: s
     affected.push([book, placed.has(id)])
     const details: string[] = []
     try {
-      changes.set(id, reverseBook(structuredClone(book), batchId, placed.has(id), details))
+      const updated = reverseBook(structuredClone(book), batchId, placed.has(id), details)
+      if (!updated && book.journal?.length) throw new ReadingError('A journal entry needs this book.')
+      if (updated) validateJournal(updated)
+      changes.set(id, updated)
       items.push({ title, author, details })
     } catch (error) {
       if (!(error instanceof ReadingError)) throw error

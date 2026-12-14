@@ -3,6 +3,7 @@ import {
   type Attempt, type Edition, type ImportRecord, type Read, type ReadingAction, type ReadingHistory,
 } from './reading'
 import { importRead, separate, type Separation } from './reconcile'
+import { validateJournal, writeNote, type JournalEntry, type Note } from './journal'
 import { planUndo } from './undoImport'
 import { protectedRating, ratingState, resolveRating } from './importRatings'
 import { mapCsv, type Csv, type ReviewedRow, parseCsv, proposedRating, reviewCsv, type CsvMapping } from './csv'
@@ -20,6 +21,7 @@ type Work = {
   author: string
   attempts?: Attempt[]
   listSource?: ImportRecord
+  journal?: JournalEntry[]
   completionDate: null
   edition: null
   isbn: null
@@ -31,7 +33,7 @@ export type UnfinishedBook = Work & { completed: false; attempts: Attempt[]; rea
 export type CatalogBook = CompletedBook | UnfinishedBook
 
 // Keep the original stores and insertion keys. Older clients cannot safely
-// interpret placements for extra editions or split volumes.
+// protect journal entries when reversing imports.
 const storeName = 'completed-books'
 const placementStore = 'nook-placements'
 const stageStore = 'csv-stage'
@@ -39,7 +41,7 @@ const historyStore = 'import-history'
 
 function openCatalog(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('virtual-library-guest', 6)
+    const request = indexedDB.open('virtual-library-guest', 7)
     request.onupgradeneeded = event => {
       if (event.oldVersion < 1) {
         // The generated key records insertion order independently of reading dates.
@@ -465,9 +467,17 @@ export function separateImport(previous: CompletedBook, action: Separation) {
     validateDisplay(book)
     if (split) {
       const other = completedBook({ ...split.record, completed: true })
+      // A whole reread can move to a different work. Its notes travel with it.
+      const moved = book.journal?.filter(entry => entry.target === `read:${action.readId}`)
+      if (action.link === undefined && moved?.length) {
+        other.journal = moved
+        book.journal = book.journal!.filter(entry => !moved.includes(entry))
+      }
       validateHistory(split.history)
+      validateJournal({ ...other, readingHistory: split.history })
       await result(books.add({ ...other, readingHistory: split.history }))
     }
+    validateJournal(book)
     await result(books.put(book, keys[index]))
     return snapshot(books, placements)
   })
@@ -488,10 +498,18 @@ function editBook(bookId: string, edit: (
     if (book.readingHistory) validateHistory(book.readingHistory)
     if (book.completed) validateDisplay(book)
     validateAttempts(book.attempts ?? [], book.completed, book.completed ? historyOf(book).reads : [])
+    validateJournal(book)
     catalog[index] = book
     for (const id of remove) await result(placements.delete(id))
     await result(books.put(book, keys[index]))
     return partition(catalog, arrangement.filter(p => !remove.has(p.bookId)))
+  })
+}
+
+export function saveNote(bookId: string, previous: JournalEntry | null, note: Note) {
+  return editBook(bookId, book => {
+    writeNote(book, previous, note)
+    return book
   })
 }
 
