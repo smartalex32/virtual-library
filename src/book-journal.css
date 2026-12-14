@@ -16,8 +16,18 @@
   border: 1px solid #8f6f4b;
   background: #fff6df;
 }
+.related-books { position: relative; min-width: 0; width: 164px; }
+.related-books svg {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
 .inspect-actions select {
-  width: 164px;
+  appearance: none;
+  width: 100%;
+  padding-inline: 14px 38px;
   color: inherit;
   background: #2e1c14;
   border-radius: 22px;
@@ -94,7 +104,8 @@ dialog.shelf-focus .page-turn button:hover:enabled { background: #e6d5b4; }
 }
 @media (max-width: 370px) {
   .inspect-actions { gap: 6px; }
-  .inspect-actions select, dialog.shelf-focus .journal-toggle { font-size: 14px; padding-inline: 8px; }
+  .inspect-actions select { font-size: 14px; padding-inline: 9px 32px; }
+  dialog.shelf-focus .journal-toggle { font-size: 14px; padding-inline: 8px; }
 }
 @media (min-width: 550px) and (orientation: landscape), (min-width: 611px) {
   .shelf-focus:has(.inspect-actions) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; }
@@ -118,7 +129,8 @@ dialog.shelf-focus .page-turn button:hover:enabled { background: #e6d5b4; }
   .frontispiece { padding-block: 6px; }
 }
 @media (max-width: 610px) and (orientation: landscape) {
-  .inspect-actions select, dialog.shelf-focus .journal-toggle { font-size: 14px; padding-inline: 8px; }
+  .inspect-actions select { font-size: 14px; padding-inline: 9px 32px; }
+  dialog.shelf-focus .journal-toggle { font-size: 14px; padding-inline: 8px; }
   .inspect .book-details { gap: 4px; }
   .inspect .metadata { max-height: 65px; }
 }

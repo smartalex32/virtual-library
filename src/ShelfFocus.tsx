@@ -167,15 +167,18 @@ function Inspect({ library, index, initial, onCarry, exit }: Inspection & {
       <button className="journal-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
         <BookOpen aria-hidden />{open ? 'Close journal' : 'Open journal'}
       </button>
-      {!!groups.length && <select aria-label="Browse related books" value="" onChange={event => {
-        const [group, option] = event.target.value.split('-').map(Number)
-        browse(groups[group].options[option].volume)
-      }}>
-        <option value="" disabled>Browse books</option>
-        {groups.map(({ label, options }, i) => <optgroup label={label} key={i}>
-          {options.map((option, j) => <option key={j} value={i + '-' + j}>{option.label}</option>)}
-        </optgroup>)}
-      </select>}
+      {!!groups.length && <span className="related-books">
+        <select aria-label="Browse related books" value="" onChange={event => {
+          const [group, option] = event.target.value.split('-').map(Number)
+          browse(groups[group].options[option].volume)
+        }}>
+          <option value="" disabled>Browse books</option>
+          {groups.map(({ label, options }, i) => <optgroup label={label} key={i}>
+            {options.map((option, j) => <option key={j} value={i + '-' + j}>{option.label}</option>)}
+          </optgroup>)}
+        </select>
+        <ChevronDown aria-hidden />
+      </span>}
     </div>
     {open ? <BookJournal volume={volume} location={location} key={JSON.stringify([book.id, edition?.id])} />
       : <Cover key={book.id} book={book} edition={edition} location={location}
