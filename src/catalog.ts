@@ -2,6 +2,7 @@ import {
   historyOf, ReadingError, updateAttempts, validateAttempts, validateHistory,
   type Attempt, type Edition, type Read, type ReadingAction, type ReadingHistory,
 } from './reading'
+import { parseCsv, reviewCsv, type Mapping } from './csv'
 import { saveOmnibus, type OmnibusDraft } from './omnibus'
 import { encodeCatalog, verifyCatalog } from './backup'
 import { completedEditions, intendedVolumes, validateDisplay, volumes, type Display } from './display'
@@ -167,6 +168,44 @@ export async function addCompletedBook(input: BookInput) {
   const book = completedBook(input)
   await transact('readwrite', store => result(store.add(book)))
   return book
+}
+
+// The confirmation belongs to a specific file and mapping. Re-evaluate matches
+// under the write lock so concurrent imports cannot create a second completion.
+export async function previewCsv(text: string, columns: Mapping) {
+  const csv = parseCsv(text)
+  const mapping = { ...columns }
+  const rows = reviewCsv(csv, mapping, await openLibrary())
+  const offered = new Set(rows.filter(row => row.status === 'add').map(row => row.line))
+  return {
+    rows,
+    async apply(lines: number[]) {
+      const selected = new Set(lines)
+      if (!selected.size || lines.some(line => !offered.has(line))) {
+        throw new ReadingError('Select only reviewed additions.')
+      }
+      return transact('readwrite', async (books, placements) => {
+        const library = await snapshot(books, placements)
+        const current = reviewCsv(csv, mapping, library).filter(row => selected.has(row.line))
+        if (current.every(row => row.status === 'skip')) return { library, added: 0 }
+        if (current.some(row => row.status !== 'add')) {
+          throw new ReadingError('Your catalog changed. Review the file again before importing.')
+        }
+        const batchId = crypto.randomUUID()
+        for (const { title, author, line, finished, originalDate } of current) {
+          const book = completedBook({ title, author, completed: true })
+          const history = historyOf(book)
+          history.reads[0].finished = finished
+          history.reads[0].csv = { batchId, line, title, author, finished: originalDate }
+          validateHistory(history)
+          book.readingHistory = history
+          await result(books.add(book))
+          library.books.unshift(book)
+        }
+        return { library, added: current.length }
+      })
+    },
+  }
 }
 
 function editBook(bookId: string, edit: (

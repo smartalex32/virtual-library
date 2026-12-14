@@ -12,6 +12,7 @@ export type Read = {
   started: string | null
   finished: string | null
   rating?: number | null
+  csv?: { batchId: string; line: number; title: string; author: string; finished: string | null }
   // Source text and scale stay verbatim, independent of the editable score.
   originalRatings?: { source: string; value: string; scale: string }[]
 }
@@ -51,7 +52,7 @@ function checkRating(score: number) {
   }
 }
 
-function checkDate(value: string | null) {
+export function checkDate(value: string | null) {
   if (value === null) return
   if (typeof value === 'string' && /^(?:~\d{4}|\d{4}(?:-(?:0[1-9]|1[0-2])(?:-\d{2})?)?)$/.test(value) &&
       !value.includes('0000') && (value.length !== 10 ||
@@ -90,6 +91,14 @@ export function validateHistory(history: ReadingHistory) {
         read.originalRatings.some(item => !item || [item.source, item.value, item.scale].some(
           field => typeof field !== 'string' || !field.trim())))) {
       throw new ReadingError('Invalid original rating.')
+    }
+    if (read.csv !== undefined) {
+      const source = read.csv
+      if (!source || !Number.isSafeInteger(source.line) || source.line < 2 ||
+          [source.batchId, source.title, source.author].some(field => typeof field !== 'string' || !field.trim()) ||
+          (source.finished !== null && typeof source.finished !== 'string')) {
+        throw new ReadingError('Invalid CSV import record.')
+      }
     }
     checkDate(read.started)
     checkDate(read.finished)

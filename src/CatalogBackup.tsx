@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Download, FileUp, X } from 'lucide-react'
+import { CsvImport } from './CsvImport'
 import { verifyCatalog } from './backup'
 import { CatalogOccupied, exportCatalog, restoreCatalog, type BookInput, type GuestLibrary } from './catalog'
 
@@ -33,9 +34,9 @@ export function ExportButton({ unsaved }: { unsaved?: BookInput }) {
   </>
 }
 
-export function CatalogBackup({ empty, onRestored }: {
+export function CatalogFiles({ empty, onSaved }: {
   empty: boolean
-  onRestored: (library: GuestLibrary) => void
+  onSaved: (library: GuestLibrary) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const picker = useRef<HTMLInputElement>(null)
@@ -43,6 +44,7 @@ export function CatalogBackup({ empty, onRestored }: {
   const [preview, setPreview] = useState<{ file: string; count: number; displayed: number }>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [importing, setImporting] = useState(false)
   const [notice, setNotice] = useState('')
 
   useEffect(() => {
@@ -70,7 +72,7 @@ export function CatalogBackup({ empty, onRestored }: {
     setError('')
     try {
       const library = await restoreCatalog(preview.file)
-      onRestored(library)
+      onSaved(library)
       setNotice('Catalog restored in this browser.')
       dialog.current?.close()
     } catch (cause) {
@@ -82,14 +84,26 @@ export function CatalogBackup({ empty, onRestored }: {
   }
 
   return <>
-    <button className="secondary" aria-haspopup="dialog" onClick={() => {
-      setNotice('')
-      setError('')
-      setPreview(undefined)
-      dialog.current?.showModal()
-    }}>
-      <Download size={18} aria-hidden />Export &amp; restore
-    </button>
+    <div className="file-actions">
+      <button className="secondary" aria-haspopup="dialog" onClick={() => {
+        setNotice('')
+        setError('')
+        setPreview(undefined)
+        dialog.current?.showModal()
+      }}>
+        <Download size={18} aria-hidden />Export &amp; restore
+      </button>
+      <button className="secondary" aria-haspopup="dialog" onClick={() => {
+        setNotice('')
+        setImporting(true)
+      }}>
+        <FileUp size={18} aria-hidden />Import CSV
+      </button>
+    </div>
+    {importing && <CsvImport onSaved={onSaved} close={message => {
+      setImporting(false)
+      setNotice(message ?? '')
+    }} />}
     <span aria-live="polite">{notice}</span>
     <dialog ref={dialog} className="backup" aria-labelledby="backup-title"
       onCancel={event => { if (busy) event.preventDefault() }}>
