@@ -515,6 +515,7 @@ export function saveNote(bookId: string, previous: JournalEntry | null, note: No
 
 export type DisplayAction =
   | { type: 'archive' | 'restore' }
+  | { type: 'series'; name: string }
   | { type: 'omnibus'; draft: OmnibusDraft | null }
   | { type: 'add'; editionId: string }
   | { type: 'remove' | 'unshelve'; bookId: string }
@@ -532,10 +533,14 @@ export function changeDisplay(previous: GuestLibrary, workId: string, action: Di
       archived: false, extras: [],
       primaryCopyId: arrangement.find(p => p.bookId === workId)?.copyId ?? crypto.randomUUID(),
     }
-    if (action.type !== 'omnibus' && display.archived !== (action.type === 'restore')) {
+    if (action.type !== 'omnibus' && action.type !== 'series' && display.archived !== (action.type === 'restore')) {
       throw new ReadingError('Unavailable display choice.')
     }
     switch (action.type) {
+      case 'series':
+        if (action.name.trim()) display.series = action.name.trim()
+        else delete display.series
+        break
       case 'omnibus': {
         if (action.draft === null) delete display.omnibus
         else display.omnibus = saveOmnibus(action.draft, display.primaryCopyId, display.omnibus)

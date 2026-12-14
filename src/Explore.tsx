@@ -15,7 +15,7 @@ const names = Object.keys(stops) as ZoneName[]
 
 type ExploreProps = {
   library: GuestLibrary
-  completed: number
+  catalog: GuestLibrary
   demo?: boolean
   onCarry?: (book: CompletedBook) => void
   panel?: ReactNode
@@ -39,7 +39,7 @@ export function Explore(props: ExploreProps) {
   </>
 }
 
-function Room({ library, completed, demo, close, onCarry, panel, saving, cancelCarry }: ExploreProps & { close: (failed: boolean) => void }) {
+function Room({ library, catalog, demo, close, onCarry, panel, saving, cancelCarry }: ExploreProps & { close: (failed: boolean) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const engine = useRef<ReturnType<typeof explore> | null>(null)
@@ -135,7 +135,7 @@ function Room({ library, completed, demo, close, onCarry, panel, saving, cancelC
         close(false)
       }}><ArrowLeft size={18} />{demo ? 'Demo library' : 'Organizer'}</button>
       {ready && !locked && <>
-        {!panel && <FocusButton library={library} selected={copy && isShelved(copy) ? copy : undefined}
+        {!panel && <FocusButton library={catalog} selected={copy && isShelved(copy) ? copy : undefined}
           onCarry={onCarry && (book => { select(undefined); onCarry(book) })} onPause={paused => {
             showSettings(false)
             engine.current?.pause(paused)
@@ -159,7 +159,7 @@ function Room({ library, completed, demo, close, onCarry, panel, saving, cancelC
       {panel}
       {!demo && <div className="totals" aria-live="polite">
         {deskBook && <strong>Reading desk · <bdi>{deskBook.title}</bdi></strong>}
-        {completed} completed · {library.placements.length} on display
+        {catalog.books.length} completed · {library.placements.length} on display
       </div>}
     </div>}
     {!ready && <p className="message" role="status">Opening the nook…</p>}

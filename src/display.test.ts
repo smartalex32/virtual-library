@@ -148,3 +148,18 @@ test('unshelve undo and redo keep a neighbor placed by another tab before remova
   expect(shelfRow((await history.undo()).placements, 1)).toEqual(shelfRow(updated.placements, 1))
   expect(await history.redo()).toEqual(freed)
 })
+
+test('series membership survives export without moving copies and rejects stale changes', async () => {
+  const before = await twoCopies()
+  const id = before.books[0].id
+  const grouped = await changeDisplay(before, id, { type: 'series', name: '  A trilogy  ' })
+  expect(grouped.books[0].display?.series).toBe('A trilogy')
+  expect(grouped.placements).toEqual(before.placements)
+  await expect(changeDisplay(before, id, { type: 'series', name: 'Changed' })).rejects.toThrow(/changed/)
+  const backup = await exportCatalog()
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  expect(await restoreCatalog(backup)).toEqual(grouped)
+  expect(await changeDisplay(grouped, id, { type: 'series', name: '' })).toEqual(before)
+  grouped.books[0].display!.series = ' '
+  await expect(verifyCatalog(await encodeCatalog(grouped))).rejects.toThrow(/series/)
+})

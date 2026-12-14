@@ -213,9 +213,8 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
               )
             })}
           </ul>
-          {inspecting && <CatalogInspection book={inspecting}
-            onCarry={() => { inspect(undefined); onCarry(inspecting) }}
-            copy={placements.find(p => p.bookId === inspecting.id)} exit={() => inspect(undefined)} />}
+          {inspecting && <CatalogInspection library={library} book={inspecting}
+            onCarry={onCarry} exit={() => inspect(undefined)} />}
         </>
       )}
       </section>
