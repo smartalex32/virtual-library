@@ -24,6 +24,10 @@ export function finishDate(record: Candidate) {
 // completion evidence, never the line number or a mutable score.
 export function recordKey(row: Candidate) {
   const source = sourceKey(row.source)
+  if (row.storygraph) {
+    const { uid, status } = row.storygraph
+    return JSON.stringify([source, 'export', uid || [workKey(row), row.format], status === 'read', finishDate(row)])
+  }
   return JSON.stringify(row.recordId ? [source, row.recordId.trim()] :
     [source, workKey(row), row.format, normalize(row.edition), finishDate(row)])
 }
@@ -172,7 +176,7 @@ export function importRead(history: ReadingHistory, record: ImportRecord, readId
     return
   }
   const read: Read = {
-    id: crypto.randomUUID(), started: null, finished: finishDate(record),
+    id: crypto.randomUUID(), started: record.storygraph?.started ?? null, finished: finishDate(record),
     editionIds: editionId ? [editionId] : [], csv: record,
   }
   const score = nativeScore(latestScore(record))

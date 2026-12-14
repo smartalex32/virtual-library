@@ -1,3 +1,4 @@
+import { StoryGraphDetails } from './StoryGraphDetails'
 import { GoodreadsDetails } from './GoodreadsDetails'
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Plus, Star, X } from 'lucide-react'
@@ -239,7 +240,7 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
             onClick={() => setSplit({ record: read.csv!, action: { readId: read.id, as: 'work' } })}>
             Move read {i + 1} to a separate work
           </button>}
-          {read.links?.map((record, link) => <div key={record.batchId + ':' + record.line}>
+          {read.links?.map((record, link) => <div key={record.batchId + ':' + record.line + ':' + record.storygraph?.ordinal}>
             <SourceDetails record={record} />
             <div className="source-actions">
               {(['reread', 'work'] as const).map(as => <button key={as} className="secondary" disabled={busy}
@@ -279,8 +280,9 @@ function SourceDetails({ record }: { record: ImportRecord }) {
     <strong><bdi>{record.source ?? 'CSV'}</bdi> · Row {record.line}</strong>
     {record.recordId && <p>Record ID · <bdi>{record.recordId}</bdi></p>}
     <p><bdi>{record.title}</bdi> · <bdi>{record.author}</bdi></p>
-    <p>{record.format ?? 'Unknown edition'}{record.edition && <> · <bdi>{record.edition}</bdi></>}</p>
-    {record.goodreads ? <>
+    <p>{record.format ?? 'Unknown edition'}{!record.storygraph && record.edition && <> · <bdi>{record.edition}</bdi></>}</p>
+    {record.storygraph && <StoryGraphDetails data={record.storygraph} history />}
+    {record.storygraph && record.storygraph.status !== 'read' ? null : record.goodreads ? <>
       <GoodreadsDetails data={record.goodreads} />
       <p>Date Read · <bdi>{record.goodreads.rawDate || 'Unknown'}</bdi></p>
     </> : <p>Finished · <bdi>{record.finished?.trim() || 'Unknown'}</bdi></p>}

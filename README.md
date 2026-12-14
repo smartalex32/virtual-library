@@ -16,6 +16,14 @@ When a rating changes, compare the saved and incoming scores and check **Update 
 
 In **Reading history**, edit a read to choose its **Preferred source**. Changing the rating yourself protects it, including a choice of **Unrated**. Clear **Keep my rating on re-import** to follow imported scores again. Conflicts without a preference keep the displayed rating. Only quarter-star ratings out of five can set it automatically.
 
+### StoryGraph exports
+
+Choose **Import CSV** and select your StoryGraph library export. Check each reading status and date before saving. Each dated reread has its own checkbox. The single star rating on a row goes to the latest read. Earlier scores from prior imports stay intact. Books without an ISBN or format are still usable.
+
+Only **read** counts as finished. Planned, currently reading and abandoned entries go to the reading list. If the read count disagrees with the dates, check the flagged row in your file. For multiple reads, give each a distinct finish date in **Dates Read**, separated by commas. Leave a single unknown date blank. Use year-first dates or ranges such as `2024/01/15-2024/02/03`. Older **Last Date Read** values with a trailing year use day/month/year.
+
+The file stays on this device. Reviews and tags are excluded. Each batch supports up to 500 entries including rereads, within the 256 KB file limit.
+
 ## Track a book in progress
 
 Enter a title and author and choose **Plan to read**. In the reading list, open **Track reading** → **Start reading**. Save progress as a whole percentage. Even 100% leaves the book in the reading list until you choose **Mark finished** → **Confirm completion**.
