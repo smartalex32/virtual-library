@@ -1,3 +1,4 @@
+import { encodeCatalog, verifyCatalog } from './backup'
 import {
   isShelved, PlacementConflict, planPlacement, previewDesk, previewMove, shelfRow,
   type Destination, type DisplayPlacement, type Position,
@@ -102,18 +103,16 @@ export function placeBook(bookId: string, position: Position) {
   })
 }
 
-export async function addCompletedBook(input: {
-  title: string
-  author: string
-  completed: boolean
-}): Promise<CompletedBook> {
+export type BookInput = { title: string; author: string; completed: boolean }
+
+function completedBook(input: BookInput): CompletedBook {
   const title = input.title.trim()
   const author = input.author.trim()
   if (!title || !author || input.completed !== true) {
     throw new Error('Enter a title and author and confirm you finished the book.')
   }
 
-  const book: CompletedBook = {
+  return {
     id: crypto.randomUUID(),
     title,
     author,
@@ -123,8 +122,33 @@ export async function addCompletedBook(input: {
     isbn: null,
     cover: null,
   }
+}
+
+export async function addCompletedBook(input: BookInput) {
+  const book = completedBook(input)
   await transact('readwrite', store => result(store.add(book)))
   return book
+}
+
+export async function exportCatalog(unsaved?: BookInput) {
+  const library = await openLibrary()
+  if (unsaved) library.books.unshift(completedBook(unsaved))
+  return encodeCatalog(library)
+}
+
+export class CatalogOccupied extends Error {}
+
+export async function restoreCatalog(file: string) {
+  const library = await verifyCatalog(file)
+  return transact('readwrite', async (books, placements) => {
+    // Check under the write lock, even if the preview saw an empty browser.
+    if (await result(books.count()) || await result(placements.count())) {
+      throw new CatalogOccupied('Restore in an empty guest library to protect your current books.')
+    }
+    for (const book of library.books.reverse()) await result(books.add(book))
+    for (const copy of library.placements) await result(placements.add(copy))
+    return snapshot(books, placements)
+  })
 }
 
 export function searchCompletedBooks(books: CompletedBook[], query: string) {

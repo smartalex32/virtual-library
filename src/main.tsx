@@ -3,7 +3,8 @@ import { createRoot } from 'react-dom/client'
 import { ArrowLeft, Compass, BookOpen, BookPlus, Check, HardDrive, Search, UserRound, X } from 'lucide-react'
 import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/lora'
-import { addCompletedBook, openLibrary, searchCompletedBooks, type CompletedBook, type GuestLibrary } from './catalog'
+import { addCompletedBook, openLibrary, searchCompletedBooks, type BookInput, type CompletedBook, type GuestLibrary } from './catalog'
+import { CatalogBackup, ExportButton } from './CatalogBackup'
 import { Demonstration } from './Demonstration'
 import { CatalogInspection } from './ShelfFocus'
 import { ReadingNook } from './ReadingNook'
@@ -13,12 +14,12 @@ import './style.css'
 
 function BookForm({ onAdded }: { onAdded: (book: CompletedBook) => void }) {
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
+  const [unsaved, setUnsaved] = useState<BookInput>()
   const [notice, setNotice] = useState('')
   const titleInput = useRef<HTMLInputElement>(null)
 
   function clearFeedback() {
-    setError('')
+    setUnsaved(undefined)
     setNotice('')
   }
 
@@ -29,18 +30,19 @@ function BookForm({ onAdded }: { onAdded: (book: CompletedBook) => void }) {
     const data = new FormData(form)
     clearFeedback()
     setSaving(true)
+    const input = {
+      title: String(data.get('title')),
+      author: String(data.get('author')),
+      completed: data.has('completed'),
+    }
     try {
-      const book = await addCompletedBook({
-        title: String(data.get('title')),
-        author: String(data.get('author')),
-        completed: data.has('completed'),
-      })
+      const book = await addCompletedBook(input)
       onAdded(book)
       form.reset()
       setNotice('Added “' + book.title + '” to your library.')
       titleInput.current?.focus()
     } catch {
-      setError('Book not saved. Check that this browser allows site storage and has space, then try again.')
+      setUnsaved(input)
     } finally {
       setSaving(false)
     }
@@ -61,7 +63,10 @@ function BookForm({ onAdded }: { onAdded: (book: CompletedBook) => void }) {
         <BookPlus size={19} aria-hidden="true" />
         {saving ? 'Saving…' : 'Add to library'}
       </button>
-      <div role="alert">{error}</div>
+      <div role="alert">{unsaved && <>
+        Book not saved. Free up space and retry, or export your catalog with “<bdi>{unsaved.title}</bdi>” before leaving.
+      </>}</div>
+      {unsaved && <ExportButton unsaved={unsaved} />}
       <div role="status">{notice}</div>
     </form>
   )
@@ -175,10 +180,12 @@ function Library() {
         </div>
         {demo && <Demonstration />}
         <div hidden={demo}>
-          <p className="storage">
-            <HardDrive size={18} aria-hidden="true" />
-            Saved only in this browser. Clearing site data will erase your library.
-          </p>
+          <div className="storage">
+            <p><HardDrive size={18} aria-hidden="true" />
+              Saved only in this browser. Clearing site data will erase your library.</p>
+            {library && !selected && !carrying &&
+              <CatalogBackup empty={!library.books.length} onRestored={setLibrary} />}
+          </div>
           {unavailable ? (
             <div role="alert">
               Your library couldn’t open. Allow site storage, close other library tabs and reload.

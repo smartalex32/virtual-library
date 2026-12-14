@@ -104,7 +104,7 @@ export function ReadingNook({ library, selected, carrying, carry, onCancel, onSa
       if (!carrying?.inExplore) room.current?.focus()
     } catch (cause) {
       setError(cause instanceof PlacementConflict ? cause.message :
-        'Placement not saved. Check browser storage and try again.')
+        'Placement not saved. Free up device space without clearing site data, then retry.')
     } finally {
       setSaving(false)
     }

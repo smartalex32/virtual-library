@@ -159,3 +159,29 @@ export function previewMove(
     }
   }
 }
+
+// A version 1 guest library has one display size, millimetre offsets and one desk.
+export function validateArrangement(placements: DisplayPlacement[], bookIds: Set<string>) {
+  const placed = new Set<string>()
+  const copies = new Set<string>()
+  const accepted: DisplayPlacement[] = []
+  for (const copy of placements) {
+    const { bookId, copyId, dimensions } = copy
+    if (!bookIds.has(bookId) || placed.has(bookId) || copies.has(copyId) ||
+        typeof copyId !== 'string' || !copyId.trim() ||
+        dimensions.thickness !== size.thickness || dimensions.height !== size.height || dimensions.depth !== size.depth) {
+      throw new PlacementConflict('Invalid displayed copy.')
+    }
+    if (isShelved(copy)) {
+      if ('surface' in copy || !shelves.some(row => row[0].shelf === copy.shelf) ||
+          !Number.isInteger(copy.offset) || copy.offset < 0 || copy.offset + size.thickness > shelfWidth ||
+          occupant(accepted, copy)) throw new PlacementConflict('Invalid shelf position.')
+    } else if (copy.orientation !== 'flat' || copy.surface !== 'desk' ||
+        'shelf' in copy || 'offset' in copy || accepted.some(p => !isShelved(p))) {
+      throw new PlacementConflict('Invalid desk position.')
+    }
+    placed.add(bookId)
+    copies.add(copyId)
+    accepted.push(copy)
+  }
+}
