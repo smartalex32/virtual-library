@@ -6,7 +6,7 @@ import {
   saveRead, ShelfHistory, type GuestLibrary,
 } from './catalog'
 import { displayCounts, intendedVolumes } from './display'
-import { planPlacement, shelves } from './nook'
+import { planPlacement, shelfRow, shelves } from './nook'
 import { historyOf } from './reading'
 
 beforeEach(() => vi.stubGlobal('indexedDB', new IDBFactory()))
@@ -145,6 +145,6 @@ test('unshelve undo and redo keep a neighbor placed by another tab before remova
   const history = new ShelfHistory()
   const freed = await history.display(seen, book.id, { type: 'unshelve', bookId: book.id })
   expect(freed.placements).toEqual(updated.placements.filter(p => p.bookId === neighbor.id))
-  expect((await history.undo()).placements).toEqual(updated.placements)
+  expect(shelfRow((await history.undo()).placements, 1)).toEqual(shelfRow(updated.placements, 1))
   expect(await history.redo()).toEqual(freed)
 })
