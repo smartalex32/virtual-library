@@ -144,3 +144,59 @@ test('restoring a previous source rating does not adopt a score the reader never
   expect(books[0].id).toBe(manual.id)
   expect(historyOf(books[0]).reads[0]).toMatchObject({ rating: null, links: [{ rating: '4' }] })
 })
+
+test('disputed updates retain the displayed score even when it differs from both current sources', async () => {
+  await importRows('A', first)
+  await importRows('B', first.replace(',4,a', ',3,b'))
+  await importRows('A', first.replace(',4,a', ',2,a'))
+  const latest = await importRows('A', first.replace(',4,a', ',1,a'))
+  const before = historyOf(latest.books[0]).reads[0]
+  expect(before.rating).toBe(4)
+  const plan = await previewImportUndo(before.csv!.ratingChanges!.at(-1)!.batchId)
+  const restored = historyOf((await plan.apply()).books[0]).reads[0]
+  expect(restored.rating).toBe(4)
+  expect(restored.csv?.ratingChanges).toMatchObject([{ rating: '2' }])
+})
+
+test('a surviving source can support the displayed score even if the first remaining source disagrees', async () => {
+  await importRows('A', first)
+  await importRows('B', first.replace(',4,a', ',2,b'))
+  await importRows('C', first)
+  const restored = await (await previewImportUndo(await batch('A'))).apply()
+  expect(historyOf(restored.books[0]).reads[0].rating).toBe(4)
+})
+
+test('corrections survive even when the next primary source happens to match the reader', async () => {
+  const { books: [book] } = await importRows('A', first)
+  const read = historyOf(book).reads[0]
+  const edition = { id: 'local', name: 'Mine', format: 'Ebook' } as const
+  await saveRead(book.id, read, { ...read, finished: '2001-02-04', editionIds: ['local'] }, [edition])
+  await importRows('B', audio.replace('Audiobook,Unabridged', 'Ebook,Mine'), { 2: 0 })
+  await importRows('C', audio.replace('02-04', '02-05'), { 2: 0 })
+  for (const source of ['A', 'B']) {
+    const saved = await (await previewImportUndo(await batch(source))).apply()
+    expect(historyOf(saved.books[0]).reads[0]).toMatchObject({
+      finished: '2001-02-04', editionIds: ['local', expect.any(String)],
+    })
+  }
+  expect((await previewImportUndo(await batch('C'))).items[0].conflict).toMatch(/edits/)
+})
+
+test('compare edition identities when a corrected label differs only in case', async () => {
+  const { books: [book] } = await importRows('A', first)
+  const read = historyOf(book).reads[0]
+  const edition = { id: 'local', name: 'PAPERBACK', format: 'Print' } as const
+  await saveRead(book.id, read, { ...read, editionIds: ['local'] }, [edition])
+  await importRows('B', audio, { 2: 0 })
+  const restored = await (await previewImportUndo(await batch('A'))).apply()
+  expect(historyOf(restored.books[0]).reads[0].editionIds).toContain('local')
+})
+
+test('a deselected imported edition leaves with its last source', async () => {
+  const original = await importRows('A', first)
+  const { books: [book] } = await importRows('B', audio, { 2: 0 })
+  const read = historyOf(book).reads[0]
+  await saveRead(book.id, read, { ...read, editionIds: [read.editionIds[0]] }, [])
+  const restored = await (await previewImportUndo(await batch('B'))).apply()
+  expect(historyOf(restored.books[0]).editions).toEqual(historyOf(original.books[0]).editions)
+})

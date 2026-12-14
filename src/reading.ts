@@ -52,6 +52,10 @@ export type Read = {
   links?: ImportRecord[]
   // Only editions introduced by linking may be removed on separation.
   linkedEditionIds?: string[]
+  // Keep ownership even if a promoted source happens to match a correction.
+  startedOverride?: boolean
+  finishedOverride?: boolean
+  readerEditionIds?: string[]
   // Source text and scale stay verbatim, independent of the editable score.
   originalRatings?: { source: string; value: string; scale: string }[]
 }
@@ -185,6 +189,12 @@ export function validateHistory(history: ReadingHistory) {
         (read.linkedEditionIds !== undefined && (!Array.isArray(read.linkedEditionIds) ||
           read.linkedEditionIds.some(id => !read.editionIds.includes(id))))) {
       throw new ReadingError('Invalid import association.')
+    }
+    if ((read.readerEditionIds !== undefined && (!Array.isArray(read.readerEditionIds) ||
+        read.readerEditionIds.some(id => !read.editionIds.includes(id)))) ||
+        (read.startedOverride !== undefined && typeof read.startedOverride !== 'boolean') ||
+        (read.finishedOverride !== undefined && typeof read.finishedOverride !== 'boolean')) {
+      throw new ReadingError('Invalid reading correction.')
     }
     if ((read.ratingOverride !== undefined && typeof read.ratingOverride !== 'boolean') ||
         (read.preferredSource !== undefined && !evidence(read).some(r => (r.source ?? 'CSV') === read.preferredSource))) {

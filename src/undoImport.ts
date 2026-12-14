@@ -21,22 +21,13 @@ function ratingText(score?: number | null) {
   return score == null ? 'unrated' : score + ' / 5'
 }
 
-// Plan on a private copy. A conflict keeps the work intact, including the
-// evidence needed to inspect it and try again after resolving the dependency.
-function reverseRead(read: Read, editions: Edition[], batchId: string) {
-  const records = evidence(read)
-  const removed = records.filter(record => record.batchId === batchId)
-  const retained = records.filter(record => record.batchId !== batchId)
-  const primary = read.csv?.batchId === batchId ? read.csv : undefined
-  const override = protectedRating(read)
-  const oldScore = read.rating
-  if (removed.some(record => record.ratingChanges?.length)) {
-    throw new ReadingError('A later rating update depends on this source.')
-  }
-  if (read.preferredSource && !retained.some(record => (record.source ?? 'CSV') === read.preferredSource)) {
-    throw new ReadingError('This is your preferred source for a rating.')
-  }
+// Resolve to the same first matching identity as useEdition at import time.
+// A reader may have subsequently added a similarly spelled edition.
+function editionOf(record: ImportRecord, editions: Edition[]) {
+  return editions.find(edition => sameEdition(record, edition))?.id
+}
 
+function reverseRatings(retained: ImportRecord[], batchId: string) {
   let latestChanged = false
   let previousScore: number | null | undefined
   for (const record of retained) {
@@ -53,57 +44,78 @@ function reverseRead(read: Read, editions: Edition[], batchId: string) {
     }
     if (!record.ratingChanges.length) delete record.ratingChanges
   }
+  return { latestChanged, previousScore }
+}
 
-  const linked = new Set(read.linkedEditionIds)
-  const base = read.editionIds.filter(id => !linked.has(id))
-  const matches = (record: ImportRecord, id: string) =>
-    editions.some(edition => edition.id === id && sameEdition(record, edition))
-  if (primary) {
-    const originalStart = primary.storygraph?.started ?? null
-    const originalFinish = finishDate(primary)
-    const originalEditions = primary.format ? editions.filter(e => sameEdition(primary, e)) : []
-    const changedEdition = base.length !== originalEditions.length || base.some(id => !matches(primary, id))
-    const next = retained.shift()
-    if (!next) {
-      if (override || read.started !== originalStart || read.finished !== originalFinish ||
-          changedEdition || read.originalRatings?.length) {
-        throw new ReadingError('Your edits depend on this read.')
-      }
-      return null
-    }
-    if (read.started === originalStart) read.started = next.storygraph?.started ?? null
-    if (read.finished === originalFinish) read.finished = finishDate(next)
-    read.csv = next
-    // A retained link becomes the primary source. Never add back an edition
-    // the reader has already deselected.
-    for (const id of read.editionIds) if (matches(next, id)) linked.delete(id)
-    read.links = retained
-  } else if (read.links) {
-    read.links = read.links.filter(record => record.batchId !== batchId)
+// Plan on a private copy. A conflict keeps the work intact, including the
+// evidence needed to inspect it and try again after resolving the dependency.
+function reverseRead(read: Read, editions: Edition[], batchId: string) {
+  const records = evidence(read)
+  const removed = records.filter(record => record.batchId === batchId)
+  const retained = records.filter(record => record.batchId !== batchId)
+  const primary = read.csv?.batchId === batchId ? read.csv : undefined
+  const override = protectedRating(read)
+  const oldScore = read.rating
+  if (removed.some(record => record.ratingChanges?.length)) {
+    throw new ReadingError('A later rating update depends on this source.')
   }
-  if (!read.links?.length) delete read.links
-  const remaining = evidence(read)
-  read.editionIds = read.editionIds.filter(id => {
-    const imported = linked.has(id) || (primary && matches(primary, id))
-    if (!imported || !removed.some(record => matches(record, id))) return true
-    if (!remaining.some(record => matches(record, id))) return false
-    if (primary && !matches(read.csv!, id)) linked.add(id)
-    return true
-  })
-  if (linked.size || read.linkedEditionIds) {
-    read.linkedEditionIds = read.editionIds.filter(id => linked.has(id))
+  if (read.preferredSource && !retained.some(record => (record.source ?? 'CSV') === read.preferredSource)) {
+    throw new ReadingError('This is your preferred source for a rating.')
+  }
+
+  const { latestChanged, previousScore } = reverseRatings(retained, batchId)
+
+  if (removed.length) {
+    const linked = new Set(read.linkedEditionIds)
+    const reader = new Set(read.readerEditionIds)
+    if (primary) {
+      // Recover differences on older saves, then persist their ownership.
+      if (read.started !== (primary.storygraph?.started ?? null)) read.startedOverride = true
+      if (read.finished !== finishDate(primary)) read.finishedOverride = true
+      const original = editionOf(primary, editions)
+      for (const id of read.editionIds) if (id !== original && !linked.has(id)) reader.add(id)
+      if (reader.size || (original && !read.editionIds.includes(original))) read.readerEditionIds = [...reader]
+      const next = retained.shift()
+      if (!next) {
+        if (override || read.startedOverride || read.finishedOverride || read.readerEditionIds || read.originalRatings?.length) {
+          throw new ReadingError('Your edits depend on this read.')
+        }
+        return null
+      }
+      if (!read.startedOverride) read.started = next.storygraph?.started ?? null
+      if (!read.finishedOverride) read.finished = finishDate(next)
+      read.csv = next
+      read.links = retained
+    } else if (read.links) {
+      read.links = read.links.filter(record => record.batchId !== batchId)
+    }
+    if (!read.links?.length) delete read.links
+    const base = read.csv && editionOf(read.csv, editions)
+    const supported = new Set(evidence(read).map(record => editionOf(record, editions)))
+    const leaving = new Set(removed.map(record => editionOf(record, editions)))
+    read.editionIds = read.editionIds.filter(id => {
+      if (reader.has(id) || (!primary && !linked.has(id))) return true
+      if (leaving.has(id) && !supported.has(id)) return false
+      if (id === base) linked.delete(id)
+      else linked.add(id)
+      return true
+    })
+    read.linkedEditionIds = read.editionIds.filter(id => linked.has(id) && !reader.has(id))
     if (!read.linkedEditionIds.length) delete read.linkedEditionIds
   }
 
+  const remaining = evidence(read)
   // Attaching a link alone never sets a score. Preserve the current score
   // unless its source is leaving or the active revision is being undone.
-  const losingScore = removed.length && oldScore != null &&
-    !remaining.some(record => nativeScore(latestScore(record)) === oldScore)
+  const supported = oldScore != null && remaining.some(record =>
+    nativeScore(record) === oldScore || record.ratingChanges?.some(revision => nativeScore(revision) === oldScore))
+  const losingScore = removed.length && oldScore != null && !supported
   if (!override && (primary || latestChanged || losingScore)) {
     const state = ratingState(read)
     const fallback = read.csv ? nativeScore(latestScore(read.csv)) : null
-    const current = previousScore != null && state.scores.some(score => nativeScore(score) === previousScore)
-      ? previousScore : fallback
+    // Conflicting sources can legitimately retain a score that neither
+    // currently reports. A revision remembers that displayed value.
+    const current = previousScore !== undefined ? previousScore : supported ? oldScore : fallback
     // A linked rating can be present but never adopted, e.g. on a manual read.
     const unrated = previousScore === null && fallback === null && !state.preferred
     read.rating = unrated ? null : resolveRating({ ...state, current, override: false }).score
@@ -128,10 +140,12 @@ function reverseBook(book: CatalogBook, batchId: string, placed: boolean, detail
   }
   if (!book.completed || !book.readingHistory) return book
   const history = book.readingHistory
-  const unused = new Set<string>()
+  const unused = new Set<string | undefined>()
   history.reads = history.reads.filter((read, index) => {
     if (!evidence(read).some(record => contributes(record, batchId))) return true
-    for (const id of read.editionIds) unused.add(id)
+    for (const record of evidence(read)) {
+      if (record.batchId === batchId) unused.add(editionOf(record, history.editions))
+    }
     const label = 'Read ' + (index + 1) + (read.finished ? ' · ' + read.finished : '')
     const action = reverseRead(read, history.editions, batchId)
     details.push(label + ' · ' + (action ?? 'Remove completion'))
@@ -145,7 +159,10 @@ function reverseBook(book: CatalogBook, batchId: string, placed: boolean, detail
     details.push('Remove this book from your catalog.')
     return null
   }
-  for (const read of history.reads) for (const id of read.editionIds) unused.delete(id)
+  for (const read of history.reads) {
+    for (const id of read.editionIds) unused.delete(id)
+    for (const record of evidence(read)) unused.delete(editionOf(record, history.editions))
+  }
   history.editions = history.editions.filter(edition => !edition.imported || !unused.has(edition.id))
   validateHistory(history)
   validateDisplay(book)

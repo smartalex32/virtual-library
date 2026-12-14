@@ -607,6 +607,15 @@ export function saveRead(bookId: string, previous: Read | null, details: ReadDet
           saved.editionIds.some((id, i) => id !== previous.editionIds[i])) {
         throw new ReadingError('This read changed in another tab. Reload to see the latest details.')
       }
+      if (saved.csv) {
+        if (started !== saved.started) saved.startedOverride = true
+        if (finished !== saved.finished) saved.finishedOverride = true
+        if (editionIds.length !== saved.editionIds.length || editionIds.some(id => !saved.editionIds.includes(id))) {
+          const selected = editionIds.filter(id => !saved.editionIds.includes(id) || saved.readerEditionIds?.includes(id))
+          const removedBase = saved.editionIds.some(id => !editionIds.includes(id) && !saved.linkedEditionIds?.includes(id))
+          if (selected.length || removedBase || saved.readerEditionIds) saved.readerEditionIds = selected
+        }
+      }
       if (saved.linkedEditionIds) {
         saved.linkedEditionIds = saved.linkedEditionIds.filter(id => editionIds.includes(id))
       }

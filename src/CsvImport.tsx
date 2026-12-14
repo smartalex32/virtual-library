@@ -282,6 +282,11 @@ export function CsvImport({ onSaved, close }: {
         <p className="undo-summary">{changes.length
           ? <>Undo changes to {changes.length} {changes.length === 1 ? 'book' : 'books'}.{conflicts.length > 0 && ' Books kept for review will stay unchanged.'}</>
           : 'All remaining books need review. Nothing will change.'}</p>
+        {!!changes.length && !!conflicts.length && <button className="secondary jump-changes" onClick={() => {
+          const target = body.current?.querySelector<HTMLElement>('#undo-changes')
+          target?.focus()
+          target?.scrollIntoView({ block: 'start' })
+        }}>View proposed changes ↓</button>}
         {!!conflicts.length && <div className="undo-kept">
           <h3>Kept for review ({conflicts.length})</h3>
           <p>Check these books in your library before trying again.</p>
@@ -290,7 +295,7 @@ export function CsvImport({ onSaved, close }: {
             <p>{item.conflict}</p>
           </div>)}
         </div>}
-        {!!changes.length && <h3>Proposed changes</h3>}
+        {!!changes.length && <h3 tabIndex={-1} id="undo-changes">Proposed changes</h3>}
         {changes.map((item, i) => <div className="undo-book" key={i}>
           <strong><bdi>{item.title}</bdi> · <bdi>{item.author}</bdi></strong>
           {item.details.map((detail, j) => <p key={j}>{detail}</p>)}

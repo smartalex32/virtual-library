@@ -134,3 +134,11 @@
   .undo-preview > h3:not(:first-child) { margin-top: 12px; }
   .undo-kept { margin-top: 8px; padding-top: 10px; }
 }
+.csv .jump-changes { margin-top: 6px; padding: 4px 0; border: 0; text-decoration: underline; text-underline-offset: 3px; }
+#undo-changes { scroll-margin-block: 8px; }
+@media (max-height: 520px) {
+  .csv fieldset:has(.import-log[open]) .csv-file { display: none; }
+  .csv .import-log[open] { margin-top: 0; }
+  .undo-preview > h3:first-child, .undo-preview > h3:first-child + p { display: inline; margin-right: 10px; }
+  .undo-kept { margin-top: 4px; }
+}

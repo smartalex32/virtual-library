@@ -69,7 +69,7 @@ test('original dates and batch links survive corrections, export, restore and re
   const again = await previewCsv('Book,Writer,When\n雪,小川,unknown', { ...mapping, title: 0, author: 1 })
   expect(again.rows[0].status).toBe('skip')
   expect(historyOf(restored.books[0]).reads).toEqual([{
-    ...read, finished: '2001', csv: {
+    ...read, finished: '2001', finishedOverride: true, csv: {
       batchId: historyOf(other).reads[0].csv!.batchId, line: 3, title: '雪', author: '小川', finished: 'unknown',
     },
   }])
