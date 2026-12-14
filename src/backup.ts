@@ -1,3 +1,4 @@
+import { validateJournal } from './journal'
 import { historyOf, validateAttempts, validateHistory, validateImportRecord, listState } from './reading'
 import type { GuestLibrary } from './catalog'
 import { validateArrangement } from './nook'
@@ -13,8 +14,9 @@ async function checksum(library: GuestLibrary) {
 
 export async function encodeCatalog(library: GuestLibrary) {
   // Older readers ignore unknown top-level fields, so require a newer
-  // reader for a separate reading list or independent display choices.
-  const version = library.books.some(book => book.display?.omnibus !== undefined) ? 4
+  // reader for reading lists, display choices and private notes.
+  const version = [...library.books, ...(library.unfinished ?? [])].some(book => book.journal !== undefined) ? 5
+    : library.books.some(book => book.display?.omnibus !== undefined) ? 4
     : library.books.some(book => book.display !== undefined) ? 3 : library.unfinished ? 2 : 1
   return JSON.stringify({ format, version, library, sha256: await checksum(library) }, null, 2)
 }
@@ -24,7 +26,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ((data.version === 3 || data.version === 4) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ((data.version === 3 || data.version === 4 || data.version === 5) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       data.sha256 !== await checksum(library)) {
@@ -68,6 +70,8 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
       if (book.readingHistory !== undefined) throw new Error('Unfinished book has completed reads.')
       validateAttempts(book.attempts, false, [])
     }
+    if (book.journal !== undefined && data.version < 5) throw new Error('Unsupported journal.')
+    validateJournal(book)
     ids.add(book.id)
   }
   validateArrangement(library.placements, intended)

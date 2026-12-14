@@ -1,0 +1,60 @@
+.library-tools { display: flex; gap: 10px; flex-wrap: wrap; }
+.journal .journal-book { margin-top: 4px; color: inherit; }
+.journal .privacy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 16px;
+  font-size: 14px;
+}
+.journal .privacy svg { flex-shrink: 0; }
+.journal .write-note { margin-bottom: 18px; }
+.journal article { display: block; padding-block: 18px; }
+.journal article:last-child { padding-bottom: 0; }
+.journal article .attachment { color: #844022; font-weight: 600; }
+.journal h3 + .attachment { margin-top: 4px; }
+.journal .note-text {
+  white-space: pre-wrap;
+  font: 400 17px/1.6 var(--serif);
+  margin: 12px 0;
+  color: inherit;
+}
+.journal article button { margin-top: 12px; }
+.journal textarea {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  padding: 10px 12px;
+  font: 400 17px/1.5 var(--serif);
+  color: inherit;
+  border: 1px solid #858478;
+  border-radius: 6px;
+  resize: vertical;
+}
+.journal #date-help { margin-top: 6px; font-size: 14px; }
+.journal [role=alert]:empty { display: none; }
+.journal [role=alert] { margin: 4px 0 0; scroll-margin-bottom: 84px; }
+@media (max-width: 420px) {
+  .library-tools { gap: 8px; font-size: 14px; }
+  .library-tools button.secondary { gap: 6px; padding-inline: 6px; }
+}
+@media (max-height: 640px) {
+  .journal:has(form) { padding: 11px 16px; }
+  .journal:has(form) .privacy { margin-block: 4px; }
+  .journal form label { margin-top: 6px; }
+  .journal textarea { height: 92px; }
+  .journal .history-actions { margin-top: 8px; }
+  .journal .history-actions button, .journal select { min-height: 44px; }
+  .journal input:not([type]) { padding-block: 9px; }
+}
+@media (min-width: 650px) and (max-height: 520px) {
+  .journal:has(form) { width: min(760px, 94vw); }
+  .journal fieldset { display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px; }
+  .journal label:has(textarea) { grid-area: 1 / 2 / 4; }
+  .journal [role=alert] { grid-column: 1 / -1; }
+  .journal:has(form) h2 { font-size: 21px; }
+  .journal:has(form) .journal-book { margin-top: 0; }
+  .journal textarea { height: 146px; }
+  .journal:has(form) .privacy { position: absolute; right: 16px; top: 12px; }
+}
+.journal #date-help span { white-space: nowrap; }

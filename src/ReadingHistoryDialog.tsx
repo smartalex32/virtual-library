@@ -3,14 +3,10 @@ import { GoodreadsDetails } from './GoodreadsDetails'
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Plus, Star, X } from 'lucide-react'
 import { separateImport, saveOverallRating, saveRead, trackReading, type CatalogBook, type CompletedBook, type GuestLibrary } from './catalog'
-import { evidence, type ImportRecord, editionLabel, formats, historyOf, latestRatedRead, overallRating, ReadingError, type Edition, type Read, type ReadingAction } from './reading'
+import { dateLabel, evidence, type ImportRecord, editionLabel, formats, historyOf, latestRatedRead, overallRating, ReadingError, type Edition, type Read, type ReadingAction } from './reading'
 import { protectedRating, ratingState, resolveRating } from './importRatings'
 import type { Separation } from './reconcile'
 import './history.css'
-
-function dateLabel(value: string | null) {
-  return value?.replace(/^~/, 'Around ') ?? 'Unknown'
-}
 
 function scoreLabel(score?: number | null) {
   return score == null ? 'Unrated' : score + ' / 5'

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowLeft, Compass, BookOpen, BookPlus, Check, HardDrive, Search, UserRound, X } from 'lucide-react'
+import { ArrowLeft, Compass, BookOpen, BookPlus, Check, HardDrive, NotebookPen, Search, UserRound, X } from 'lucide-react'
 import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/lora'
 import { ShelfHistory, addCompletedBook, matchingVolume, openLibrary, planBook, searchCompletedBooks, type BookInput, type CatalogBook, type CompletedBook, type GuestLibrary } from './catalog'
 import { CatalogFiles, ExportButton } from './CatalogBackup'
 import { Demonstration } from './Demonstration'
 import { CatalogInspection } from './ShelfFocus'
+import { JournalDialog } from './JournalDialog'
 import { ReadingHistoryDialog } from './ReadingHistoryDialog'
 import { DisplayOptions } from './DisplayOptions'
 import { displayCounts, volumes } from './display'
@@ -87,6 +88,11 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
   onSelect: (book: CompletedBook, button: HTMLButtonElement) => void
 }) {
   const { books, placements, unfinished = [] } = library
+  const [journalId, setJournalId] = useState<string>()
+  function journalButton(book: CatalogBook) {
+    return <button className="secondary" aria-haspopup="dialog" aria-label={`Journal · ${book.title}`}
+      onClick={() => setJournalId(book.id)}>Journal</button>
+  }
   const [query, setQuery] = useState('')
   const [inspecting, inspect] = useState<CompletedBook>()
   const [displayId, setDisplayId] = useState<string>()
@@ -121,6 +127,7 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
             <div className="book-actions">
               <button aria-haspopup="dialog" aria-label={`Track reading · ${book.title}`}
                 onClick={() => setHistoryId(book.id)}>Track reading</button>
+              {journalButton(book)}
             </div>
           </li>
         })}</ul>
@@ -189,6 +196,7 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
                     {placementButton(primary.book, !!copy)}
                     <button className="secondary" aria-haspopup="dialog" aria-label={`Display options · ${book.title}`}
                       onClick={() => setDisplayId(book.id)}>Display options</button>
+                    {journalButton(book)}
                   </div>
                   {!book.display?.archived && extras.map(({ book: volume, label }) => {
                     const position = placements.find(p => p.bookId === volume.id)
@@ -211,6 +219,7 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
         </>
       )}
       </section>
+      {journalId && <JournalDialog library={library} workId={journalId} onSaved={onSaved} exit={() => setJournalId(undefined)} />}
       {displayBook && <DisplayOptions history={history} book={displayBook} library={library} onSaved={onSaved} exit={() => setDisplayId(undefined)} />}
       {historyBook && <ReadingHistoryDialog book={historyBook} onSaved={saved => {
         if (!historyBook.completed && saved.books.some(b => b.id === historyId)) setQuery('')
@@ -226,6 +235,7 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
 
 function Library() {
   const [history] = useState(() => new ShelfHistory())
+  const [journal, showJournal] = useState(false)
   const [demo, setDemo] = useState(false)
   const [library, setLibrary] = useState<GuestLibrary>()
   const [selected, setSelected] = useState<CompletedBook>()
@@ -250,12 +260,18 @@ function Library() {
       <main className="wrap">
         <div className="library-heading">
           <h1 aria-live="polite">{demo ? 'Demo library' : 'My library'}</h1>
-          {!selected && !carrying && <button className="secondary" onClick={() => setDemo(!demo)}>
-            {demo ? <ArrowLeft size={18} aria-hidden /> : <Compass size={18} aria-hidden />}
-            {demo ? exitLabel : 'Tour the demo'}
-          </button>}
+          {!selected && !carrying && <div className="library-tools">
+            {!demo && library && !!(library.books.length || library.unfinished?.length) && <button className="secondary" aria-haspopup="dialog" onClick={() => showJournal(true)}>
+              <NotebookPen size={18} aria-hidden />Reading journal
+            </button>}
+            <button className="secondary" onClick={() => setDemo(!demo)}>
+              {demo ? <ArrowLeft size={18} aria-hidden /> : <Compass size={18} aria-hidden />}
+              {demo ? exitLabel : 'Tour the demo'}
+            </button>
+          </div>}
         </div>
         {demo && <Demonstration />}
+        {journal && library && <JournalDialog library={library} onSaved={setLibrary} exit={() => showJournal(false)} />}
         <div hidden={demo}>
           <div className="storage">
             <p><HardDrive size={18} aria-hidden="true" />
