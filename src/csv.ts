@@ -10,7 +10,7 @@ type Csv = { headers: string[]; records: RecordRow[] }
 // An unclosed quote makes the remaining record boundaries unknowable.
 export function parseCsv(text: string): Csv {
   if (new TextEncoder().encode(text).length > maxCsvBytes) throw new ReadingError('Choose a CSV up to 256 KB.')
-  if (text.includes('\0')) throw new ReadingError('Choose a UTF-8 CSV file.')
+  if (text.includes('\0')) throw new ReadingError('Choose a UTF‑8 CSV file.')
   const source = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
   const records: RecordRow[] = []
   let line = 1
@@ -98,7 +98,7 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping, library: 
     if (!error && !candidate.author.trim()) error = 'Missing author.'
     if (!error) {
       try { checkDate(candidate.finished) }
-      catch { error = 'Invalid finish date. Use YYYY-MM-DD, YYYY-MM, YYYY or ~YYYY.' }
+      catch { error = 'Invalid finish date. Use YYYY‑MM‑DD, YYYY‑MM, YYYY or ~YYYY.' }
     }
     if (error) return { ...candidate, status: 'error', reason: error }
     const id = key(candidate.title, candidate.author)

@@ -4,8 +4,7 @@ import { ArrowLeft, Compass, BookOpen, BookPlus, Check, HardDrive, Search, UserR
 import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/lora'
 import { ShelfHistory, addCompletedBook, matchingVolume, openLibrary, planBook, searchCompletedBooks, type BookInput, type CatalogBook, type CompletedBook, type GuestLibrary } from './catalog'
-import { CsvImport } from './CsvImport'
-import { CatalogBackup, ExportButton } from './CatalogBackup'
+import { CatalogFiles, ExportButton } from './CatalogBackup'
 import { Demonstration } from './Demonstration'
 import { CatalogInspection } from './ShelfFocus'
 import { ReadingHistoryDialog } from './ReadingHistoryDialog'
@@ -261,10 +260,8 @@ function Library() {
           <div className="storage">
             <p><HardDrive size={18} aria-hidden="true" />
               Saved only in this browser. Clearing site data will erase your library.</p>
-            {library && !selected && !carrying && <>
-              <CatalogBackup empty={!library.books.length && !library.unfinished?.length} onRestored={setLibrary} />
-              <CsvImport onSaved={setLibrary} />
-            </>}
+            {library && !selected && !carrying &&
+              <CatalogFiles empty={!library.books.length && !library.unfinished?.length} onSaved={setLibrary} />}
           </div>
           {unavailable ? (
             <div role="alert">

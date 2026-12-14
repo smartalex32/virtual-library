@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { FileUp, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { previewCsv, type GuestLibrary } from './catalog'
 import { maxCsvBytes, parseCsv } from './csv'
 import { ReadingError } from './reading'
@@ -8,25 +8,11 @@ import './csv.css'
 
 type Preview = Awaited<ReturnType<typeof previewCsv>>
 type Source = { name: string; text: string; headers: string[] }
-type Props = { onSaved: (library: GuestLibrary) => void }
 
-export function CsvImport({ onSaved }: Props) {
-  const [open, setOpen] = useState(false)
-  const [notice, setNotice] = useState('')
-  return <>
-    <button className="secondary" aria-haspopup="dialog" onClick={() => {
-      setNotice('')
-      setOpen(true)
-    }}><FileUp size={18} aria-hidden />Import CSV</button>
-    <span aria-live="polite">{notice}</span>
-    {open && <ImportDialog onSaved={onSaved} close={message => {
-      setOpen(false)
-      setNotice(message ?? '')
-    }} />}
-  </>
-}
-
-function ImportDialog({ onSaved, close }: Props & { close: (message?: string) => void }) {
+export function CsvImport({ onSaved, close }: {
+  onSaved: (library: GuestLibrary) => void
+  close: (message?: string) => void
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const picker = useRef<HTMLInputElement>(null)
@@ -56,7 +42,7 @@ function ImportDialog({ onSaved, close }: Props & { close: (message?: string) =>
       const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
       setSource({ name: file.name, text, headers: parseCsv(text).headers })
     } catch (cause) {
-      setError(cause instanceof ReadingError ? cause.message : 'Couldn’t read this file. Choose a UTF-8 CSV.')
+      setError(cause instanceof ReadingError ? cause.message : 'Couldn’t read this file. Choose a UTF‑8 CSV.')
     } finally {
       setBusy('')
     }
@@ -107,7 +93,7 @@ function ImportDialog({ onSaved, close }: Props & { close: (message?: string) =>
       <fieldset disabled={!!busy} hidden={!!preview}>
         {!source && <>
           <p>Bring in completed books from a CSV with column headers. Your file stays on this device.</p>
-          <p>Up to 500 books · 64 columns · 256 KB · UTF-8</p>
+          <p>Up to 500 books · 64 columns · 256 KB · UTF‑8</p>
         </>}
         <input type="file" hidden ref={picker} accept=".csv,text/csv" onChange={event => {
           const file = event.target.files?.[0]
@@ -136,7 +122,7 @@ function ImportDialog({ onSaved, close }: Props & { close: (message?: string) =>
               </select>
             </label>
           })}
-          <p>Use YYYY-MM-DD, YYYY-MM, YYYY or ~YYYY. Leave unknown dates blank or write “unknown”.</p>
+          <p>Use YYYY‑MM‑DD, YYYY‑MM, YYYY or ~YYYY. Leave unknown dates blank or write “unknown”.</p>
         </form>}
       </fieldset>
       {preview && <fieldset disabled={!!busy}>

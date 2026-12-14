@@ -29,6 +29,10 @@ h3 { font-size: 22px; line-height: 1.35; }
 p { color: var(--muted); }
 .storage { margin: 16px 0 42px; font-size: 15px; flex-wrap: wrap; gap: 12px; }
 .storage > p { gap: 8px; }
+.file-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+@media (max-width: 370px) {
+  .file-actions button.secondary { gap: 6px; padding-inline: 8px; }
+}
 .storage > span:empty { display: none; }
 .storage > span { color: var(--pine); }
 .backup {
