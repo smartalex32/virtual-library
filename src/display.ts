@@ -1,0 +1,64 @@
+import type { CompletedBook, GuestLibrary } from './catalog'
+import { editionLabel, historyOf, ReadingError } from './reading'
+
+// The default volume keeps the work's original placement key. An additional
+// volume has its own key and binding, but shares the work's one reading history.
+export type Display = {
+  archived: boolean
+  primaryCopyId: string
+  extras: { editionId: string; copyId: string }[]
+}
+
+export function completedEditions(book: CompletedBook) {
+  const { editions, reads } = historyOf(book)
+  const used = new Set(reads.flatMap(read => read.editionIds))
+  return editions.filter(edition => used.has(edition.id))
+}
+
+export function volumes(book: CompletedBook) {
+  const extras = book.display?.extras ?? []
+  const editions = completedEditions(book)
+  const primary = editions.find(e => !extras.some(extra => extra.editionId === e.id))
+  return [
+    { book, edition: primary, copyId: book.display?.primaryCopyId },
+    ...extras.map(({ editionId, copyId }) => {
+      const edition = editions.find(e => e.id === editionId)!
+      return {
+        book: { ...book, id: book.id + ':' + copyId, title: book.title + ' · ' + editionLabel(edition) },
+        edition, copyId,
+      }
+    }),
+  ]
+}
+
+export function intendedVolumes(books: CompletedBook[]) {
+  return books.flatMap(book => book.display?.archived ? [] : volumes(book))
+}
+
+export function displayCounts({ books, placements }: GuestLibrary) {
+  const intended = books.reduce((sum, book) =>
+    sum + (book.display?.archived ? 0 : 1 + (book.display?.extras.length ?? 0)), 0)
+  return {
+    intended, placed: placements.length, waiting: intended - placements.length,
+    archived: books.filter(book => book.display?.archived).length,
+    completions: books.reduce((sum, book) => sum + historyOf(book).reads.length, 0),
+  }
+}
+
+export function validateDisplay(book: CompletedBook) {
+  const display = book.display
+  if (display === undefined) return
+  if (!display || typeof display.archived !== 'boolean' || !Array.isArray(display.extras) ||
+      typeof display.primaryCopyId !== 'string' || !display.primaryCopyId.trim()) {
+    throw new ReadingError('Invalid display choices.')
+  }
+  const available = new Set(completedEditions(book).map(e => e.id))
+  const ids = new Set([display.primaryCopyId])
+  for (const { editionId, copyId } of display.extras) {
+    if (typeof copyId !== 'string' || !copyId.trim() || ids.has(copyId) ||
+        !available.delete(editionId) || !available.size) {
+      throw new ReadingError('Each copy needs a different completed edition. Remove the extra copy in Display options first.')
+    }
+    ids.add(copyId)
+  }
+}

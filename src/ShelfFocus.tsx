@@ -186,7 +186,7 @@ function Inspect({ book, copy, onCarry }: Inspection) {
     </div>
     <div className="book-details">
       <div className="metadata" tabIndex={0} role="group" aria-label="Book details">
-        <p>{copy ? locationName(copy) : 'Unshelved'}</p>
+        <p>{book.display?.archived ? 'Archived' : copy ? locationName(copy) : 'Unshelved'}</p>
         <h2 dir="auto">{book.title}</h2>
         <p dir="auto">{book.author}</p>
         {rating !== null && <p>Overall · {rating} / 5</p>}

@@ -3,6 +3,7 @@ import {
   type Attempt, type Edition, type Read, type ReadingAction, type ReadingHistory,
 } from './reading'
 import { encodeCatalog, verifyCatalog } from './backup'
+import { completedEditions, intendedVolumes, validateDisplay, volumes, type Display } from './display'
 import {
   isShelved, PlacementConflict, planPlacement, previewDesk, previewMove, shelfRow,
   type Destination, type DisplayPlacement, type Position,
@@ -19,18 +20,18 @@ type Work = {
   cover: null
 }
 
-export type CompletedBook = Work & { completed: true; readingHistory?: ReadingHistory }
+export type CompletedBook = Work & { completed: true; readingHistory?: ReadingHistory; display?: Display }
 export type UnfinishedBook = Work & { completed: false; attempts: Attempt[]; readingHistory?: never }
 export type CatalogBook = CompletedBook | UnfinishedBook
 
-// Keep the original store and insertion keys. Version 3 also prevents old
-// clients that assume every record is completed from opening the new catalog.
+// Keep the original stores and insertion keys. Older clients cannot safely
+// place archived books or interpret independent edition placements.
 const storeName = 'completed-books'
 const placementStore = 'nook-placements'
 
 function openCatalog(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('virtual-library-guest', 3)
+    const request = indexedDB.open('virtual-library-guest', 4)
     request.onupgradeneeded = event => {
       if (event.oldVersion < 1) {
         // The generated key records insertion order independently of reading dates.
@@ -110,10 +111,11 @@ export function placeBook(bookId: string, position: Position) {
   return transact('readwrite', async (books, placements) => {
     // Recheck both the copy and its destination while holding the write transaction.
     const library = await snapshot(books, placements)
-    if (!library.books.some(book => book.id === bookId)) {
+    const volume = intendedVolumes(library.books).find(v => v.book.id === bookId)
+    if (!volume) {
       throw new PlacementConflict('This book is unavailable. Reload your library.')
     }
-    const copy = planPlacement(library.placements, bookId, position)
+    const copy = planPlacement(library.placements, bookId, position, volume.copyId)
     if (!library.placements.includes(copy)) {
       await result(placements.add(copy))
       library.placements.push(copy)
@@ -166,7 +168,9 @@ export async function addCompletedBook(input: BookInput) {
   return book
 }
 
-function editBook(bookId: string, edit: (book: CatalogBook) => CatalogBook) {
+function editBook(bookId: string, edit: (
+  book: CatalogBook, arrangement: DisplayPlacement[], remove: Set<string>,
+) => CatalogBook) {
   return transact('readwrite', async (books, placements) => {
     // Keep the insertion key and check the edited record under the write lock.
     const [catalog, keys, arrangement] = await Promise.all([
@@ -174,12 +178,68 @@ function editBook(bookId: string, edit: (book: CatalogBook) => CatalogBook) {
     ])
     const index = catalog.findIndex(book => book.id === bookId)
     if (index < 0) throw new ReadingError('This book is unavailable. Reload your library.')
-    const book = edit(catalog[index])
+    const remove = new Set<string>()
+    const book = edit(catalog[index], arrangement, remove)
     if (book.readingHistory) validateHistory(book.readingHistory)
+    if (book.completed) validateDisplay(book)
     validateAttempts(book.attempts ?? [], book.completed, book.completed ? historyOf(book).reads : [])
     catalog[index] = book
+    for (const id of remove) await result(placements.delete(id))
     await result(books.put(book, keys[index]))
-    return partition(catalog, arrangement)
+    return partition(catalog, arrangement.filter(p => !remove.has(p.bookId)))
+  })
+}
+
+export type DisplayAction =
+  | { type: 'archive' | 'restore' }
+  | { type: 'add'; editionId: string }
+  | { type: 'remove' | 'unshelve'; bookId: string }
+
+export function changeDisplay(previous: GuestLibrary, workId: string, action: DisplayAction) {
+  const seen = previous.books.find(b => b.id === workId)
+  return editBook(workId, (book, arrangement, remove) => {
+    if (!book.completed || !seen ||
+        JSON.stringify(book.display) !== JSON.stringify(seen.display) ||
+        JSON.stringify(completedEditions(book)) !== JSON.stringify(completedEditions(seen))) {
+      throw new ReadingError('Display choices changed in another tab. Reload your library.')
+    }
+    const copies = volumes(book)
+    const display: Display = book.display ?? {
+      archived: false, extras: [],
+      primaryCopyId: arrangement.find(p => p.bookId === workId)?.copyId ?? crypto.randomUUID(),
+    }
+    if (display.archived !== (action.type === 'restore')) throw new ReadingError('Unavailable display choice.')
+    switch (action.type) {
+      case 'archive':
+        display.archived = true
+        for (const copy of copies) remove.add(copy.book.id)
+        break
+      case 'restore':
+        display.archived = false
+        break
+      case 'add':
+        if (action.editionId === copies[0].edition?.id) throw new ReadingError('Already the primary edition.')
+        display.extras.push({ editionId: action.editionId, copyId: crypto.randomUUID() })
+        break
+      case 'remove':
+      case 'unshelve': {
+        const index = copies.findIndex(v => v.book.id === action.bookId)
+        if (index < 0 || (action.type === 'remove' && !index)) throw new ReadingError('Unknown copy.')
+        if (action.type === 'remove') display.extras.splice(index - 1, 1)
+        remove.add(action.bookId)
+        break
+      }
+      default: throw new ReadingError('Unknown display choice.')
+    }
+    for (const id of remove) {
+      const before = previous.placements.find(p => p.bookId === id)
+      const now = arrangement.find(p => p.bookId === id)
+      const unchanged = before && now ? samePlacement(before, now) : !before && !now
+      if (!unchanged || (!now && action.type === 'unshelve')) {
+        throw new PlacementConflict('The arrangement changed. Reload to see the latest positions.')
+      }
+    }
+    return { ...book, display }
   })
 }
 
@@ -291,15 +351,20 @@ function saveShelf({ shelf, bookId, before, after }: ShelfChange) {
     const desk = [...before, ...after].some(p => !isShelved(p))
     const actual = library.placements.filter(p =>
       p.bookId === bookId || (isShelved(p) ? p.shelf === shelf : desk))
-    if (!library.books.some(book => book.id === bookId) ||
+    const volume = intendedVolumes(library.books).find(v => v.book.id === bookId)
+    if (!volume ||
         actual.length !== before.length || actual.some(p => !before.some(old => samePlacement(old, p)))) {
       throw new PlacementConflict('The arrangement changed. Reload to see the latest positions.')
     }
     if (!after.some(p => p.bookId === bookId)) await result(placements.delete(bookId))
     for (const copy of after) {
       const saved = actual.find(p => p.copyId === copy.copyId)
-      if (!saved) await result(placements.add(copy))
-      else if (!samePlacement(saved, copy)) await result(placements.put(copy))
+      if (!saved) {
+        // Reuse the binding retained while a volume was off display. The
+        // accepted change must also use this identity for undo and redo.
+        copy.copyId = volume.copyId ?? copy.copyId
+        await result(placements.add(copy))
+      } else if (!samePlacement(saved, copy)) await result(placements.put(copy))
     }
     return snapshot(books, placements)
   })
@@ -326,6 +391,23 @@ export class ShelfHistory {
     const before = shelfRow(placements, source.shelf)
     const after = [...before.filter(p => p !== source), desk]
     return this.accept({ shelf: source.shelf, bookId, before, after })
+  }
+
+  async display(library: GuestLibrary, workId: string, action: DisplayAction) {
+    const saved = await changeDisplay(library, workId, action)
+    if (action.type === 'unshelve') {
+      const { bookId } = action
+      const source = library.placements.find(p => p.bookId === bookId)!
+      const shelf = isShelved(source) ? source.shelf : 0
+      const before = shelf ? shelfRow(library.placements, shelf) : [source]
+      this.past.push(structuredClone({ shelf, bookId, before, after: before.filter(p => p !== source) }))
+      this.future = []
+    } else if (action.type === 'archive' || action.type === 'remove') {
+      // A spatial undo must never reintroduce a volume taken out of circulation.
+      this.past = []
+      this.future = []
+    }
+    return saved
   }
 
   private async accept(preview: ShelfChange) {

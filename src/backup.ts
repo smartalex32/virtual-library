@@ -1,6 +1,7 @@
 import { historyOf, validateAttempts, validateHistory } from './reading'
 import type { GuestLibrary } from './catalog'
 import { validateArrangement } from './nook'
+import { validateDisplay, volumes } from './display'
 
 const format = 'virtual-library-guest'
 
@@ -12,8 +13,8 @@ async function checksum(library: GuestLibrary) {
 
 export async function encodeCatalog(library: GuestLibrary) {
   // Older readers ignore unknown top-level fields, so require a newer
-  // reader whenever an export contains a separate reading list.
-  const version = library.unfinished ? 2 : 1
+  // reader for a separate reading list or independent display choices.
+  const version = library.books.some(book => book.display !== undefined) ? 3 : library.unfinished ? 2 : 1
   return JSON.stringify({ format, version, library, sha256: await checksum(library) }, null, 2)
 }
 
@@ -21,7 +22,8 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const data = JSON.parse(file)
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
-    (data.version === 2 && Array.isArray(library.unfinished))
+    (data.version === 2 && Array.isArray(library.unfinished)) ||
+    (data.version === 3 && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       data.sha256 !== await checksum(library)) {
@@ -31,7 +33,8 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   // Retain extension fields on the original records. Unknown reading details
   // in this version must still be explicit nulls, never guessed or omitted.
   const ids = new Set<string>()
-  const completedIds = new Set<string>()
+  const intended = new Set<string>()
+  const bindings = new Map<string, string>()
   for (const [index, book] of [...library.books, ...(library.unfinished ?? [])].entries()) {
     if (typeof book.id !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(book.id) ||
         ids.has(book.id) || typeof book.title !== 'string' || !book.title.trim() ||
@@ -42,13 +45,28 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
     if (book.completed) {
       if (book.readingHistory !== undefined) validateHistory(book.readingHistory)
       if (book.attempts !== undefined) validateAttempts(book.attempts, true, historyOf(book).reads)
-      completedIds.add(book.id)
+      if (book.display !== undefined && data.version !== 3) throw new Error('Unsupported display choices.')
+      validateDisplay(book)
+      for (const volume of volumes(book)) {
+        if (!book.display?.archived) intended.add(volume.book.id)
+        if (volume.copyId) {
+          if (bindings.has(volume.copyId)) throw new Error('Duplicate copy.')
+          bindings.set(volume.copyId, volume.book.id)
+        }
+      }
     } else {
+      if ('display' in book) throw new Error('Unfinished book has display choices.')
       if (book.readingHistory !== undefined) throw new Error('Unfinished book has completed reads.')
       validateAttempts(book.attempts, false, [])
     }
     ids.add(book.id)
   }
-  validateArrangement(library.placements, completedIds)
+  validateArrangement(library.placements, intended)
+  const managed = new Set(bindings.values())
+  for (const { bookId, copyId } of library.placements) {
+    if ((managed.has(bookId) || bindings.has(copyId)) && bindings.get(copyId) !== bookId) {
+      throw new Error('Placement does not match the saved copy.')
+    }
+  }
   return library
 }

@@ -16,6 +16,14 @@ Open **Reading history** and edit a read or add a reread. Choose **Unrated** or 
 
 To keep a separate score through future rereads, choose **Edit** next to **Overall**, pick a score and save. Select **Use latest rated read** and save to return to automatic ratings. Neither choice changes the individual scores.
 
+## Choose which copies to display
+
+Each finished book starts with one copy. Record the editions you used in **Reading history**, then choose **Display options** → **Add copy** beside another completed edition. Close the dialog and use **Place on shelf** beside that edition. Each copy has its own position. Your reads and ratings stay together.
+
+**Unshelve** frees a shelf or desk position and keeps the copy waiting, even when the bookcase is full. Placed and waiting copies both count toward your intended display. **Remove copy** drops an extra copy from that count and keeps its edition in your history.
+
+**Archive book** takes all its copies off display. You can still search, inspect and edit the book. Choose **Restore book** in Display options to return its copies unshelved. Archiving and removing extra copies reset the session’s shelf undo history. Display changes never add or remove completions.
+
 ## Back up a guest library
 
 After the production app has loaded and installed its offline files, reopen the same address in the same browser to work offline. Choose **Export & restore** → **Export catalog** to download a private JSON file with your saved books and shelf and desk positions. Keep it outside browser storage. The file is unencrypted.

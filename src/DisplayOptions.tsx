@@ -1,0 +1,111 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { X } from 'lucide-react'
+import type { CompletedBook, DisplayAction, GuestLibrary, ShelfHistory } from './catalog'
+import { completedEditions, volumes } from './display'
+import { locationName, PlacementConflict } from './nook'
+import { editionLabel, ReadingError } from './reading'
+
+export function DisplayOptions({ library, book, history, onSaved, exit }: {
+  history: ShelfHistory
+  library: GuestLibrary
+  book: CompletedBook
+  onSaved: (library: GuestLibrary) => void
+  exit: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const [confirm, setConfirm] = useState<DisplayAction>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const copies = volumes(book)
+  const editions = completedEditions(book)
+  const available = editions.filter(e => !copies.some(copy => copy.edition?.id === e.id))
+  const archived = book.display?.archived
+
+  useLayoutEffect(() => {
+    const modal = dialog.current!
+    modal.showModal()
+    return () => modal.close()
+  }, [])
+
+  useLayoutEffect(() => {
+    heading.current?.focus({ preventScroll: true })
+    dialog.current!.scrollTop = 0
+  }, [book, confirm, error])
+
+  async function save(action: DisplayAction) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      onSaved(await history.display(library, book.id, action))
+      setConfirm(undefined)
+      setNotice({
+        add: 'Copy added. Choose its shelf position in the catalog.',
+        unshelve: 'Copy unshelved. It’s still waiting for a place.',
+        archive: 'Book archived. Your reading history is unchanged.',
+        restore: 'Restored to your unshelved copies.',
+        remove: 'Extra copy removed. Its edition stays in your reading history.',
+      }[action.type])
+    } catch (cause) {
+      setError(cause instanceof ReadingError || cause instanceof PlacementConflict
+        ? cause.message : 'Change not saved. Free up space and try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function cancel() {
+    if (busy) return
+    if (confirm) {
+      setConfirm(undefined)
+      setError('')
+    } else exit()
+  }
+
+  const removing = confirm?.type === 'remove' && copies.find(v => v.book.id === confirm.bookId)
+  return <dialog ref={dialog} className="history display-options" aria-labelledby="display-title"
+    onCancel={event => { event.preventDefault(); cancel() }}>
+    <button className="dismiss" aria-label="Close display options" onClick={exit} disabled={busy}><X size={20} /></button>
+    <h2 id="display-title" ref={heading} tabIndex={-1}>Display options</h2>
+    <p className="work"><bdi>{book.title}</bdi> · <bdi>{book.author}</bdi></p>
+    {error && <p role="alert">{error}</p>}
+    {!confirm && !error && <p role="status">{notice}</p>}
+    {confirm ? <>
+      {removing ? <p>Remove “<bdi>{removing.book.title}</bdi>” from your intended copies?
+        This frees its position and keeps the edition in your reading history.</p> :
+        <p>Archive this book and free all its positions? Your reads and ratings stay in the catalog.
+          Restoring brings the copies back unshelved.</p>}
+      <div className="history-actions">
+        <button className="secondary" disabled={busy} onClick={cancel}>Cancel</button>
+        <button disabled={busy} onClick={() => save(confirm)}>{removing ? 'Remove copy' : 'Confirm archive'}</button>
+      </div>
+    </> : archived ? <>
+      <p>This book is off display. Restore it to make its copies available for placement.</p>
+      <button disabled={busy} onClick={() => save({ type: 'restore' })}>Restore book</button>
+    </> : <>
+      {copies.map(({ book: volume, edition }, index) => {
+        const position = library.placements.find(p => p.bookId === volume.id)
+        return <article key={volume.id} aria-label={edition ? editionLabel(edition) : 'Default copy'}>
+          <div>
+            <h3>{edition ? <bdi>{editionLabel(edition)}</bdi> : 'Default copy'}</h3>
+            <p>{position ? locationName(position) : 'Unshelved'}</p>
+          </div>
+          <div className="book-actions">
+            {position && <button className="secondary" disabled={busy}
+              onClick={() => save({ type: 'unshelve', bookId: volume.id })}>Unshelve</button>}
+            {index > 0 && <button className="secondary" disabled={busy}
+              onClick={() => setConfirm({ type: 'remove', bookId: volume.id })}>Remove copy</button>}
+          </div>
+        </article>
+      })}
+      {available.map(edition => <article key={edition.id} aria-label={editionLabel(edition)}>
+        <h3><bdi>{editionLabel(edition)}</bdi></h3>
+        <button disabled={busy} onClick={() => save({ type: 'add', editionId: edition.id })}>Add copy</button>
+      </article>)}
+      {editions.length < 2 && <p>To add another copy, record a second edition in Reading history.</p>}
+      <button className="secondary" disabled={busy} onClick={() => setConfirm({ type: 'archive' })}>Archive book</button>
+    </>}
+  </dialog>
+}
