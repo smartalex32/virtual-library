@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Plus, Star, X } from 'lucide-react'
 import { separateImport, saveOverallRating, saveRead, trackReading, type CatalogBook, type CompletedBook, type GuestLibrary } from './catalog'
 import { evidence, type ImportRecord, editionLabel, formats, historyOf, latestRatedRead, overallRating, ReadingError, type Edition, type Read, type ReadingAction } from './reading'
+import { protectedRating, ratingState, resolveRating } from './importRatings'
 import type { Separation } from './reconcile'
 import './history.css'
 
@@ -13,10 +14,11 @@ function scoreLabel(score?: number | null) {
   return score == null ? 'Unrated' : score + ' / 5'
 }
 
-function RatingField({ overall, score }: { overall?: boolean; score?: number | null }) {
+function RatingField({ overall, score, onChange }: { overall?: boolean; score?: number | null; onChange?: (rating: number | null) => void }) {
   return <>
     <label htmlFor="rating">{overall ? 'Overall rating' : 'Rating for this read'}</label>
-    <select id="rating" name="rating" defaultValue={score ?? ''}>
+    <select id="rating" name="rating" onChange={e => onChange?.(e.target.value ? Number(e.target.value) : null)}
+      {...onChange ? { value: score ?? '' } : { defaultValue: score ?? '' }}>
       <option value="">{overall ? 'Use latest rated read' : 'Unrated'}</option>
       {Array.from({ length: 21 }, (_, i) => i / 4).map(value =>
         <option key={value} value={value}>{value} {value === 1 ? 'star' : 'stars'}</option>)}
@@ -215,6 +217,8 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
           <div>
             <h3>Read {i + 1}</h3>
             <p className="score">{scoreLabel(read.rating)}</p>
+            {read.preferredSource && <p>Preferred source · <bdi>{read.preferredSource}</bdi></p>}
+            {!!evidence(read).length && protectedRating(read) && <p>Your rating is protected.</p>}
             {read.originalRatings?.map((original, index) =>
               <p key={index}>Original · <bdi>{original.source}</bdi> · <bdi>{original.value}</bdi> / <bdi>{original.scale}</bdi></p>)}
             <strong>{editions.filter(e => read.editionIds.includes(e.id)).map(editionLabel).join(' + ') || 'Unknown edition'}</strong>
@@ -272,7 +276,12 @@ function SourceDetails({ record }: { record: ImportRecord }) {
     <p><bdi>{record.title}</bdi> · <bdi>{record.author}</bdi></p>
     <p>{record.format ?? 'Unknown edition'}{record.edition && <> · <bdi>{record.edition}</bdi></>}</p>
     <p>Finished · <bdi>{record.finished?.trim() || 'Unknown'}</bdi></p>
-    {record.rating && <p>Original rating · <bdi>{record.rating}</bdi> / <bdi>{record.scale}</bdi></p>}
+    {(record.rating || record.ratingChanges) && <p>Original rating · {record.rating ?
+      <span className="stars"><bdi>{record.rating}</bdi> / <bdi>{record.scale}</bdi></span> : 'Unrated'}</p>}
+    {record.ratingChanges?.map((item, index) => <p key={index}>
+      {index === record.ratingChanges!.length - 1 ? 'Latest' : 'Previous'} · Row {item.line} · {item.rating ?
+        <span className="stars"><bdi>{item.rating}</bdi> / <bdi>{item.scale}</bdi></span> : 'Unrated'}
+    </p>)}
   </div>
 }
 
@@ -285,6 +294,13 @@ function ReadEditor({ book, previous, busy, setBusy, cancel, saved }: {
   saved: (library: GuestLibrary) => void
 }) {
   const { editions } = historyOf(book)
+  const sources = previous ? [...new Set(evidence(previous).map(r => r.source ?? 'CSV'))] : []
+  const [local, setLocal] = useState(previous?.rating)
+  const [preferred, prefer] = useState(previous?.preferredSource)
+  const [override, protect] = useState(previous ? protectedRating(previous) : false)
+  const policyChanged = previous && (preferred !== previous.preferredSource || override !== protectedRating(previous))
+  const automatic = previous && resolveRating({ ...ratingState(previous), preferred, override: false })
+  const shown = override || !sources.length ? local : policyChanged ? automatic?.score : previous?.rating
   const [options, setOptions] = useState<Edition[]>(() => [
     ...formats.map(format => editions.find(e => e.format === format && !e.name) ??
       { format, name: '', id: crypto.randomUUID() }),
@@ -337,9 +353,9 @@ function ReadEditor({ book, previous, busy, setBusy, cancel, saved }: {
       saved(await saveRead(book.id, previous, {
         started: String(data.get('started')).trim() || null,
         finished: String(data.get('finished')).trim() || null,
-        rating: selectedRating(data),
+        rating: shown ?? null,
         editionIds: selected,
-      }, additions))
+      }, additions, sources.length && (policyChanged || override) ? { preferred, override } : undefined))
     } catch (cause) {
       setError(cause instanceof ReadingError ? cause.message : 'Read not saved. Keep this open, free up space and try again.')
     } finally {
@@ -378,7 +394,22 @@ function ReadEditor({ book, previous, busy, setBusy, cancel, saved }: {
       </div>
     </fieldset>
     <fieldset hidden={naming} disabled={busy}>
-      <RatingField score={previous?.rating} />
+      <RatingField score={shown} onChange={score => { setLocal(score); protect(true) }} />
+      {!!sources.length && <>
+        <label className="protect-score">
+          <input type="checkbox" checked={override} onChange={e => { setLocal(shown); protect(e.target.checked) }} />
+          Keep my rating on re-import
+        </label>
+        <label>Preferred source
+          <select value={preferred ?? ''} onChange={e => prefer(e.target.value || undefined)}>
+            <option value="">No preference</option>
+            {sources.map(name => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </label>
+        <p role="status">{override ? 'Your rating takes priority over imported scores.' :
+          policyChanged && automatic ? <>After saving · {scoreLabel(automatic.score)}. {automatic.reason}</> :
+          'When sources disagree, choose one or keep the current rating.'}</p>
+      </>}
     </fieldset>
     {error && <p ref={errorMessage} role="alert">{error}</p>}
     {!naming && <div className="history-actions">

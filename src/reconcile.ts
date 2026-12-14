@@ -1,3 +1,4 @@
+import { latestScore, nativeScore, protectedRating, ratingState, resolveRating, sourceKey } from './importRatings'
 import type { CompletedBook } from './catalog'
 import {
   editionLabel, evidence, historyOf, ReadingError,
@@ -22,7 +23,7 @@ export function finishDate(record: Candidate) {
 // A source ID survives reordering. Without one, use bibliographic and
 // completion evidence, never the line number or a mutable score.
 export function recordKey(row: Candidate) {
-  const source = normalize(row.source ?? 'CSV')
+  const source = sourceKey(row.source)
   return JSON.stringify(row.recordId ? [source, row.recordId.trim()] :
     [source, workKey(row), row.format, normalize(row.edition), finishDate(row)])
 }
@@ -174,10 +175,9 @@ export function importRead(history: ReadingHistory, record: ImportRecord, readId
     id: crypto.randomUUID(), started: null, finished: finishDate(record),
     editionIds: editionId ? [editionId] : [], csv: record,
   }
-  if (record.scale?.trim() === '5' && record.rating && /^\d+(\.\d+)?$/.test(record.rating.trim())) {
-    const score = Number(record.rating)
-    if (score <= 5 && Number.isInteger(score * 4)) read.rating = score
-  }
+  const score = nativeScore(latestScore(record))
+  if (score !== null) read.rating = score
+  if (record.ratingChanges) read.ratingOverride = false
   history.reads.push(read)
 }
 
@@ -199,7 +199,18 @@ export function separate(history: ReadingHistory, action: Separation) {
   const links = read?.links
   const record = links?.[action.link]
   if (!links || !record || !Number.isInteger(action.link)) throw new ReadingError('Choose a linked source.')
+  const override = protectedRating(read)
   links.splice(action.link, 1)
+  if (read.preferredSource && !evidence(read).some(r => (r.source ?? 'CSV') === read.preferredSource)) {
+    delete read.preferredSource
+  }
+  if (!override) {
+    const state = ratingState(read)
+    // A detached source can no longer support the fallback score.
+    const supported = state.scores.some(score => nativeScore(score) === state.current)
+    read.rating = resolveRating({ ...state, override, current: supported ? state.current : null }).score
+    read.ratingOverride = false
+  }
   const edition = history.editions.find(e => sameEdition(record, e))
   if (edition && read.linkedEditionIds?.includes(edition.id) && !links.some(r => sameEdition(r, edition))) {
     read.editionIds = read.editionIds.filter(id => id !== edition.id)

@@ -72,3 +72,10 @@
 .csv .saved-read .source-record + .source-record { margin-top: 2px; }
 .csv .match-options .matched-record { margin: 8px 0; padding: 8px 10px; border-radius: 6px; background: #fbf8ee; border-left: 3px solid var(--pine); }
 .csv .matched-record > b { display: block; color: var(--pine); }
+.csv .absent { border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.csv .absent ul { padding-left: 20px; margin: 10px 0 16px; }
+.csv .absent li + li { margin-top: 10px; }
+.csv .update .match-options p { margin-top: 4px; }
+.csv .update .match-options strong { font-size: 16px; }
+.csv .absent li { display: list-item; padding: 0; border: 0; }
+.csv .absent li::before { content: none; }
