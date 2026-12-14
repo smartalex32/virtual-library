@@ -200,3 +200,37 @@ test('a deselected imported edition leaves with its last source', async () => {
   const restored = await (await previewImportUndo(await batch('B'))).apply()
   expect(historyOf(restored.books[0]).editions).toEqual(historyOf(original.books[0]).editions)
 })
+
+test('a remembered score from an undone source cannot return when its revision is undone', async () => {
+  await importRows('A', first)
+  await importRows('B', first.replace(',4,a', ',3,b'))
+  await importRows('C', first.replace(',4,a', ',2,c'))
+  await importRows('B', first.replace(',4,a', ',1,b'))
+  await (await previewImportUndo(await batch('A'))).apply()
+  const read = historyOf((await openLibrary()).books[0]).reads[0]
+  const plan = await previewImportUndo(read.csv!.ratingChanges!.at(-1)!.batchId)
+  expect(plan.items[0].details.join()).not.toContain('4 / 5')
+  const restored = historyOf((await plan.apply()).books[0]).reads[0]
+  expect(restored.rating).toBe(3)
+  expect(evidence(restored).map(r => r.rating)).toEqual(['3', '2'])
+})
+
+test('removing a disputing source resolves to the remaining undisputed rating', async () => {
+  await importRows('A', first)
+  await importRows('B', first.replace(',4,a', ',3,b'))
+  const updated = await importRows('A', first.replace(',4,a', ',2,a'))
+  expect(historyOf(updated.books[0]).reads[0].rating).toBe(4)
+  const plan = await previewImportUndo(await batch('B'))
+  expect(plan.items[0].details[0]).toContain('from 4 / 5 to 2 / 5')
+  expect(historyOf((await plan.apply()).books[0]).reads[0].rating).toBe(2)
+})
+
+test('removing a link never adopts a score the reader of a manual read never displayed', async () => {
+  await addCompletedBook({ title: 'Earthsea', author: 'Le Guin', completed: true })
+  await importRows('X', first, { 2: 0 })
+  await importRows('Y', first.replace(',4,a', ',3,b'), { 2: 0 })
+  const { books } = await (await previewImportUndo(await batch('Y'))).apply()
+  const read = historyOf(books[0]).reads[0]
+  expect(read.rating ?? null).toBeNull()
+  expect(read.links).toMatchObject([{ rating: '4' }])
+})

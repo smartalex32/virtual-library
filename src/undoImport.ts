@@ -105,17 +105,21 @@ function reverseRead(read: Read, editions: Edition[], batchId: string) {
   }
 
   const remaining = evidence(read)
-  // Attaching a link alone never sets a score. Preserve the current score
-  // unless its source is leaving or the active revision is being undone.
-  const supported = oldScore != null && remaining.some(record =>
-    nativeScore(record) === oldScore || record.ratingChanges?.some(revision => nativeScore(revision) === oldScore))
-  const losingScore = removed.length && oldScore != null && !supported
-  if (!override && (primary || latestChanged || losingScore)) {
+  // A score is still reported if a surviving source gave it, now or in an
+  // earlier revision. Only such a score may stand in for a dispute.
+  const reported = (score?: number | null) => score != null && remaining.some(record =>
+    nativeScore(record) === score || record.ratingChanges?.some(revision => nativeScore(revision) === score))
+  // Attaching a link alone never sets a score, so removing one never adopts
+  // a score on a read that displays none.
+  const leaving = removed.length > 0 && oldScore != null
+  if (!override && (primary || latestChanged || leaving)) {
     const state = ratingState(read)
     const fallback = read.csv ? nativeScore(latestScore(read.csv)) : null
     // Conflicting sources can legitimately retain a score that neither
-    // currently reports. A revision remembers that displayed value.
-    const current = previousScore !== undefined ? previousScore : supported ? oldScore : fallback
+    // currently reports. A revision remembers that displayed value, but it
+    // may have come from a source that has since been undone.
+    const remembered = previousScore === null || reported(previousScore) ? previousScore : undefined
+    const current = remembered !== undefined ? remembered : reported(oldScore) ? oldScore! : fallback
     // A linked rating can be present but never adopted, e.g. on a manual read.
     const unrated = previousScore === null && fallback === null && !state.preferred
     read.rating = unrated ? null : resolveRating({ ...state, current, override: false }).score
