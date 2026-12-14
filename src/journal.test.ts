@@ -2,7 +2,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { encodeCatalog } from './backup'
 import {
-  addCompletedBook, exportCatalog, openLibrary, planBook, previewCsv, previewImportUndo,
+  addCompletedBook, exportCatalog, openLibrary, placeBook, planBook, previewCsv, previewImportUndo,
   restoreCatalog, saveNote, saveRead, separateImport, trackReading,
 } from './catalog'
 import { historyOf } from './reading'
@@ -85,4 +85,86 @@ test('separating an imported reread carries its note, and undo cannot orphan it'
   expect(split.books[1].journal).toEqual([saved.books[0].journal![0]])
   expect((await previewImportUndo(id)).items[0].conflict).toMatch(/journal/)
   expect(await openLibrary()).toEqual(split)
+})
+
+test('upgrading a v8 library preserves its notes and shelf and fences out stale editors', async () => {
+  // The v8 client used the same stores but understood only plain notes.
+  const storage = indexedDB
+  const previousClient = { open: (name: string) => storage.open(name, 8) }
+  vi.stubGlobal('indexedDB', previousClient)
+  const book = await addCompletedBook(work)
+  await saveRead(book.id, historyOf(book).reads[0], { started: null, finished: null, editionIds: ['print'] },
+    [{ id: 'print', format: 'Print', name: '' }])
+  await saveNote(book.id, null, note)
+  const original = await placeBook(book.id, { shelf: 1, offset: 0 })
+
+  vi.stubGlobal('indexedDB', storage)
+  expect(await openLibrary()).toEqual(original)
+  const updated = await saveNote(book.id, null, {
+    ...note, target: 'edition:print', passage: { kind: 'Page', value: '35' },
+  })
+  const quote = updated.books[0].journal![1]
+  vi.stubGlobal('indexedDB', previousClient)
+  await expect(saveNote(book.id, quote, note)).rejects.toMatchObject({ name: 'VersionError' })
+  await expect(exportCatalog()).rejects.toMatchObject({ name: 'VersionError' })
+  vi.stubGlobal('indexedDB', storage)
+  expect(await openLibrary()).toEqual(updated)
+})
+
+test('passage references stay with their editions across edits, concurrent tabs and export', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  const book = await addCompletedBook(work)
+  const editions = [
+    { id: 'paper', name: 'Paperback', format: 'Print' },
+    { id: 'digital', name: '', format: 'Ebook' },
+    { id: 'audio', name: 'Unabridged', format: 'Audiobook' },
+  ] as const
+  await saveRead(book.id, historyOf(book).reads[0], {
+    started: null, finished: null, editionIds: editions.map(e => e.id),
+  }, [...editions])
+  const quotations = [
+    ['paper', 'Page', 'iv–vi'], ['paper', 'Chapter', 'The Crossing'],
+    ['digital', 'Ebook location', '1255–1302'], ['digital', 'Percentage', '37.5'],
+    ['audio', 'Timestamp', '12:04:59'], ['audio', 'Custom', 'After the credits'],
+    ['paper', 'Unknown', ''],
+  ] as const
+  for (const [id, kind, value] of quotations) {
+    await saveNote(book.id, null, { ...note, target: `edition:${id}`, passage: { kind, value } })
+  }
+  const entries = (await openLibrary()).books[0].journal!
+  expect(entries.map(entry => [entry.target, entry.passage?.kind, entry.passage?.value]))
+    .toEqual(quotations.map(([id, ...rest]) => ['edition:' + id, ...rest]))
+  const first = entries[0]
+  const edited = await saveNote(book.id, first, { ...first, passage: { kind: 'Page', value: 'v–vi' } })
+  await expect(saveNote(book.id, first, first)).rejects.toThrow(/changed/)
+  const file = await exportCatalog()
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  await expect(restoreCatalog(JSON.stringify({ ...JSON.parse(file), version: 6 }))).rejects.toThrow()
+  expect(await restoreCatalog(file)).toEqual(edited)
+  expect((await openLibrary()).books[0].journal![0].passage).toEqual({ kind: 'Page', value: 'v–vi' })
+})
+
+test('reject references with missing editions or invalid locations on write and restore', async () => {
+  const book = await addCompletedBook(work)
+  await saveRead(book.id, null, { started: null, finished: null, editionIds: ['a'] },
+    [{ id: 'a', format: 'Audiobook', name: '' }])
+  const quote = { ...note, target: 'edition:a', passage: { kind: 'Timestamp', value: '13:59' } } as const
+  const saved = await saveNote(book.id, null, quote)
+  const entry = saved.books[0].journal![0]
+  for (const target of ['work', 'edition:missing', `read:${book.id}`] as const) {
+    await expect(saveNote(book.id, entry, { ...quote, target })).rejects.toThrow(/edition/)
+  }
+  for (const [kind, value] of [
+    ['Timestamp', '1:65:21'], ['Percentage', '101'], ['Percentage', '-1'],
+    ['Unknown', '10'], ['Custom', '  '],
+  ] as const) {
+    await expect(saveNote(book.id, entry, { ...quote, passage: { kind, value } })).rejects.toThrow()
+  }
+  expect(await openLibrary()).toEqual(saved)
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  for (const passage of [null, { kind: 'Other', value: '45' }, { kind: 'Page', value: 12 }]) {
+    Object.assign(entry, { passage })
+    await expect(restoreCatalog(await encodeCatalog(saved))).rejects.toThrow()
+  }
+  expect((await openLibrary()).books).toHaveLength(0)
 })

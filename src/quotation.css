@@ -1,0 +1,12 @@
+.quotation {
+  margin: 12px 0 16px;
+  border-inline-start: 3px solid #b57549;
+  padding-inline-start: 14px;
+}
+.quotation blockquote { margin: 0; white-space: pre-wrap; font: 17px/1.55 var(--serif); }
+.quotation figcaption { margin-top: 8px; color: #804122; font-size: 15px; font-weight: 600; }
+@media (max-height: 530px) {
+  .quotation { margin-block: 2px 8px; padding-inline-start: 10px; }
+  .quotation blockquote { font-size: 16px; line-height: 1.4; }
+  .quotation figcaption { margin-top: 4px; font-size: 14px; }
+}

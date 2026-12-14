@@ -8,7 +8,13 @@
   font-size: 14px;
 }
 .journal .privacy svg { flex-shrink: 0; }
-.journal .write-note { margin-bottom: 18px; }
+.journal-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
+.journal-actions button { flex: 1 0 145px; }
+.reference-fields { display: grid; grid-template-columns: minmax(148px, 1fr) 1fr; gap: 10px; min-width: 0; }
+.reference-fields label:only-child { grid-column: 1 / -1; }
+@media (max-width: 375px) {
+  .reference-fields { grid-template-columns: 1fr; gap: 0; }
+}
 .journal article { display: block; padding-block: 18px; }
 .journal article:last-child { padding-bottom: 0; }
 .journal article .attachment { color: #844022; font-weight: 600; }
@@ -51,6 +57,9 @@
   .journal:has(form) { width: min(760px, 94vw); }
   .journal fieldset { display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px; }
   .journal label:has(textarea) { grid-area: 1 / 2 / 4; }
+  .journal fieldset:has(.reference-fields) label:has(textarea) { grid-row: 1 / 3; }
+  .journal fieldset:has(.reference-fields) textarea { height: 122px; }
+  .journal fieldset:has(.reference-fields) .history-actions { grid-area: 3 / 2 / 5; align-self: center; }
   .journal [role=alert] { grid-column: 1 / -1; }
   .journal:has(form) h2 { font-size: 21px; }
   .journal:has(form) .journal-book { margin-top: 0; }

@@ -44,11 +44,13 @@ Enter a title and author and choose **Plan to read**. In the reading list, open 
 
 **Abandon** keeps the percentage where you stopped. **Start again** begins at zero. After finishing, open **Reading history** to edit dates and editions, start tracking a reread or record one you already finished. Rereading preserves previous reads and the book’s shelf position.
 
-## Write a private note
+## Write a private note or save a quotation
 
 Choose **Journal** beside a book, then **Write a note**. Attach it to the whole work, a saved edition or a particular read. Use **Reading history** to record editions and rereads. The event date can be a day (`2004-09-18`), month (`2004-09`), year (`2004`), approximate year (`~2004`) or blank. Choose **Save note** before leaving the editor.
 
-Open **Reading journal** near the top of My library to find notes across books, most recently edited first. Either view lets you edit the same note. Its original writing time stays separate from its event date. Notes stay in this browser and are included in private catalog exports. Undo keeps a book for review if a note would lose its book, edition or read.
+To save a passage, record an edition in **Reading history** first. Choose **Journal** → **Add a quote**, select the source edition and enter a page or range, chapter, ebook location, percentage, audio timestamp (`12:30` or `1:12:30`) or custom reference. Choose **Unknown** if you don’t remember the location. Enter the quotation and choose **Save quote**. When you browse another edition in the open book, each quote still names its original edition.
+
+Open **Reading journal** near the top of My library to find entries across books, most recently edited first. Either journal lets you edit the same entry. Its original writing time stays separate from its event date. Entries stay in this browser and are included in private catalog exports. Undo keeps a book for review if an entry would lose its book, edition or read.
 
 ## Rate a read
 
