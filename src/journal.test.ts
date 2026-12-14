@@ -2,7 +2,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { encodeCatalog } from './backup'
 import {
-  addCompletedBook, exportCatalog, openLibrary, planBook, previewCsv, previewImportUndo,
+  addCompletedBook, exportCatalog, openLibrary, placeBook, planBook, previewCsv, previewImportUndo,
   restoreCatalog, saveNote, saveRead, separateImport, trackReading,
 } from './catalog'
 import { historyOf } from './reading'
@@ -85,6 +85,30 @@ test('separating an imported reread carries its note, and undo cannot orphan it'
   expect(split.books[1].journal).toEqual([saved.books[0].journal![0]])
   expect((await previewImportUndo(id)).items[0].conflict).toMatch(/journal/)
   expect(await openLibrary()).toEqual(split)
+})
+
+test('upgrading a v8 library preserves its notes and shelf and fences out stale editors', async () => {
+  // The v8 client used the same stores but understood only plain notes.
+  const storage = indexedDB
+  const previousClient = { open: (name: string) => storage.open(name, 8) }
+  vi.stubGlobal('indexedDB', previousClient)
+  const book = await addCompletedBook(work)
+  await saveRead(book.id, historyOf(book).reads[0], { started: null, finished: null, editionIds: ['print'] },
+    [{ id: 'print', format: 'Print', name: '' }])
+  await saveNote(book.id, null, note)
+  const original = await placeBook(book.id, { shelf: 1, offset: 0 })
+
+  vi.stubGlobal('indexedDB', storage)
+  expect(await openLibrary()).toEqual(original)
+  const updated = await saveNote(book.id, null, {
+    ...note, target: 'edition:print', passage: { kind: 'Page', value: '35' },
+  })
+  const quote = updated.books[0].journal![1]
+  vi.stubGlobal('indexedDB', previousClient)
+  await expect(saveNote(book.id, quote, note)).rejects.toMatchObject({ name: 'VersionError' })
+  await expect(exportCatalog()).rejects.toMatchObject({ name: 'VersionError' })
+  vi.stubGlobal('indexedDB', storage)
+  expect(await openLibrary()).toEqual(updated)
 })
 
 test('passage references stay with their editions across edits, concurrent tabs and export', async () => {

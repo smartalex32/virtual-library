@@ -33,7 +33,7 @@ export type UnfinishedBook = Work & { completed: false; attempts: Attempt[]; rea
 export type CatalogBook = CompletedBook | UnfinishedBook
 
 // Keep the original stores and insertion keys. Older clients cannot safely
-// protect notes or series membership when reversing imports.
+// protect notes or series membership on undo, or keep quotations tied to editions.
 const storeName = 'completed-books'
 const placementStore = 'nook-placements'
 const stageStore = 'csv-stage'
@@ -41,7 +41,7 @@ const historyStore = 'import-history'
 
 function openCatalog(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('virtual-library-guest', 8)
+    const request = indexedDB.open('virtual-library-guest', 9)
     request.onupgradeneeded = event => {
       if (event.oldVersion < 1) {
         // The generated key records insertion order independently of reading dates.
