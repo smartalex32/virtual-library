@@ -69,13 +69,17 @@ test('keyboard travel and picking work offline, and graphics loss returns to the
 test.describe('phone', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' })
 
-  test('a drag never activates a zone or spine and travel preserves the view', async ({ page, context }) => {
+  async function enterNook(page: Page) {
     test.setTimeout(webglJourneyTimeout)
     await shelve(page)
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     await button('Explore').tap()
     await expect(button('Entrance')).toHaveAttribute('aria-current', 'location', { timeout: 25_000 })
-    const touch = await context.newCDPSession(page)
+    return { button, touch: await page.context().newCDPSession(page) }
+  }
+
+  test('a drag never activates a zone or spine and travel preserves the view', async ({ page }) => {
+    const { button, touch } = await enterNook(page)
     async function drag(x: number, y: number, endX: number, endY: number) {
       await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
       await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: endX, y: endY }] })
@@ -98,12 +102,22 @@ test.describe('phone', () => {
     await expect(page.getByRole('dialog')).not.toContainText('Tehanu')
     await page.touchscreen.tap(187, 392)
     await expect(page.getByRole('dialog')).toContainText('Shelf 2, position 5')
+    await button('Bookcase').tap()
+    await expect(page.getByRole('dialog')).not.toContainText('Tehanu')
+    await button('Zoom in').tap()
+    await page.touchscreen.tap(179, 392)
+    await expect(page.getByRole('dialog')).toContainText('Tehanu')
+    await button('Zoom out').tap()
+  })
 
+  test('joystick allows a second thumb to look and stops when Controls opens', async ({ page }) => {
+    const { button, touch } = await enterNook(page)
     // Holding the stick must not monopolize touch input. Turn with the other thumb.
     await button('Controls').tap()
     await page.getByLabel('Show joystick').check()
     await button('Done').tap()
     await button('Bookcase').tap()
+    await button('Face bookcase').tap()
     const stick = { id: 1, x: 59, y: 637 }
     await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [stick] })
     await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [stick, { id: 2, x: 170, y: 330 }] })
@@ -114,11 +128,6 @@ test.describe('phone', () => {
     await button('Face bookcase').tap()
     await page.touchscreen.tap(187, 392)
     await expect(page.getByRole('dialog')).toContainText('Tehanu')
-    await button('Bookcase').tap()
-    await button('Zoom in').tap()
-    await page.touchscreen.tap(179, 392)
-    await expect(page.getByRole('dialog')).toContainText('Tehanu')
-    await button('Zoom out').tap()
 
     // Opening Controls while walking removes the joystick before touchend.
     await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...stick, y: 608 }] })
