@@ -1,0 +1,72 @@
+.history {
+  width: min(520px, 94vw);
+  max-height: 92dvh;
+  padding: clamp(18px, 4vw, 32px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fffef9;
+  color: inherit;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.history::backdrop { background: #172d28a6; }
+.history .dismiss, .history .add-edition {
+  min-height: 44px;
+  width: auto;
+  background: transparent;
+  color: var(--pine);
+}
+.history .dismiss { position: absolute; top: 10px; right: 10px; width: 44px; }
+.history :is(.dismiss, .add-edition):hover { background: #e4ece4; }
+.history h2 { padding-right: 36px; outline: none; }
+.history p { font-size: 15px; }
+.history .work { margin: 4px 0 20px; }
+.history article {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.history article h3 { font-size: 19px; }
+.history article strong { display: block; margin: 4px 0; font-weight: 600; }
+.history article button { flex-shrink: 0; }
+.history [role=status]:not(:empty) { margin-bottom: 12px; }
+.history fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.history legend { font-weight: 600; font-size: 17px; padding: 0 0 4px; }
+.history label { margin: 10px 0 0; min-width: 0; }
+.history select, .history input:not([type]) { margin-top: 5px; font-size: 16px; font-weight: 400; }
+.history select {
+  border: 1px solid #858478;
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  border-radius: 6px;
+  background: white;
+  color: inherit;
+  font-family: inherit;
+  padding-inline: 8px;
+}
+.history .editions { display: flex; gap: 6px; flex-wrap: wrap; }
+.history .editions label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  min-height: 44px;
+  border-radius: 7px;
+  border: 1px solid #858478;
+  font-weight: 500;
+  cursor: pointer;
+}
+.history .editions label:has(:checked) { background: #e4ece4; border-color: var(--pine); }
+.history .editions input { flex-shrink: 0; }
+.history .add-edition { margin: 4px 0 14px; padding: 0 6px; font-size: 15px; gap: 6px; }
+.history .dates, .history .named { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.history .history-actions { display: flex; gap: 12px; margin-top: 22px; grid-column: 1 / -1; }
+.history .history-actions .secondary { flex-shrink: 0; }
+.history [role=alert] { margin-top: 12px; }
+@media (max-width: 420px) {
+  .history .dates, .history .named { grid-template-columns: 1fr; gap: 0; }
+}

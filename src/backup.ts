@@ -1,3 +1,4 @@
+import { validateHistory } from './reading'
 import type { GuestLibrary } from './catalog'
 import { validateArrangement } from './nook'
 
@@ -32,6 +33,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
         book.completionDate !== null || book.edition !== null || book.isbn !== null || book.cover !== null) {
       throw new Error('Invalid completed book.')
     }
+    if (book.readingHistory !== undefined) validateHistory(book.readingHistory)
     ids.add(book.id)
   }
   validateArrangement(library.placements, ids)

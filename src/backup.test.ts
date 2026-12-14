@@ -47,6 +47,17 @@ test('invalid files fail before any book or placement is saved', async () => {
     data => { data.books[0].title = ' ' },
     data => { data.books.push(data.books[0]) },
     data => { data.books.pop() },
+    data => { data.books[0].readingHistory = { editions: [], reads: [] } },
+    data => {
+      data.books[0].readingHistory = {
+        editions: [], reads: [{ id: 'a', editionIds: ['missing'], started: null, finished: null }],
+      }
+    },
+    data => {
+      data.books[0].readingHistory = {
+        editions: [], reads: [{ id: 'b', editionIds: [], started: null, finished: '2001-02-29' }],
+      }
+    },
     data => { data.placements[0].dimensions.height = 0 },
     data => { data.placements[1].copyId = data.placements[0].copyId },
     data => { Object.assign(data.placements.find(p => p.orientation === 'upright')!, { offset: 271 }) },

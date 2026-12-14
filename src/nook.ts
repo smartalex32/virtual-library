@@ -1,6 +1,6 @@
 import { deskBook } from './scene/layout'
 
-// Dimensions and offsets in millimetres. With no edition data yet, each
+// Dimensions and offsets in millimetres. Without physical measurements, each
 // upright copy uses the same fallback size, with ten quick placement guides per shelf.
 const size = { thickness: 30, height: 220, depth: 150 }
 export const shelfWidth = 300
