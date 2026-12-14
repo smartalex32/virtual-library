@@ -28,12 +28,12 @@ type Work = {
   cover: null
 }
 
-export type CompletedBook = Work & { completed: true; readingHistory?: ReadingHistory; display?: Display }
+export type CompletedBook = Work & { completed: true; readingHistory?: ReadingHistory; display?: Display; series?: string }
 export type UnfinishedBook = Work & { completed: false; attempts: Attempt[]; readingHistory?: never }
 export type CatalogBook = CompletedBook | UnfinishedBook
 
 // Keep the original stores and insertion keys. Older clients cannot safely
-// protect journal entries when reversing imports.
+// protect notes or series membership when reversing imports.
 const storeName = 'completed-books'
 const placementStore = 'nook-placements'
 const stageStore = 'csv-stage'
@@ -41,7 +41,7 @@ const historyStore = 'import-history'
 
 function openCatalog(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('virtual-library-guest', 7)
+    const request = indexedDB.open('virtual-library-guest', 8)
     request.onupgradeneeded = event => {
       if (event.oldVersion < 1) {
         // The generated key records insertion order independently of reading dates.
@@ -515,6 +515,7 @@ export function saveNote(bookId: string, previous: JournalEntry | null, note: No
 
 export type DisplayAction =
   | { type: 'archive' | 'restore' }
+  | { type: 'series'; name: string }
   | { type: 'omnibus'; draft: OmnibusDraft | null }
   | { type: 'add'; editionId: string }
   | { type: 'remove' | 'unshelve'; bookId: string }
@@ -526,6 +527,15 @@ export function changeDisplay(previous: GuestLibrary, workId: string, action: Di
         JSON.stringify(book.display) !== JSON.stringify(seen.display) ||
         JSON.stringify(completedEditions(book)) !== JSON.stringify(completedEditions(seen))) {
       throw new ReadingError('Display choices changed in another tab. Reload your library.')
+    }
+    // Series membership belongs to the work. Creating a binding here
+    // would change the copy identity retained by a pending shelf redo.
+    if (action.type === 'series') {
+      if (seen.series !== book.series) throw new ReadingError('The series changed in another tab. Reload your library.')
+      const name = action.name.trim()
+      if (name) book.series = name
+      else delete book.series
+      return book
     }
     const copies = volumes(book)
     const display: Display = book.display ?? {

@@ -15,7 +15,7 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useState<'series' | 'omnibus'>()
   const omnibus = book.display?.omnibus
   const [confirm, setConfirm] = useState<DisplayAction>()
   const [busy, setBusy] = useState(false)
@@ -44,8 +44,9 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
     try {
       onSaved(await history.display(library, book.id, action))
       setConfirm(undefined)
-      setEditing(false)
+      setEditing(undefined)
       setNotice({
+        series: 'Series updated.',
         omnibus: 'Volume saved. Your original reading is unchanged.',
         add: 'Copy added. Choose its shelf position in the catalog.',
         unshelve: 'Copy unshelved. It’s still waiting for a place.',
@@ -64,7 +65,7 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
   function cancel() {
     if (busy) return
     if (confirm || editing) {
-      setEditing(false)
+      setEditing(undefined)
       setConfirm(undefined)
       setError('')
     } else exit()
@@ -74,11 +75,26 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
   return <dialog ref={dialog} className="history display-options" aria-labelledby="display-title"
     onCancel={event => { event.preventDefault(); cancel() }}>
     <button className="dismiss" aria-label="Close display options" onClick={exit} disabled={busy}><X size={20} /></button>
-    <h2 id="display-title" ref={heading} tabIndex={-1}>{editing ? 'Omnibus or anthology' : 'Display options'}</h2>
+    <h2 id="display-title" ref={heading} tabIndex={-1}>{editing === 'series' ? 'Edit series' : editing ? 'Omnibus or anthology' : 'Display options'}</h2>
     <p className="work"><bdi>{book.title}</bdi> · <bdi>{book.author}</bdi></p>
     {error && <p role="alert">{error}</p>}
     {!confirm && !editing && !error && <p role="status">{notice}</p>}
-    {editing ? <OmnibusEditor book={book} library={library} busy={busy} cancel={cancel}
+    {editing === 'series' ? <form onSubmit={event => {
+      event.preventDefault()
+      void save({ type: 'series', name: String(new FormData(event.currentTarget).get('series')) })
+    }}>
+      <p>Use the same name on each book to browse the series during inspection. Leave blank to remove it.</p>
+      <label>Series name
+        <input name="series" dir="auto" defaultValue={book.series} disabled={busy} list="series-names" />
+      </label>
+      <datalist id="series-names">
+        {[...new Set(library.books.map(b => b.series))].map(name => name && <option key={name} value={name} />)}
+      </datalist>
+      <div className="history-actions">
+        <button type="button" className="secondary" disabled={busy} onClick={cancel}>Cancel</button>
+        <button disabled={busy}>Save series</button>
+      </div>
+    </form> : editing ? <OmnibusEditor book={book} library={library} busy={busy} cancel={cancel}
       save={draft => save({ type: 'omnibus', draft })} /> : confirm ? <>
       {removing ? <p>Remove “<bdi>{removing.book.title}</bdi>” from your intended copies?
         This frees its position and keeps the edition in your reading history.</p> :
@@ -92,8 +108,14 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
       <div className="volume-settings">
         {omnibus && <p><strong>{omnibus.kind} · {omnibus.split ? 'Separate volumes' : 'One volume'}</strong>
           <br /><Credit volume={omnibus} /></p>}
-        <button className="secondary" disabled={busy} onClick={() => { setError(''); setEditing(true) }}>
+        <button className="secondary" disabled={busy} onClick={() => { setError(''); setEditing('omnibus') }}>
           {omnibus ? 'Edit volume' : 'Omnibus or anthology'}
+        </button>
+      </div>
+      <div className="volume-settings">
+        {book.series && <p>Series · <strong><bdi>{book.series}</bdi></strong></p>}
+        <button className="secondary" disabled={busy} onClick={() => { setError(''); setEditing('series') }}>
+          {book.series ? 'Edit series' : 'Add series'}
         </button>
       </div>
       {archived ? <>

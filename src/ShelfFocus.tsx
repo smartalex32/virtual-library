@@ -1,11 +1,13 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Library, RotateCcw, RotateCw, X, ZoomIn, ZoomOut,
+  ArrowLeft, BookOpen, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Library, RotateCcw, RotateCw, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import type { CompletedBook, GuestLibrary } from './catalog'
-import { historyOf, overallRating } from './reading'
-import { isShelved, locationName, shelfRow, shelves, shelfWidth, type DisplayPlacement, type Placement } from './nook'
+import { BookJournal } from './BookJournal'
+import { inspectionVolumes, relatedVolumes, type Volume } from './inspection'
+import { editionLabel, historyOf, overallRating } from './reading'
+import { isShelved, locationName, shelfRow, shelves, shelfWidth, type Placement } from './nook'
 import './focus.css'
 
 type Props = {
@@ -57,7 +59,9 @@ function ShelfFocus({ library, selected, exit, onCarry }: Props & { exit: () => 
   const filled = shelfRow(library.placements, shelf)
   const [index, setIndex] = useState(() => selected ? filled.indexOf(selected) : 0)
   const active = filled[index]
-  const book = library.books.find(b => b.id === active?.bookId)
+  const indexById = useMemo(() => inspectionVolumes(library), [library])
+  const volume = active && indexById.get(active.bookId)
+  const book = volume?.book
 
   useLayoutEffect(() => {
     if (inspecting) returnButton.current?.focus()
@@ -96,7 +100,7 @@ function ShelfFocus({ library, selected, exit, onCarry }: Props & { exit: () => 
         <div className="walnut" data-zoom={zoom}>
           {!filled.length && <span aria-hidden />}
           {filled.map((copy, slot) => {
-            const volume = library.books.find(b => b.id === copy.bookId)!
+            const volume = indexById.get(copy.bookId)!.book
             const previous = filled[slot - 1]
             const gap = copy.offset - (previous ? previous.offset + previous.dimensions.thickness : 0)
             const trailing = slot === filled.length - 1 ? shelfWidth - copy.offset - copy.dimensions.thickness : 0
@@ -129,24 +133,63 @@ function ShelfFocus({ library, selected, exit, onCarry }: Props & { exit: () => 
         </> : <p role="status">This shelf is empty.</p>}
       </div>
     </div>
-    {inspecting && active && book && <Inspect book={book} copy={active} onCarry={onCarry && (() => { exit(); onCarry(book) })} />}
+    {inspecting && volume && <Inspect library={library} index={indexById} initial={volume} exit={exit} onCarry={onCarry} />}
   </dialog>
 }
 
-type Inspection = { book: CompletedBook, copy?: DisplayPlacement, onCarry?: () => void }
+type Inspection = Pick<Props, 'library' | 'onCarry'> & { exit: () => void }
 
-export function CatalogInspection({ book, copy, exit, onCarry }: Inspection & { exit: () => void }) {
+export function CatalogInspection({ book, ...props }: Inspection & { book: CompletedBook }) {
   const dialog = useModal()
+  const index = useMemo(() => inspectionVolumes(props.library), [props.library])
   return <dialog ref={dialog} className="shelf-focus" aria-label="Inspect book"
-    onCancel={event => { event.preventDefault(); exit() }}>
+    onCancel={event => { event.preventDefault(); props.exit() }}>
     <div className="focus-bar">
-      <button onClick={exit}><ArrowLeft />Back to catalog</button>
+      <button onClick={props.exit}><ArrowLeft />Back to catalog</button>
     </div>
-    <Inspect book={book} copy={copy} onCarry={onCarry} />
+    <Inspect {...props} index={index} initial={index.get(book.id)!} />
   </dialog>
 }
 
-function Inspect({ book, copy, onCarry }: Inspection) {
+function Inspect({ library, index, initial, onCarry, exit }: Inspection & {
+  index: Map<string, Volume>
+  initial: Volume
+}) {
+  const [volume, browse] = useState(initial)
+  const [open, setOpen] = useState(false)
+  const groups = useMemo(() => relatedVolumes(library, index, volume), [library, index, volume])
+  const { book, work, edition, copy } = volume
+  const location = work.display?.archived ? 'Archived' : copy ? locationName(copy)
+    : volume.unbound ? 'No display copy' : 'Unshelved'
+
+  return <>
+    <div className="inspect-actions">
+      <button className="journal-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <BookOpen aria-hidden />{open ? 'Close journal' : 'Open journal'}
+      </button>
+      {!!groups.length && <span className="related-books">
+        <select aria-label="Browse related books" value="" onChange={event => {
+          const [group, option] = event.target.value.split('-').map(Number)
+          browse(groups[group].options[option].volume)
+        }}>
+          <option value="" disabled>Browse books</option>
+          {groups.map(({ label, options }, i) => <optgroup label={label} key={i}>
+            {options.map((option, j) => <option key={j} value={i + '-' + j}>{option.label}</option>)}
+          </optgroup>)}
+        </select>
+        <ChevronDown aria-hidden />
+      </span>}
+    </div>
+    {open ? <BookJournal volume={volume} location={location} key={JSON.stringify([book.id, edition?.id])} />
+      : <Cover key={book.id} book={book} edition={edition} location={location}
+        carry={onCarry && copy && isShelved(copy) ? () => { exit(); onCarry(book) } : undefined} />}
+  </>
+}
+
+function Cover({ book, edition, location, carry }: Pick<Volume, 'book' | 'edition'> & {
+  location: string
+  carry?: () => void
+}) {
   const rating = overallRating(historyOf(book))
   const [yaw, turn] = useState(20)
   const [pitch, tilt] = useState(-8)
@@ -185,10 +228,11 @@ function Inspect({ book, copy, onCarry }: Inspection) {
       </div>
     </div>
     <div className="book-details">
-      <div className="metadata" tabIndex={0} role="group" aria-label="Book details">
-        <p>{book.display?.archived ? 'Archived' : copy ? locationName(copy) : 'Unshelved'}</p>
+      <div className="metadata" aria-live="polite" tabIndex={0} role="group" aria-label="Book details">
+        <p>{location}</p>
         <h2 dir="auto">{book.title}</h2>
         <p dir="auto">{book.author}</p>
+        {edition && !book.title.endsWith(' · ' + editionLabel(edition)) && <p>{editionLabel(edition)}</p>}
         {rating !== null && <p>Overall · {rating} / 5</p>}
       </div>
       <div className="rotate">
@@ -198,8 +242,7 @@ function Inspect({ book, copy, onCarry }: Inspection) {
         <button aria-label="Rotate right" onClick={() => rotate(45, 0)}><RotateCw /></button>
       </div>
       <Zoom value={zoom} set={setZoom} step={25} />
-      {onCarry && copy && isShelved(copy) &&
-        <button className="carry-action" onClick={onCarry}>Carry to desk</button>}
+      {carry && <button className="carry-action" onClick={carry}>Carry to desk</button>}
     </div>
   </div>
 }

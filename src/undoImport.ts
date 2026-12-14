@@ -204,6 +204,7 @@ function reverseBook(book: CatalogBook, batchId: string, placed: boolean, detail
     return action !== null
   })
   if (!history.reads.length) {
+    if (book.series) throw new ReadingError('Your series needs this book. Remove its series name in Display options first.')
     if (placed || book.display) throw new ReadingError('Your placement or display settings need this book.')
     if (book.attempts?.length || history.overallOverride !== undefined || book.listSource) {
       throw new ReadingError('Your reading progress or overall rating needs this book.')

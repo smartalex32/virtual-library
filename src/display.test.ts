@@ -148,3 +148,31 @@ test('unshelve undo and redo keep a neighbor placed by another tab before remova
   expect(shelfRow((await history.undo()).placements, 1)).toEqual(shelfRow(updated.placements, 1))
   expect(await history.redo()).toEqual(freed)
 })
+
+test('series membership survives export without moving copies and rejects stale changes', async () => {
+  const before = await twoCopies()
+  const id = before.books[0].id
+  const grouped = await changeDisplay(before, id, { type: 'series', name: '  A trilogy  ' })
+  expect(grouped.books[0].series).toBe('A trilogy')
+  expect(grouped.placements).toEqual(before.placements)
+  await expect(changeDisplay(before, id, { type: 'series', name: 'Changed' })).rejects.toThrow(/changed/)
+  const backup = await exportCatalog()
+  await expect(verifyCatalog(JSON.stringify({ ...JSON.parse(backup), version: 5 }))).rejects.toThrow(/series/)
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  expect(await restoreCatalog(backup)).toEqual(grouped)
+  expect(await changeDisplay(grouped, id, { type: 'series', name: '' })).toEqual(before)
+  grouped.books[0].series = ' '
+  await expect(verifyCatalog(await encodeCatalog(grouped))).rejects.toThrow(/series/)
+})
+
+test('naming a series between undo and redo preserves the original binding across moves', async () => {
+  const book = await addCompletedBook({ title: 'Tehanu', author: 'Le Guin', completed: true })
+  const history = new ShelfHistory()
+  const placed = await history.confirm([], book.id, shelves[0][1])
+  const moved = await history.confirm(placed.placements, book.id, shelves[0][2])
+  await history.undo()
+  const unplaced = await history.undo()
+  await history.display(unplaced, book.id, { type: 'series', name: 'Earthsea' })
+  expect((await history.redo()).placements).toEqual(placed.placements)
+  expect((await history.redo()).placements).toEqual(moved.placements)
+})

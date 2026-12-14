@@ -132,8 +132,8 @@ export function ReadingNook({ library: catalog, history = new ShelfHistory(), se
         <h2 id={titleId}>Reading Nook</h2>
         <span>{placements.length} on display</span>
         {!selected && <div className="nook-actions">
-          {!carrying && <FocusButton library={library} onCarry={carry && (book => carry({ book, inExplore: false }))} />}
-          {(!carrying || carrying.inExplore) && <Explore library={library} completed={catalog.books.length} demo={demo}
+          {!carrying && <FocusButton library={catalog} onCarry={carry && (book => carry({ book, inExplore: false }))} />}
+          {(!carrying || carrying.inExplore) && <Explore library={library} catalog={catalog} demo={demo}
             onCarry={carry && (book => carry({ book, inExplore: true }))}
             panel={panel} saving={saving} cancelCarry={cancelCarry} />}
         </div>}

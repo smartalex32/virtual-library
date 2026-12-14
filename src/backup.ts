@@ -14,8 +14,9 @@ async function checksum(library: GuestLibrary) {
 
 export async function encodeCatalog(library: GuestLibrary) {
   // Older readers ignore unknown top-level fields, so require a newer
-  // reader for reading lists, display choices and private notes.
-  const version = [...library.books, ...(library.unfinished ?? [])].some(book => book.journal !== undefined) ? 5
+  // reader for reading lists, display choices, private notes and series.
+  const version = library.books.some(book => book.series !== undefined) ? 6
+    : [...library.books, ...(library.unfinished ?? [])].some(book => book.journal !== undefined) ? 5
     : library.books.some(book => book.display?.omnibus !== undefined) ? 4
     : library.books.some(book => book.display !== undefined) ? 3 : library.unfinished ? 2 : 1
   return JSON.stringify({ format, version, library, sha256: await checksum(library) }, null, 2)
@@ -26,7 +27,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ((data.version === 3 || data.version === 4 || data.version === 5) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ([3, 4, 5, 6].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       data.sha256 !== await checksum(library)) {
@@ -45,6 +46,8 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
         book.completionDate !== null || book.edition !== null || book.isbn !== null || book.cover !== null) {
       throw new Error('Invalid book.')
     }
+    if ('series' in book && (!book.completed || data.version < 6 || typeof book.series !== 'string' ||
+        !book.series || book.series.trim() !== book.series)) throw new Error('Invalid series name.')
     if (book.listSource !== undefined) {
       validateImportRecord(book.listSource)
       if (!listState(book.listSource)) throw new Error('Invalid reading list source.')
