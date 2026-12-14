@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { FocusButton } from './ShelfFocus'
 import { Explore } from './Explore'
 import { Plus } from 'lucide-react'
 import { placeBook, type CompletedBook, type GuestLibrary } from './catalog'
@@ -60,7 +61,10 @@ export function ReadingNook({ library, selected, onCancel, onSaved, demo }: Prop
       <div className="nook-heading">
         <h2 id={titleId}>Reading Nook</h2>
         <span>{placements.length} on display</span>
-        {!selected && <Explore library={library} demo={demo} />}
+        {!selected && <div className="nook-actions">
+          <FocusButton library={library} />
+          <Explore library={library} demo={demo} />
+        </div>}
       </div>
       {selected && <p id="instructions">Choose an open position for <strong>“{selected.title}”</strong>.</p>}
       <div className="room" role={selected ? 'radiogroup' : 'group'}

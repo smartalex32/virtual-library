@@ -12,6 +12,12 @@ Choose **Explore** to enter the furnished room. Its three shelves show the same 
 - Tap a destination or use the four movement buttons. Travel keeps your view direction. Choose **Face bookcase** at the case to look straight at the shelves. Use **Zoom in** for smaller lettering.
 - Open **Controls** to change the walking keys, turn without dragging, show a joystick or switch to instant travel. Reduced motion uses instant travel automatically.
 
+## Browse and inspect
+
+Choose **Focus shelf** from the organizer or Explore. If you picked a spine in the room, Shelf Focus starts on that book. Use the up and down buttons to change shelves, zoom in, then scroll sideways or use the arrows beside the title to browse individual copies. Select a spine or its caption to inspect it.
+
+Drag to turn the book, or use the rotate, tilt and zoom buttons. **Return book** or **Esc** restores the shelf. The close button exits directly, and another **Esc** from the shelf also returns to the previous view. Inspection leaves the saved position untouched, even if you close the browser. All shelf and book controls work without WebGL.
+
 ## Local development
 
 Use Node.js 24 and npm. Run `npm ci`, then `npm run dev` and open the localhost address Vite prints.
