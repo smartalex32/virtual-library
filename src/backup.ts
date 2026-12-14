@@ -14,8 +14,9 @@ async function checksum(library: GuestLibrary) {
 
 export async function encodeCatalog(library: GuestLibrary) {
   // Older readers ignore unknown top-level fields, so require a newer
-  // reader for reading lists, display choices, private notes and series.
-  const version = library.books.some(book => book.series !== undefined) ? 6
+  // reader for reading lists, display choices, private notes, series and quotations.
+  const version = library.books.some(book => book.journal?.some(entry => entry.passage !== undefined)) ? 7
+    : library.books.some(book => book.series !== undefined) ? 6
     : [...library.books, ...(library.unfinished ?? [])].some(book => book.journal !== undefined) ? 5
     : library.books.some(book => book.display?.omnibus !== undefined) ? 4
     : library.books.some(book => book.display !== undefined) ? 3 : library.unfinished ? 2 : 1
@@ -27,7 +28,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ([3, 4, 5, 6].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ([3, 4, 5, 6, 7].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       data.sha256 !== await checksum(library)) {
@@ -75,6 +76,9 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
     }
     if (book.journal !== undefined && data.version < 5) throw new Error('Unsupported journal.')
     validateJournal(book)
+    if (data.version < 7 && book.journal?.some(entry => entry.passage !== undefined)) {
+      throw new Error('Unsupported quotation.')
+    }
     ids.add(book.id)
   }
   validateArrangement(library.placements, intended)

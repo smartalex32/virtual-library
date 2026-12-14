@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, LockKeyhole } from 'lucide-react'
 import type { Volume } from './inspection'
 import { attachments, type JournalEntry } from './journal'
 import { dateLabel, editionLabel, historyOf, overallRating } from './reading'
+import { Quotation } from './Quotation'
 import './book-journal.css'
 
 function journalPages({ work, edition }: Volume) {
@@ -47,7 +48,8 @@ export function BookJournal({ volume, location }: { volume: Volume; location: st
       <article key={page} tabIndex={0} aria-label={section} aria-live="polite">
         {pages.length === 1 && <h3>{section}</h3>}
         {entry ? <>
-          <p className="passage" dir="auto">{entry.text}</p>
+          {entry.passage ? <Quotation text={entry.text} passage={entry.passage} edition={section} />
+            : <p className="passage" dir="auto">{entry.text}</p>}
           <p>Event · {dateLabel(entry.eventDate)}</p>
           <p>Written · <time dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleDateString()}</time></p>
           {entry.modifiedAt !== entry.createdAt && <p>Edited · <time dateTime={entry.modifiedAt}>
