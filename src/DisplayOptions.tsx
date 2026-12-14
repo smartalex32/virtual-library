@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import type { CompletedBook, DisplayAction, GuestLibrary, ShelfHistory } from './catalog'
+import { Credit, OmnibusEditor } from './OmnibusEditor'
 import { completedEditions, volumes } from './display'
 import { locationName, PlacementConflict } from './nook'
 import { editionLabel, ReadingError } from './reading'
@@ -14,6 +15,8 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
+  const [editing, setEditing] = useState(false)
+  const omnibus = book.display?.omnibus
   const [confirm, setConfirm] = useState<DisplayAction>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -32,7 +35,7 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
   useLayoutEffect(() => {
     heading.current?.focus({ preventScroll: true })
     dialog.current!.scrollTop = 0
-  }, [book, confirm, error])
+  }, [book, confirm, editing, error])
 
   async function save(action: DisplayAction) {
     if (busy) return
@@ -41,7 +44,9 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
     try {
       onSaved(await history.display(library, book.id, action))
       setConfirm(undefined)
+      setEditing(false)
       setNotice({
+        omnibus: 'Volume saved. Your original reading is unchanged.',
         add: 'Copy added. Choose its shelf position in the catalog.',
         unshelve: 'Copy unshelved. It’s still waiting for a place.',
         archive: 'Book archived. Your reading history is unchanged.',
@@ -58,7 +63,8 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
 
   function cancel() {
     if (busy) return
-    if (confirm) {
+    if (confirm || editing) {
+      setEditing(false)
       setConfirm(undefined)
       setError('')
     } else exit()
@@ -68,11 +74,12 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
   return <dialog ref={dialog} className="history display-options" aria-labelledby="display-title"
     onCancel={event => { event.preventDefault(); cancel() }}>
     <button className="dismiss" aria-label="Close display options" onClick={exit} disabled={busy}><X size={20} /></button>
-    <h2 id="display-title" ref={heading} tabIndex={-1}>Display options</h2>
+    <h2 id="display-title" ref={heading} tabIndex={-1}>{editing ? 'Omnibus or anthology' : 'Display options'}</h2>
     <p className="work"><bdi>{book.title}</bdi> · <bdi>{book.author}</bdi></p>
     {error && <p role="alert">{error}</p>}
-    {!confirm && !error && <p role="status">{notice}</p>}
-    {confirm ? <>
+    {!confirm && !editing && !error && <p role="status">{notice}</p>}
+    {editing ? <OmnibusEditor book={book} library={library} busy={busy} cancel={cancel}
+      save={draft => save({ type: 'omnibus', draft })} /> : confirm ? <>
       {removing ? <p>Remove “<bdi>{removing.book.title}</bdi>” from your intended copies?
         This frees its position and keeps the edition in your reading history.</p> :
         <p>Archive this book and free all its positions? Your reads and ratings stay in the catalog.
@@ -81,31 +88,40 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
         <button className="secondary" disabled={busy} onClick={cancel}>Cancel</button>
         <button disabled={busy} onClick={() => save(confirm)}>{removing ? 'Remove copy' : 'Confirm archive'}</button>
       </div>
-    </> : archived ? <>
-      <p>This book is off display. Restore it to make its copies available for placement.</p>
-      <button disabled={busy} onClick={() => save({ type: 'restore' })}>Restore book</button>
     </> : <>
-      {copies.map(({ book: volume, edition }, index) => {
-        const position = library.placements.find(p => p.bookId === volume.id)
-        return <article key={volume.id} aria-label={edition ? editionLabel(edition) : 'Default copy'}>
-          <div>
-            <h3>{edition ? <bdi>{editionLabel(edition)}</bdi> : 'Default copy'}</h3>
-            <p>{position ? locationName(position) : 'Unshelved'}</p>
-          </div>
-          <div className="book-actions">
-            {position && <button className="secondary" disabled={busy}
-              onClick={() => save({ type: 'unshelve', bookId: volume.id })}>Unshelve</button>}
-            {index > 0 && <button className="secondary" disabled={busy}
-              onClick={() => setConfirm({ type: 'remove', bookId: volume.id })}>Remove copy</button>}
-          </div>
-        </article>
-      })}
-      {available.map(edition => <article key={edition.id} aria-label={editionLabel(edition)}>
-        <h3><bdi>{editionLabel(edition)}</bdi></h3>
-        <button disabled={busy} onClick={() => save({ type: 'add', editionId: edition.id })}>Add copy</button>
-      </article>)}
-      {editions.length < 2 && <p>To add another copy, record a second edition in Reading history.</p>}
-      <button className="secondary" disabled={busy} onClick={() => setConfirm({ type: 'archive' })}>Archive book</button>
+      <div className="volume-settings">
+        {omnibus && <p><strong>{omnibus.kind} · {omnibus.split ? 'Separate volumes' : 'One volume'}</strong>
+          <br /><Credit volume={omnibus} /></p>}
+        <button className="secondary" disabled={busy} onClick={() => { setError(''); setEditing(true) }}>
+          {omnibus ? 'Edit volume' : 'Omnibus or anthology'}
+        </button>
+      </div>
+      {archived ? <>
+        <p>This book is off display. Restore it to make its copies available for placement.</p>
+        <button disabled={busy} onClick={() => save({ type: 'restore' })}>Restore book</button>
+      </> : <>
+        {copies.map(({ book: volume, label, extra }) => {
+          const position = library.placements.find(p => p.bookId === volume.id)
+          return <article key={volume.id} aria-label={label}>
+            <div>
+              <h3><bdi>{label}</bdi></h3>
+              <p>{position ? locationName(position) : 'Unshelved'}</p>
+            </div>
+            <div className="book-actions">
+              {position && <button className="secondary" disabled={busy}
+                onClick={() => save({ type: 'unshelve', bookId: volume.id })}>Unshelve</button>}
+              {extra && <button className="secondary" disabled={busy}
+                onClick={() => setConfirm({ type: 'remove', bookId: volume.id })}>Remove copy</button>}
+            </div>
+          </article>
+        })}
+        {available.map(edition => <article key={edition.id} aria-label={editionLabel(edition)}>
+          <h3><bdi>{editionLabel(edition)}</bdi></h3>
+          <button disabled={busy} onClick={() => save({ type: 'add', editionId: edition.id })}>Add copy</button>
+        </article>)}
+        {editions.length < 2 && <p>To add another copy, record a second edition in Reading history.</p>}
+        <button className="secondary" disabled={busy} onClick={() => setConfirm({ type: 'archive' })}>Archive book</button>
+      </>}
     </>}
   </dialog>
 }

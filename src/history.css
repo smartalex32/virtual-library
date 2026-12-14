@@ -133,3 +133,38 @@
   .display-options article { padding-block: 8px; }
   .display-options > button:last-child { margin-top: 8px; }
 }
+
+.volume-settings, .omnibus .credit {
+  border-radius: 8px;
+  background: #f4efdf;
+  padding: 14px;
+  margin-block: 14px;
+}
+.volume-settings { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; justify-content: space-between; }
+.volume-settings:not(:has(p)) { padding: 0; background: none; }
+.volume-settings button:only-child { width: 100%; }
+.volume-settings strong, .omnibus .credit { color: var(--pine); }
+.omnibus .volume-details { display: grid; grid-template-columns: 3fr 2fr; gap: 12px; margin-bottom: 20px; }
+.omnibus .volume-details label, .omnibus .part label, .omnibus .part input, .omnibus .part button { margin: 0; }
+.omnibus input[type=number] {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 5px;
+  border: 1px solid #858478;
+  border-radius: 6px;
+  padding-inline: 10px;
+  color: inherit;
+  font-size: 16px;
+  font-weight: 400;
+}
+.omnibus .part, .omnibus .part label { display: flex; align-items: center; }
+.omnibus .part { margin-top: 10px; }
+.omnibus .part label, .omnibus .part button { min-width: 44px; min-height: 44px; cursor: pointer; justify-content: center; }
+.omnibus .part input:not([type]) { min-width: 0; margin: 0; }
+.omnibus .add-edition { margin-bottom: 0; }
+.omnibus .release { color: #844022; font-weight: 600; }
+.omnibus .history-actions { margin-top: 12px; }
+.omnibus select + p, .omnibus label + p { margin-top: 6px; }
+@media (max-width: 360px) {
+  .omnibus .volume-details { grid-template-columns: 1fr; }
+}

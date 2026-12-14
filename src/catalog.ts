@@ -2,6 +2,7 @@ import {
   historyOf, ReadingError, updateAttempts, validateAttempts, validateHistory,
   type Attempt, type Edition, type Read, type ReadingAction, type ReadingHistory,
 } from './reading'
+import { saveOmnibus, type OmnibusDraft } from './omnibus'
 import { encodeCatalog, verifyCatalog } from './backup'
 import { completedEditions, intendedVolumes, validateDisplay, volumes, type Display } from './display'
 import {
@@ -25,13 +26,13 @@ export type UnfinishedBook = Work & { completed: false; attempts: Attempt[]; rea
 export type CatalogBook = CompletedBook | UnfinishedBook
 
 // Keep the original stores and insertion keys. Older clients cannot safely
-// place archived books or interpret independent edition placements.
+// interpret placements for extra editions or split volumes.
 const storeName = 'completed-books'
 const placementStore = 'nook-placements'
 
 function openCatalog(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('virtual-library-guest', 4)
+    const request = indexedDB.open('virtual-library-guest', 5)
     request.onupgradeneeded = event => {
       if (event.oldVersion < 1) {
         // The generated key records insertion order independently of reading dates.
@@ -192,6 +193,7 @@ function editBook(bookId: string, edit: (
 
 export type DisplayAction =
   | { type: 'archive' | 'restore' }
+  | { type: 'omnibus'; draft: OmnibusDraft | null }
   | { type: 'add'; editionId: string }
   | { type: 'remove' | 'unshelve'; bookId: string }
 
@@ -208,8 +210,17 @@ export function changeDisplay(previous: GuestLibrary, workId: string, action: Di
       archived: false, extras: [],
       primaryCopyId: arrangement.find(p => p.bookId === workId)?.copyId ?? crypto.randomUUID(),
     }
-    if (display.archived !== (action.type === 'restore')) throw new ReadingError('Unavailable display choice.')
+    if (action.type !== 'omnibus' && display.archived !== (action.type === 'restore')) {
+      throw new ReadingError('Unavailable display choice.')
+    }
     switch (action.type) {
+      case 'omnibus': {
+        if (action.draft === null) delete display.omnibus
+        else display.omnibus = saveOmnibus(action.draft, display.primaryCopyId, display.omnibus)
+        const retained = new Set(volumes({ ...book, display }).map(v => v.book.id))
+        for (const copy of copies) if (!retained.has(copy.book.id)) remove.add(copy.book.id)
+        break
+      }
       case 'archive':
         display.archived = true
         for (const copy of copies) remove.add(copy.book.id)
@@ -223,9 +234,9 @@ export function changeDisplay(previous: GuestLibrary, workId: string, action: Di
         break
       case 'remove':
       case 'unshelve': {
-        const index = copies.findIndex(v => v.book.id === action.bookId)
-        if (index < 0 || (action.type === 'remove' && !index)) throw new ReadingError('Unknown copy.')
-        if (action.type === 'remove') display.extras.splice(index - 1, 1)
+        const copy = copies.find(v => v.book.id === action.bookId)
+        if (!copy || (action.type === 'remove' && !copy.extra)) throw new ReadingError('Unknown copy.')
+        if (action.type === 'remove') display.extras = display.extras.filter(e => e.copyId !== copy.copyId)
         remove.add(action.bookId)
         break
       }
@@ -321,11 +332,21 @@ export async function restoreCatalog(file: string) {
   })
 }
 
+function normalize(text: string) {
+  return text.normalize('NFKC').toUpperCase().trim().replace(/\s+/g, ' ')
+}
+
+export function matchingVolume(book: CompletedBook, query: string) {
+  const term = normalize(query)
+  const copies = volumes(book)
+  return copies.find(copy => normalize(copy.book.title).includes(term))?.book ?? copies[0].book
+}
+
 export function searchCompletedBooks(books: CompletedBook[], query: string) {
-  const normalize = (text: string) => text.normalize('NFKC').toUpperCase().trim().replace(/\s+/g, ' ')
   const term = normalize(query)
   if (!term) return books
-  return books.filter(book => normalize(book.title).includes(term) || normalize(book.author).includes(term))
+  return books.filter(book => normalize(book.title).includes(term) || normalize(book.author).includes(term) ||
+    book.display?.omnibus?.works.some(work => normalize(work.title).includes(term)))
 }
 
 type ShelfChange = {
@@ -404,10 +425,14 @@ export class ShelfHistory {
       const after = shelf ? shelfRow(saved.placements, shelf) : []
       this.past.push(structuredClone({ shelf, bookId, before: [...after, source], after }))
       this.future = []
-    } else if (action.type === 'archive' || action.type === 'remove') {
+    } else {
       // A spatial undo must never reintroduce a volume taken out of circulation.
-      this.past = []
-      this.future = []
+      const before = volumes(library.books.find(b => b.id === workId)!)
+      const retained = new Set(intendedVolumes(saved.books.filter(b => b.id === workId)).map(v => v.book.id))
+      if (before.some(copy => !retained.has(copy.book.id))) {
+        this.past = []
+        this.future = []
+      }
     }
     return saved
   }

@@ -1,10 +1,12 @@
 import type { CompletedBook, GuestLibrary } from './catalog'
+import { validateOmnibus, type Omnibus } from './omnibus'
 import { editionLabel, historyOf, ReadingError } from './reading'
 
 // The default volume keeps the work's original placement key. An additional
 // volume has its own key and binding, but shares the work's one reading history.
 export type Display = {
   archived: boolean
+  omnibus?: Omnibus
   primaryCopyId: string
   extras: { editionId: string; copyId: string }[]
 }
@@ -19,13 +21,23 @@ export function volumes(book: CompletedBook) {
   const extras = book.display?.extras ?? []
   const editions = completedEditions(book)
   const primary = editions.find(e => !extras.some(extra => extra.editionId === e.id))
+  // The first title shares the whole volume's position and binding. Added
+  // editions remain whole, independently of the primary display choice.
+  const omnibus = book.display?.omnibus
+  const titles = omnibus?.split ? omnibus.works.map(({ title, copyId }, index) => ({
+    book: { ...book, readingHistory: historyOf(book), title, id: index === 0 ? book.id : book.id + ':' + copyId },
+    edition: primary, copyId, label: title, extra: false,
+  })) : [{
+    book, edition: primary, copyId: book.display?.primaryCopyId,
+    label: primary ? editionLabel(primary) : 'Default copy', extra: false,
+  }]
   return [
-    { book, edition: primary, copyId: book.display?.primaryCopyId },
+    ...titles,
     ...extras.map(({ editionId, copyId }) => {
       const edition = editions.find(e => e.id === editionId)!
       return {
         book: { ...book, id: book.id + ':' + copyId, title: book.title + ' · ' + editionLabel(edition) },
-        edition, copyId,
+        edition, copyId, label: editionLabel(edition), extra: true,
       }
     }),
   ]
@@ -36,8 +48,11 @@ export function intendedVolumes(books: CompletedBook[]) {
 }
 
 export function displayCounts({ books, placements }: GuestLibrary) {
-  const intended = books.reduce((sum, book) =>
-    sum + (book.display?.archived ? 0 : 1 + (book.display?.extras.length ?? 0)), 0)
+  const intended = books.reduce((sum, { display }) => {
+    if (display?.archived) return sum
+    const primary = display?.omnibus?.split ? display.omnibus.works.length : 1
+    return sum + primary + (display?.extras.length ?? 0)
+  }, 0)
   return {
     intended, placed: placements.length, waiting: intended - placements.length,
     archived: books.filter(book => book.display?.archived).length,
@@ -61,4 +76,5 @@ export function validateDisplay(book: CompletedBook) {
     }
     ids.add(copyId)
   }
+  if (display.omnibus !== undefined) validateOmnibus(display.omnibus, display.primaryCopyId, ids)
 }
