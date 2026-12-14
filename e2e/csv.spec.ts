@@ -1,4 +1,44 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
+
+// Count the text lines an element's own text occupies, from the line boxes of
+// its text rather than its element boxes.
+const textLines = (el: Element) => {
+  const range = document.createRange()
+  range.selectNodeContents(el)
+  return new Set([...range.getClientRects()].filter(r => r.width > 0).map(r => Math.round(r.top + r.height / 2))).size
+}
+
+// Text line boxes of a group, merged per line and sorted top to bottom.
+const lineBoxes = (group: Locator) => group.evaluate(el => {
+  const range = document.createRange()
+  range.selectNodeContents(el)
+  const lines: { top: number; bottom: number }[] = []
+  for (const r of [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0).sort((a, b) => a.top - b.top)) {
+    const last = lines.at(-1)
+    if (last && r.top < last.bottom - 2) last.bottom = Math.max(last.bottom, r.bottom)
+    else lines.push({ top: r.top, bottom: r.bottom })
+  }
+  return lines
+})
+
+// Separators found at the start of a wrapped line, with the text after them.
+const strandedSeparators = (group: Locator) => group.evaluate(el => {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  const chars: { char: string; top: number; left: number }[] = []
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    for (let i = 0; i < node.textContent!.length; i++) {
+      const char = node.textContent![i]
+      if (!char.trim()) continue
+      const range = document.createRange()
+      range.setStart(node, i)
+      range.setEnd(node, i + 1)
+      const rect = range.getClientRects()[0]
+      if (rect) chars.push({ char, top: Math.round(rect.top), left: rect.left })
+    }
+  }
+  return chars.flatMap((c, i) => c.char === '·' && i > 0 && c.top !== chars[i - 1].top
+    ? [chars.slice(i, i + 12).map(c => c.char).join('')] : [])
+})
 
 test('map, cancel, confirm selected completions and review the same CSV offline', async ({ page, context }) => {
   await page.setViewportSize({ width: 320, height: 568 })
@@ -138,11 +178,15 @@ test(`a retained source date that supports a match is labelled apart from the sh
   // Dates and scores stay whole, and nothing scrolls sideways.
   const pieces = dialog.locator('.together')
   expect(await pieces.count()).toBeGreaterThan(5)
-  const broken = await pieces.evaluateAll(els => els.flatMap(el => {
-    const lines = new Set([...el.getClientRects()].map(r => Math.round(r.top)))
-    return lines.size === 1 ? [] : [el.textContent + ' ' + JSON.stringify([...el.getClientRects()].map(r => [r.x, r.y, r.width, r.height]))]
-  }))
+  await page.addScriptTag({ content: `window.textLines = ${textLines}` })
+  const broken = await pieces.evaluateAll(els => els.flatMap(el =>
+    (window as unknown as { textLines: (el: Element) => number }).textLines(el) === 1 ? [] : [el.textContent]))
   expect(broken).toEqual([])
+  // Parenthesised and closing punctuation stays on the date's line.
+  expect(await reason.locator('.together').allTextContents()).toEqual(['(2000-03-08).'])
+  await expect(matched.locator('.together').last()).toHaveText('2000-02-29.')
+  expect(await strandedSeparators(saved)).toEqual([])
+  if (width === 844) await expectCompactDetails(dialog)
   expect(await dialog.evaluate(el => [el, el.querySelector('.csv-body')!].every(box => box.scrollWidth <= box.clientWidth))).toBe(true)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   for (const [i, part] of [reason, matched].entries()) {
@@ -174,11 +218,59 @@ test('long finish and rating text wraps inside the review at 320px while short d
   for (const text of ['Thursday 23 September at 10 in the morning local time', unbroken,
     'Excellent review with long freeform text / 10', `${'9'.repeat(48)} / ${'1'.repeat(40)}`, '2025-08-03', '4.25 / 5'])
     await expect(dialog.locator('.together', { hasText: text })).toHaveCount(1)
+  await page.addScriptTag({ content: `window.textLines = ${textLines}` })
   const lines = (text: string) => dialog.locator('.together', { hasText: text }).evaluate(el =>
-    new Set([...el.getClientRects()].map(r => Math.round(r.top))).size)
+    (window as unknown as { textLines: (el: Element) => number }).textLines(el))
   for (const short of ['2025-08-03', '2024-01-15', '4.25 / 5']) expect(await lines(short)).toBe(1)
   expect(await dialog.evaluate(el => [el, el.querySelector('.csv-body')!, ...el.querySelectorAll('.csv-row')]
     .every(box => box.scrollWidth <= box.clientWidth))).toBe(true)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.screenshot({ path: test.info().outputPath('long-values-320.png'), fullPage: true })
 })
+
+// Incoming details read as one compact block beside a taller saved read.
+async function expectCompactDetails(dialog: Locator) {
+  const row = dialog.locator('.csv-row.match').last()
+  const incoming = await lineBoxes(row.locator('.incoming'))
+  const side = await row.locator('.match-side').boundingBox()
+  expect(incoming.length).toBeGreaterThan(4)
+  expect(side!.height).toBeGreaterThan(incoming.at(-1)!.bottom - incoming[0].top + 100)
+  const gaps = incoming.slice(1).map((line, i) => Math.round(line.top - incoming[i].bottom))
+  expect(Math.max(...gaps), JSON.stringify(gaps)).toBeLessThan(16)
+  expect(incoming[0].top - side!.y).toBeLessThan(16)
+  expect(await dialog.evaluate(el => [el, el.querySelector('.csv-body')!, ...el.querySelectorAll('.csv-row')]
+    .every(box => box.scrollWidth <= box.clientWidth))).toBe(true)
+}
+
+for (const [width, height] of [[320, 568], [844, 390]]) {
+test(`a near match keeps incoming details together and spaces the save choice from the saved read at ${width}×${height}`, async ({ page }) => {
+  await page.setViewportSize({ width, height })
+  await page.goto('/')
+  const dialog = page.getByRole('dialog')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  async function review(source: string, date: string) {
+    await button('Import CSV').click()
+    const chooser = page.waitForEvent('filechooser')
+    await button('Choose CSV').click()
+    await (await chooser).setFiles({ name: 'log.csv', mimeType: 'text/csv',
+      buffer: Buffer.from(`Title,Author,Finished,Format,Edition,Rating,Scale\nTehanu,Le Guin,${date},Print,Paperback,4.25,5`) })
+    await dialog.getByLabel('Source name').fill(source)
+    await button('Review rows').click()
+  }
+  await review('Notebook', '2000-02-29')
+  await dialog.getByRole('checkbox').check()
+  await button('Import selected (1)').click()
+  await expect(dialog).toHaveCount(0)
+  await review('Journal', '2000-03-03')
+  await expect(dialog.locator('.match-reason')).toContainText('within three days')
+  const saved = dialog.getByRole('region', { name: 'Saved read 1' })
+  const label = dialog.getByText('Save row 2 as')
+  const [savedLines, labelLines] = [await lineBoxes(saved), await lineBoxes(label)]
+  expect(labelLines[0].top - savedLines.at(-1)!.bottom).toBeGreaterThanOrEqual(10)
+  expect(await strandedSeparators(saved)).toEqual([])
+  if (width === 844) await expectCompactDetails(dialog)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await dialog.locator('.csv-row.match').evaluate(el => el.scrollIntoView({ block: 'start' }))
+  await page.screenshot({ path: test.info().outputPath(`near-${width}.png`) })
+})
+}

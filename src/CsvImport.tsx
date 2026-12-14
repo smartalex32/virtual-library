@@ -194,52 +194,63 @@ function ReviewRow({ row, choice, choose, checked, toggle }: {
   const label = { add: 'New', match: 'Match', skip: 'Skipped', error: 'Invalid' }[status]
   const option = choice === undefined ? undefined : choices?.[choice]
   const reads = choices?.filter(item => item.readId) ?? []
+  const confirm = (status === 'add' || choices) && <label className="confirm-row">
+    <input type="checkbox" checked={checked} disabled={!!choices && !option}
+      aria-label={`I finished this book · Row ${line} · ${title}`}
+      onChange={event => toggle(event.target.checked)} />
+    I finished this book
+  </label>
+  // Incoming details stay together; options and confirmation form a second
+  // group so a tall saved read cannot spread the details apart.
   return <div className={'csv-row ' + status}>
-    <strong>Row {line} · {label}{row.source && <> · <bdi>{row.source}</bdi></>}</strong>
-    <div><bdi>{title || '—'}</bdi> · <bdi>{author || '—'}</bdi></div>
-    <p>{finished?.trim() ? <>Finished · <bdi className="together">{finished}</bdi></> : 'Unknown finish date'}</p>
-    {row.recordId && <p>Record ID · <bdi>{row.recordId}</bdi></p>}
-    {row.format && <p>{row.format}{row.edition && <> · <bdi>{row.edition}</bdi></>}</p>}
-    {row.rating && <p>Original rating · <span className="together">{row.rating} / {row.scale}</span></p>}
-    {reason && <p className="match-reason"><KeepDates text={reason} /></p>}
-    {choices && <div className="match-options">
-      {reads.length === 1 && <SavedReadSummary label="Saved read 1" read={reads[0].read!} />}
-      {reads.length > 1 && <details>
-        <summary>Compare saved reads ({reads.length})</summary>
-        {reads.map(item => <SavedReadSummary key={item.label} label={item.label} read={item.read!} />)}
-      </details>}
-      <label>Save row {line} as
-        <select value={choice ?? ''} onChange={e => choose(Number(e.target.value))}>
-          <option disabled value="">Choose how to save</option>
-          {choices.map(({ label, readId }, i) => <option key={i} value={i}>{readId ? 'Link to ' + label : label}</option>)}
-        </select>
-      </label>
-      {option?.read && reads.length > 1 && <p>{option.label} shows <DateText date={option.read.finished} /></p>}
-      {option?.linkToFirst && <p>Keep both records as one completion. Select row {option.afterLine} too.</p>}
-      {option && !option.readId && !option.linkToFirst && <p>{option.workId || option.afterLine
-        ? 'Add a completion to the same work.' : 'Add a new work and one completion.'}</p>}
-    </div>}
-    {(status === 'add' || choices) && <label className="confirm-row">
-      <input type="checkbox" checked={checked} disabled={!!choices && !option}
-        aria-label={`I finished this book · Row ${line} · ${title}`}
-        onChange={event => toggle(event.target.checked)} />
-      I finished this book
-    </label>}
+    <div className="incoming">
+      <strong>Row {line} · {label}{row.source && <> · <bdi>{row.source}</bdi></>}</strong>
+      <div><bdi>{title || '—'}</bdi> · <bdi>{author || '—'}</bdi></div>
+      <p>{finished?.trim() ? <>Finished · <bdi className="together">{finished}</bdi></> : 'Unknown finish date'}</p>
+      {row.recordId && <p>Record ID · <bdi>{row.recordId}</bdi></p>}
+      {row.format && <p>{row.format}{row.edition && <> · <bdi>{row.edition}</bdi></>}</p>}
+      {row.rating && <p>Original rating · <span className="together">{row.rating} / {row.scale}</span></p>}
+      {reason && <p className="match-reason"><KeepDates text={reason} /></p>}
+    </div>
+    {choices ? <div className="match-side">
+      <div className="match-options">
+        {reads.length === 1 && <SavedReadSummary label="Saved read 1" read={reads[0].read!} />}
+        {reads.length > 1 && <details>
+          <summary>Compare saved reads ({reads.length})</summary>
+          {reads.map(item => <SavedReadSummary key={item.label} label={item.label} read={item.read!} />)}
+        </details>}
+        <label>Save row {line} as
+          <select value={choice ?? ''} onChange={e => choose(Number(e.target.value))}>
+            <option disabled value="">Choose how to save</option>
+            {choices.map(({ label, readId }, i) => <option key={i} value={i}>{readId ? 'Link to ' + label : label}</option>)}
+          </select>
+        </label>
+        {option?.read && reads.length > 1 && <p>{option.label} shows <DateText date={option.read.finished} /></p>}
+        {option?.linkToFirst && <p>Keep both records as one completion. Select row {option.afterLine} too.</p>}
+        {option && !option.readId && !option.linkToFirst && <p>{option.workId || option.afterLine
+          ? 'Add a completion to the same work.' : 'Add a new work and one completion.'}</p>}
+      </div>
+      {confirm}
+    </div> : confirm}
   </div>
 }
 
 // Keep dates and scores whole on narrow screens unless wider than the row.
 function KeepDates({ text }: { text: string }) {
-  return text.split(/(\d{4}-\d{2}-\d{2})/).map((part, i) =>
+  return text.split(/(\(?\d{4}-\d{2}-\d{2}\)?[.,;:]?)/).map((part, i) =>
     i % 2 ? <span key={i} className="together">{part}</span> : part)
 }
 
-function DateText({ date }: { date: string | null }) {
-  return date ? <bdi className="together">{date}</bdi> : <>Unknown date</>
+// Closing punctuation travels with the date rather than starting a line.
+function DateText({ date, end = '' }: { date: string | null; end?: string }) {
+  return date ? <span className="together"><bdi>{date}</bdi>{end}</span> : <>Unknown date{end}</>
 }
 
+// Each separator stays after the value before it, so a wrapped line never
+// starts with “·”. A no-break space is not enough after a date's box.
 function sourceText({ name, finished, edition }: SourceRecord) {
-  return <><bdi>{name}</bdi> · <DateText date={finished} />{edition && <> · <bdi>{edition}</bdi></>}</>
+  return <><bdi>{name}</bdi>{'\u00a0· '}<DateText date={finished} end={edition ? '\u00a0·' : ''} />
+    {edition && <> <bdi>{edition}</bdi></>}</>
 }
 
 // The displayed finish date belongs to the read. A matching record keeps its
@@ -257,7 +268,7 @@ function SavedReadSummary({ label, read }: { label: string; read: SavedRead }) {
     </dl>
     {matched && <p className="matched-record">
       <b>Matching record</b> {sourceText(matched)}
-      {matched.finished !== finished && <><br />Linking keeps the shown finish date, <DateText date={finished} />.</>}
+      {matched.finished !== finished && <><br />Linking keeps the shown finish date, <DateText date={finished} end="." /></>}
     </p>}
   </section>
 }

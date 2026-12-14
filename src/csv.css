@@ -50,10 +50,15 @@
 @media (min-width: 620px) and (max-height: 520px) {
   .csv form h3 { margin-top: 0; }
   .csv .csv-row .confirm-row { max-width: 165px; }
-  .csv .csv-row.match { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .csv .csv-row.match .match-options { grid-area: 1 / 2 / 7; margin-top: 0; align-self: start; }
-  .csv .csv-row.match .confirm-row { grid-area: 7 / 2; max-width: none; }
+  /* Two groups side by side: incoming details, then options and confirmation. */
+  .csv .csv-row.match { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .csv .csv-row.match > .match-side { grid-column: 2; }
+  .csv .csv-row.match .match-options { margin-top: 0; }
+  .csv .csv-row.match .confirm-row { max-width: none; margin-top: 8px; }
 }
+/* Other rows keep their original single grid of details and confirmation. */
+.csv .csv-row:not(.match) > .incoming { display: contents; }
+.csv .match-options :is(.saved-read, details) + label { margin-top: 12px; }
 /* Short dates and scores move to the next line as a unit; longer values wrap. */
 .csv .together { display: inline-block; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .csv .csv-row { overflow-wrap: anywhere; }
