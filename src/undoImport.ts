@@ -140,18 +140,33 @@ function reverseRead(read: Read, editions: Edition[], batchId: string) {
   const backs = (score: number | null, value: Score) =>
     score === null ? value.rating === undefined : nativeScore(value) === score
   const upheld = (score: number | null) => remaining.some(record => surviving(record).some(value => backs(score, value)))
+  const before = oldScore ?? null
+  // Attaching a link never changed the display, so removing a link without
+  // revisions leaves it alone unless that link was its last support. A
+  // surviving revision's previous score records what was displayed then.
+  const passive = !primary && removed.length > 0 && !reversed.undone.size
+  const recorded = (score: number | null) => remaining.some(record =>
+    record.ratingChanges?.some(revision => revision.previousScore !== undefined && revision.previousScore === score))
+  const unlinked = passive &&
+    (!removed.some(record => backs(before, record)) || upheld(before) || recorded(before))
+  // If it was, fall back to the score the latest adopting revision replaced.
+  const priors = new Set(adopting.flatMap(record => {
+    const previous = record.ratingChanges?.at(-1)?.previousScore
+    return previous === undefined ? [] : [previous]
+  }))
+  const [prior] = priors.size === 1 ? priors : []
   // The score displayed before the undone revision, if any.
-  const restored = latestChanged ? reversed.previousScore : reversed.middleChanged ? reversed.middleScore : undefined
+  const restored = latestChanged ? reversed.previousScore : reversed.middleChanged ? reversed.middleScore
+    : passive ? prior : undefined
   if (!override && (primary || removed.length || latestChanged || reversed.middleChanged)) {
     const state = ratingState(read)
-    const before = oldScore ?? null
     const resolved = resolveRating({ ...state, current: before, override: false })
     // A preferred source or an undisputed adoptable score decides. Otherwise
     // keep a display a surviving source or revision still supports, restore
     // the score displayed before the undone revision if it is still reported,
     // keep a score that was reported earlier, or fall back to the primary source.
     read.rating = resolved.settled && (state.preferred || adoptable(resolved.score)) ? resolved.score
-      : supported(before) || upheld(before) ? before
+      : supported(before) || upheld(before) || unlinked ? before
       : restored === null || reported(restored) ? restored!
       : before !== null && reported(before) ? before
       : read.csv ? nativeScore(latestScore(read.csv)) : null

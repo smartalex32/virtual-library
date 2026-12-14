@@ -388,8 +388,7 @@ test('undoing a link update never adopts the link’s own earlier score on an un
 
 // Each step imports one source's score for the same read. Blank is unrated.
 // The undone step is identified by its position in the sequence.
-async function sequence(steps: string[]) {
-  const batches: string[] = []
+async function sequence(steps: string[], batches: string[] = []) {
   for (const step of steps) {
     const [source, score] = step.split('=')
     const known = new Set(batches)
@@ -455,4 +454,84 @@ test('a never-rated manual read stays unrated while its links dispute and change
     await plan.apply()
     expect((await displayed()).rating ?? null).toBeNull()
   }
+})
+
+// An original dispute between A and B continues while a passive link C comes
+// and goes. Linking never changes the display, so removing it is neutral.
+const disputes = [
+  ['A=4.1', 'B=3', 'A=2'],
+  ['A=4.1', 'B=3'],
+  ['A=4.1', 'B=4.2', 'A=2'],
+  ['A=4', 'B=3', 'A=2'],
+  ['A=4', 'B=3'],
+  ['A=', 'B=3', 'A=2'],
+  ['A=4', 'A=', 'B=3', 'A=1'],
+  ['A=4', 'A=2', 'B=5', 'A=1'],
+]
+test.each(disputes.flatMap(steps => ['5', '', '4.2', '2', '3'].map(score => ({ steps, score }))))(
+  'adding then removing a passive link C=$score during dispute $steps is neutral', async ({ steps, score }) => {
+    const batches = await sequence(steps)
+    const original = (await displayed()).rating ?? null
+    await sequence(['C=' + score], batches)
+    expect((await displayed()).rating ?? null).toBe(original)
+    const plan = await previewImportUndo(batches.at(-1)!)
+    expect(plan.items[0].details[0]).not.toContain('Rating from')
+    await plan.apply()
+    const read = await displayed()
+    expect(read.rating ?? null).toBe(original)
+    expect(evidence(read).map(record => record.source)).toEqual(['A', 'B'])
+  })
+
+test.each([
+  // The reported non-native case, with either a score or a blank on the link.
+  { steps: ['A=4.1', 'B=3', 'A=2', 'C=5'], before: null, after: null },
+  { steps: ['A=4.1', 'B=3', 'A=2', 'C='], before: null, after: null },
+  // Once the dispute disappears, the settled score from an adopting source wins.
+  { steps: ['A=4.1', 'C=3', 'A=2'], before: null, after: 2 },
+  { steps: ['A=4.1', 'C=3', 'A='], before: 3, after: null },
+  // A link's own score is never adopted, even when it is the only native one.
+  { steps: ['A=4.1', 'C=3'], before: null, after: null },
+])('removing passive link C from $steps leaves $before as $after', async ({ steps, before, after }) => {
+  const batches = await sequence(steps)
+  expect((await displayed()).rating ?? null).toBe(before)
+  const plan = await previewImportUndo(batches[steps.findIndex(step => step.startsWith('C='))])
+  const detail = plan.items[0].details[0]
+  if (before === after) expect(detail).not.toContain('Rating from')
+  else expect(detail).toContain('from ' + text(before) + ' to ' + text(after))
+  await plan.apply()
+  expect((await displayed()).rating ?? null).toBe(after)
+})
+
+test('removing the link that last supported a disputed score restores the score its revision replaced', async () => {
+  const batches = await sequence(['A=4', 'A=2', 'B=2', 'C=5', 'A=1'])
+  expect((await displayed()).rating).toBe(2)
+  await (await previewImportUndo(batches[1])).apply()
+  expect((await displayed()).rating).toBe(2)
+  const plan = await previewImportUndo(batches[2])
+  expect(plan.items[0].details[0]).toContain('from 2 / 5 to 4 / 5')
+  await plan.apply()
+  expect((await displayed()).rating).toBe(4)
+})
+
+test('removing the blank link that last supported Unrated restores the score its revision replaced', async () => {
+  const batches = await sequence(['A=4', 'A=', 'B=3', 'C=', 'A=1'])
+  expect((await displayed()).rating ?? null).toBeNull()
+  await (await previewImportUndo(batches[1])).apply()
+  expect((await displayed()).rating ?? null).toBeNull()
+  const plan = await previewImportUndo(batches[3])
+  expect(plan.items[0].details[0]).toContain('from unrated to 4 / 5')
+  await plan.apply()
+  expect((await displayed()).rating).toBe(4)
+})
+
+test('a never-rated manual read stays unrated when a passive link leaves a non-native dispute', async () => {
+  await addCompletedBook({ title: 'Earthsea', author: 'Le Guin', completed: true })
+  await importRows('X', first.replace(',4,a', ',4.1,a'), { 2: 0 })
+  await importRows('Y', first.replace(',4,a', ',3,b'), { 2: 0 })
+  await importRows('Z', first.replace(',4,a', ',,c'), { 2: 0 })
+  expect((await displayed()).rating ?? null).toBeNull()
+  const plan = await previewImportUndo(await batch('Z'))
+  expect(plan.items[0].details[0]).not.toContain('Rating from')
+  await plan.apply()
+  expect((await displayed()).rating ?? null).toBeNull()
 })
