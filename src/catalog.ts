@@ -201,21 +201,37 @@ export function trackReading(previous: CatalogBook, action: ReadingAction) {
   })
 }
 
-export function saveRead(bookId: string, previous: Read | null, details: Omit<Read, 'id'>, additions: Edition[]): Promise<GuestLibrary> {
+export function saveOverallRating(previous: CompletedBook, rating: number | null) {
+  return editBook(previous.id, book => {
+    if (!book.completed) throw new ReadingError('Confirm your first completion before rating this book.')
+    const history = historyOf(book)
+    if (history.overallOverride !== historyOf(previous).overallOverride) {
+      throw new ReadingError('The overall rating changed in another tab. Reload to see the latest score.')
+    }
+    if (rating === null) delete history.overallOverride
+    else history.overallOverride = rating
+    return { ...book, readingHistory: history }
+  })
+}
+
+type ReadDetails = Pick<Read, 'started' | 'finished' | 'editionIds' | 'rating'>
+
+export function saveRead(bookId: string, previous: Read | null, details: ReadDetails, additions: Edition[]): Promise<GuestLibrary> {
   return editBook(bookId, book => {
     if (!book.completed) throw new ReadingError('Confirm your first completion before editing reads.')
     const history = historyOf(book)
-    const { started, finished, editionIds } = details
+    const { started, finished, editionIds, rating } = details
+    const changes = { started, finished, editionIds, ...(rating !== undefined && { rating }) }
     if (previous) {
       const saved = history.reads.find(read => read.id === previous.id)
       if (!saved || saved.started !== previous.started || saved.finished !== previous.finished ||
-          saved.editionIds.length !== previous.editionIds.length ||
+          saved.rating !== previous.rating || saved.editionIds.length !== previous.editionIds.length ||
           saved.editionIds.some((id, i) => id !== previous.editionIds[i])) {
-        throw new ReadingError('This read changed in another tab. Reload to see the latest dates and editions.')
+        throw new ReadingError('This read changed in another tab. Reload to see the latest details.')
       }
-      Object.assign(saved, { started, finished, editionIds })
+      Object.assign(saved, changes)
     } else {
-      history.reads.push({ started, finished, editionIds, id: crypto.randomUUID() })
+      history.reads.push({ ...changes, id: crypto.randomUUID() })
     }
     history.editions.push(...additions)
     return { ...book, readingHistory: history }

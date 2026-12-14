@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { Plus, X } from 'lucide-react'
-import { saveRead, trackReading, type CatalogBook, type CompletedBook, type GuestLibrary } from './catalog'
-import { formats, historyOf, ReadingError, type Edition, type Read, type ReadingAction } from './reading'
+import { Plus, Star, X } from 'lucide-react'
+import { saveOverallRating, saveRead, trackReading, type CatalogBook, type CompletedBook, type GuestLibrary } from './catalog'
+import { formats, historyOf, latestRatedRead, overallRating, ReadingError, type Edition, type Read, type ReadingAction } from './reading'
 import './history.css'
 
 function editionLabel(edition: Edition) {
@@ -12,6 +12,26 @@ function dateLabel(value: string | null) {
   return value?.replace(/^~/, 'Around ') ?? 'Unknown'
 }
 
+function scoreLabel(score?: number | null) {
+  return score == null ? 'Unrated' : score + ' / 5'
+}
+
+function RatingField({ overall, score }: { overall?: boolean; score?: number | null }) {
+  return <>
+    <label htmlFor="rating">{overall ? 'Overall rating' : 'Rating for this read'}</label>
+    <select id="rating" name="rating" defaultValue={score ?? ''}>
+      <option value="">{overall ? 'Use latest rated read' : 'Unrated'}</option>
+      {Array.from({ length: 21 }, (_, i) => i / 4).map(value =>
+        <option key={value} value={value}>{value} {value === 1 ? 'star' : 'stars'}</option>)}
+    </select>
+  </>
+}
+
+function selectedRating(data: FormData) {
+  const value = data.get('rating')
+  return value ? Number(value) : null
+}
+
 export function ReadingHistoryDialog({ book, onSaved, exit }: {
   book: CatalogBook
   onSaved: (library: GuestLibrary) => void
@@ -19,12 +39,14 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
-  const { editions, reads } = book.completed ? historyOf(book) : { editions: [], reads: [] }
+  const history = book.completed ? historyOf(book) : undefined
+  const { editions, reads } = history ?? { editions: [], reads: [] }
+  const latest = latestRatedRead(reads)
   const last = book.attempts?.at(-1)
   const [error, setError] = useState('')
   const [confirm, setConfirm] = useState<'finish' | 'abandon'>()
   const [progress, setProgress] = useState(String(last?.percent ?? 0))
-  const [editing, edit] = useState<number>()
+  const [editing, edit] = useState<number | 'overall'>()
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
 
@@ -74,7 +96,24 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
     setError('')
   }
 
-  function openEditor(index: number) {
+  async function saveOverall(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy || !book.completed) return
+    setBusy(true)
+    setError('')
+    try {
+      const score = selectedRating(new FormData(event.currentTarget))
+      onSaved(await saveOverallRating(book, score))
+      setNotice(score === null ? 'Using the latest rated read.' : 'Overall rating saved.')
+      edit(undefined)
+    } catch (cause) {
+      setError(cause instanceof ReadingError ? cause.message : 'Rating not saved. Free up space and try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function openEditor(index: number | 'overall') {
     setNotice('')
     setError('')
     edit(index)
@@ -85,12 +124,13 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
       event.preventDefault()
       if (busy) return
       if (confirm) cancelConfirmation()
-      else if (editing !== undefined) edit(undefined)
+      else if (editing !== undefined) { setError(''); edit(undefined) }
       else exit()
     }}>
     <button className="dismiss" aria-label="Close reading history" disabled={busy} onClick={exit}><X size={20} /></button>
     <h2 id="history-heading" tabIndex={-1} ref={heading}>
       {confirm === 'finish' ? 'Finished this book?' : confirm === 'abandon' ? 'Abandon this read?' :
+        editing === 'overall' ? 'Edit overall rating' :
         editing === undefined ? (book.completed ? 'Reading history' : 'Track reading') : editing === reads.length ? 'Add a reread' : 'Edit read ' + (editing + 1)}
     </h2>
     <p className="work"><bdi>{book.title}</bdi> · <bdi>{book.author}</bdi></p>
@@ -107,6 +147,15 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
       </div>
     </> : editing === undefined || !book.completed ? <>
       <div role="status">{notice}</div>
+      {history && <div className="overall">
+        <div>
+          <h3><Star size={17} aria-hidden /><span>Overall · <span className="stars">{scoreLabel(overallRating(history))}</span></span></h3>
+          <p>{history.overallOverride !== undefined ? 'Set separately' :
+            latest ? 'From read ' + (reads.indexOf(latest) + 1) : 'No rated reads yet'}</p>
+        </div>
+        <button className="secondary" disabled={busy} aria-label="Edit overall rating"
+          onClick={() => openEditor('overall')}>Edit</button>
+      </div>}
       {last?.state === 'reading' ? <form className="tracking" onSubmit={event => {
         event.preventDefault()
         const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value')
@@ -139,6 +188,9 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
       {reads.map((read, i) => <article key={read.id}>
         <div>
           <h3>Read {i + 1}</h3>
+          <p className="score">{scoreLabel(read.rating)}</p>
+          {read.originalRatings?.map((original, index) =>
+            <p key={index}>Original · <bdi>{original.source}</bdi> · <bdi>{original.value}</bdi> / <bdi>{original.scale}</bdi></p>)}
           <strong>{editions.filter(e => read.editionIds.includes(e.id)).map(editionLabel).join(' + ') || 'Unknown edition'}</strong>
           <p>Started · {dateLabel(read.started)}</p>
           <p>Finished · {dateLabel(read.finished)}</p>
@@ -149,7 +201,17 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
         <p className="planned">Already finished another read?</p>
         <button disabled={busy} onClick={() => openEditor(reads.length)}><Plus size={18} aria-hidden />Add a reread</button>
       </>}
-    </> : <ReadEditor book={book} previous={reads[editing] ?? null} busy={busy} setBusy={setBusy}
+    </> : editing === 'overall' ? <form onSubmit={saveOverall}>
+      <p>A separate score stays in place after future rereads. Choose “Use latest rated read” to follow your reading history
+        {latest && <> <span className="stars">({scoreLabel(latest.rating)})</span></>}. Individual ratings stay the same.</p>
+      <fieldset disabled={busy}>
+        <RatingField overall score={history?.overallOverride} />
+        <div className="history-actions">
+          <button className="secondary" type="button" onClick={() => { setError(''); edit(undefined) }}>Cancel</button>
+          <button>Save rating</button>
+        </div>
+      </fieldset>
+    </form> : <ReadEditor book={book} previous={reads[editing] ?? null} busy={busy} setBusy={setBusy}
       cancel={() => edit(undefined)} saved={library => {
         onSaved(library)
         setNotice(editing === reads.length ? 'Reread added.' : 'Read ' + (editing + 1) + ' saved.')
@@ -219,6 +281,7 @@ function ReadEditor({ book, previous, busy, setBusy, cancel, saved }: {
       saved(await saveRead(book.id, previous, {
         started: String(data.get('started')).trim() || null,
         finished: String(data.get('finished')).trim() || null,
+        rating: selectedRating(data),
         editionIds: selected,
       }, additions))
     } catch (cause) {
@@ -257,6 +320,9 @@ function ReadEditor({ book, previous, busy, setBusy, cancel, saved }: {
         <label>Started<input name="started" aria-describedby="date-help" defaultValue={previous?.started ?? ''} /></label>
         <label>Finished<input name="finished" aria-describedby="date-help" defaultValue={previous?.finished ?? ''} /></label>
       </div>
+    </fieldset>
+    <fieldset hidden={naming} disabled={busy}>
+      <RatingField score={previous?.rating} />
     </fieldset>
     {error && <p ref={errorMessage} role="alert">{error}</p>}
     {!naming && <div className="history-actions">
