@@ -55,7 +55,7 @@ export function BookJournal({ volume, location }: { volume: Volume; location: st
           </time></p>}
         </> : <>
           {edition && <p>Edition · <bdi>{editionLabel(edition)}</bdi></p>}
-          {work.display?.series && <p>Series · <bdi>{work.display.series}</bdi></p>}
+          {work.series && <p>Series · <bdi>{work.series}</bdi></p>}
           {work.display?.omnibus?.split && <p>From <bdi>{work.title}</bdi></p>}
           {rating !== null && <p>Overall · {rating} / 5</p>}
           <p>{history.reads.length} {history.reads.length === 1 ? 'completed read' : 'completed reads'}</p>

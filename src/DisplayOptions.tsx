@@ -85,10 +85,10 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
     }}>
       <p>Use the same name on each book to browse the series during inspection. Leave blank to remove it.</p>
       <label>Series name
-        <input name="series" dir="auto" defaultValue={book.display?.series} disabled={busy} list="series-names" />
+        <input name="series" dir="auto" defaultValue={book.series} disabled={busy} list="series-names" />
       </label>
       <datalist id="series-names">
-        {[...new Set(library.books.map(b => b.display?.series))].map(name => name && <option key={name} value={name} />)}
+        {[...new Set(library.books.map(b => b.series))].map(name => name && <option key={name} value={name} />)}
       </datalist>
       <div className="history-actions">
         <button type="button" className="secondary" disabled={busy} onClick={cancel}>Cancel</button>
@@ -113,9 +113,9 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
         </button>
       </div>
       <div className="volume-settings">
-        {book.display?.series && <p>Series · <strong><bdi>{book.display.series}</bdi></strong></p>}
+        {book.series && <p>Series · <strong><bdi>{book.series}</bdi></strong></p>}
         <button className="secondary" disabled={busy} onClick={() => { setError(''); setEditing('series') }}>
-          {book.display?.series ? 'Edit series' : 'Add series'}
+          {book.series ? 'Edit series' : 'Add series'}
         </button>
       </div>
       {archived ? <>

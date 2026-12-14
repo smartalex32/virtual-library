@@ -535,3 +535,15 @@ test('a never-rated manual read stays unrated when a passive link leaves a non-n
   await plan.apply()
   expect((await displayed()).rating ?? null).toBeNull()
 })
+
+test('only a populated series name protects an otherwise untouched imported work', async () => {
+  const imported = await importRows('Log', first)
+  const id = imported.books[0].id
+  const batchId = await batch('Log')
+  const blank = await changeDisplay(imported, id, { type: 'series', name: '  ' })
+  expect(blank).toEqual(imported)
+  const grouped = await changeDisplay(blank, id, { type: 'series', name: 'Earthsea' })
+  expect((await previewImportUndo(batchId)).items[0].conflict).toMatch(/series/)
+  await changeDisplay(grouped, id, { type: 'series', name: '' })
+  expect((await (await previewImportUndo(batchId)).apply()).books).toEqual([])
+})

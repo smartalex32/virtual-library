@@ -41,10 +41,10 @@ export function relatedVolumes(library: GuestLibrary, index: Map<string, Volume>
     })
     if (options.length) groups.push({ label: 'On this shelf', options })
   }
-  const series = work.display?.series
+  const series = work.series
   if (series) {
     const key = seriesKey(series)
-    const options = library.books.filter(other => other !== work && seriesKey(other.display?.series) === key)
+    const options = library.books.filter(other => other !== work && seriesKey(other.series) === key)
       .map(other => ({ label: other.title, volume: index.get(other.id)! }))
       .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
     if (options.length) groups.push({ label: 'Series · ' + series, options })

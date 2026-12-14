@@ -6,7 +6,6 @@ import { editionLabel, historyOf, ReadingError } from './reading'
 // volume has its own key and binding, but shares the work's one reading history.
 export type Display = {
   archived: boolean
-  series?: string
   omnibus?: Omnibus
   primaryCopyId: string
   extras: { editionId: string; copyId: string }[]
@@ -67,10 +66,6 @@ export function validateDisplay(book: CompletedBook) {
   if (!display || typeof display.archived !== 'boolean' || !Array.isArray(display.extras) ||
       typeof display.primaryCopyId !== 'string' || !display.primaryCopyId.trim()) {
     throw new ReadingError('Invalid display choices.')
-  }
-  if (display.series !== undefined && (typeof display.series !== 'string' ||
-      !display.series || display.series.trim() !== display.series)) {
-    throw new ReadingError('Invalid series name.')
   }
   const available = new Set(completedEditions(book).map(e => e.id))
   const ids = new Set([display.primaryCopyId])
