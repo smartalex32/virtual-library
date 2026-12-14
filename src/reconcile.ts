@@ -203,7 +203,13 @@ export function separate(history: ReadingHistory, action: Separation) {
   links.splice(action.link, 1)
   if (read.preferredSource && !evidence(read).some(r => (r.source ?? 'CSV') === read.preferredSource)) {
     delete read.preferredSource
-    if (!override) read.rating = resolveRating({ ...ratingState(read), override }).score
+  }
+  if (!override) {
+    const state = ratingState(read)
+    // A detached source can no longer support the fallback score.
+    const supported = state.scores.some(score => nativeScore(score) === state.current)
+    read.rating = resolveRating({ ...state, override, current: supported ? state.current : null }).score
+    read.ratingOverride = false
   }
   const edition = history.editions.find(e => sameEdition(record, e))
   if (edition && read.linkedEditionIds?.includes(edition.id) && !links.some(r => sameEdition(r, edition))) {

@@ -1,7 +1,7 @@
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
-  exportCatalog, openLibrary, previewCsv, restoreCatalog, saveOverallRating, saveRead, separateImport,
+  addCompletedBook, exportCatalog, openLibrary, previewCsv, restoreCatalog, saveOverallRating, saveRead, separateImport,
 } from './catalog'
 import { proposedRating } from './csv'
 import { evidence, historyOf, overallRating } from './reading'
@@ -112,4 +112,39 @@ test('without an ID a score change is still a revision, and reusing an ID for an
   expect(next.rows.map(r => r.status)).toEqual(['update', 'error'])
   await next.apply([2])
   expect(historyOf((await openLibrary()).books[0]).reads[0].rating).toBe(3)
+})
+
+test('conflicting revisions of one source record are held for review regardless of order', async () => {
+  const before = await openLibrary()
+  for (const scores of [['1', '5'], ['5', '1'], ['4', '1', '4'], ['1', '1', '5']]) {
+    const draft = await preview(scores.map(score => row(score)).join('\n'))
+    for (const item of draft.rows) {
+      expect(item.reason).toMatch(/Conflicting/)
+      await expect(draft.apply([item.line])).rejects.toThrow(/reviewed/)
+    }
+  }
+  expect(await openLibrary()).toEqual(before)
+  const same = await preview(row('1') + '\n' + row('1'))
+  expect(same.rows.map(r => r.status)).toEqual(['update', 'skip'])
+  await same.apply([2])
+  expect((await saved()).read.rating).toBe(1)
+})
+
+test.each([undefined, 'Notebook'])('separating an imported score leaves a manual read unrated with preference %s', async preferred => {
+  const manual = await addCompletedBook({ title: 'Lavinia', author: 'Le Guin', completed: true })
+  const file = (score: string) => preview(row(score).replace('Tehanu', 'Lavinia'), 'Notebook')
+  await (await file('4')).apply([2], { 2: 0 })
+  const find = async () => (await openLibrary()).books.find(b => b.id === manual.id)!
+  if (preferred) {
+    const read = historyOf(await find()).reads[0]
+    await saveRead(manual.id, read, read, [], { preferred, override: false })
+  }
+  await (await file('3')).apply([2])
+  const book = await find()
+  const read = historyOf(book).reads[0]
+  expect(read.rating).toBe(3)
+  await separateImport(book, { readId: read.id, link: 0, as: 'reread' })
+  const reads = historyOf(await find()).reads
+  expect(reads.map(r => r.rating ?? null)).toEqual([null, 3])
+  expect(reads[0].preferredSource).toBeUndefined()
 })

@@ -116,9 +116,11 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping, library: 
     }
   }
   for (const book of library.unfinished ?? []) blocked.set(workKey(book), 'Already on your reading list. Finish it there.')
-  const seen = new Map<string, number>()
-  const pending = new Map<string, Candidate>()
-  const rows = records.map<ReviewedRow>(({ line, cells, error }) => {
+  // Look across the whole file before offering a change. A later row may
+  // contradict the first one even when one matches the saved score exactly.
+  const seen = new Map<string, Candidate>()
+  const conflicts = new Set<string>()
+  const parsed = records.map(({ line, cells, error }) => {
     const field = (column?: number) => column !== undefined && cells[column]?.trim() ? cells[column] : undefined
     const medium = field(extra.format)
     const format = formats.find(f => f.toLowerCase() === medium?.trim().toLowerCase())
@@ -146,12 +148,29 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping, library: 
     }
     const record = recordKey(candidate)
     missing.delete(record)
+    if (!error) {
+      const first = seen.get(record)
+      if (!first) seen.set(record, candidate)
+      else if (first.rating !== rating || first.scale !== candidate.scale || workKey(first) !== workKey(candidate)) {
+        conflicts.add(record)
+      }
+    }
+    return { candidate, record, error }
+  })
+
+  const pending = new Map<string, Candidate>()
+  const rows = parsed.map<ReviewedRow>(({ candidate, record, error }) => {
     if (error) return { ...candidate, status: 'error', reason: error }
+    const { line, format, rating } = candidate
     const id = workKey(candidate)
-    const duplicate = seen.get(record)
-    if (duplicate) return { ...candidate, status: 'skip', reason: 'Same record as row ' + duplicate + '.' }
-    seen.set(record, line)
     const saved = imported.get(record)
+    if (conflicts.has(record)) {
+      const kept = saved ? ' Your rating stays ' + (saved.read.rating == null ? 'unrated.' : saved.read.rating + ' / 5.') : ''
+      return { ...candidate, status: 'error',
+        reason: 'Conflicting rows for one record.' + kept + ' Keep one version in the file and try again.' }
+    }
+    const firstLine = seen.get(record)!.line
+    if (line !== firstLine) return { ...candidate, status: 'skip', reason: 'Same record as row ' + firstLine + '.' }
     if (saved) {
       const { book, read, readNumber, index } = saved
       const original = evidence(read)[index]

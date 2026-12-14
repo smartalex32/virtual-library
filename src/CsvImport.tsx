@@ -257,7 +257,7 @@ function ReviewRow({ row, choice, choose, checked, toggle }: {
 
 // Keep dates and scores whole on narrow screens unless wider than the row.
 function KeepDates({ text }: { text: string }) {
-  return text.split(/(\(?\d{4}-\d{2}-\d{2}\)?[.,;:]?)/).map((part, i) =>
+  return text.split(/(\(?\d{4}-\d{2}-\d{2}\)?[.,;:]?|\d(?:\.\d+)? \/ 5\.?)/).map((part, i) =>
     i % 2 ? <span key={i} className="together">{part}</span> : part)
 }
 
@@ -314,14 +314,15 @@ function RatingUpdate({ row, result, checked, toggle }: {
       <p>Saved source rating <ScoreText value={state.scores[index]} /></p>
       <p>Incoming rating <ScoreText value={row} /></p>
       {state.scores.map((source, i) => i !== index &&
-        <p key={i}><bdi>{source.source}</bdi> · <ScoreText value={source} /></p>)}
+        <p key={i}>Other source · <bdi>{source.source}</bdi> · <ScoreText value={source} /></p>)}
     </div>
     <div className="match-side">
       <div className="match-options" aria-live="polite">
         <strong>{result.score === state.current ? 'Keep' : 'Change to'} <span className="together">{display(result.score)}</span></strong>
         {result.score !== state.current && <p>Currently <span className="together">{display(state.current)}</span></p>}
         {state.preferred && <p>Preferred source · <bdi>{state.preferred}</bdi></p>}
-        <p>{result.reason}</p>
+        {!result.usedPreference && <p>{result.reason}</p>}
+        {state.override && <p>Only the source record changes to <ScoreText value={row} />.</p>}
       </div>
       <label className="confirm-row">
         <input type="checkbox" checked={checked} aria-label={`Update source rating · Row ${row.line} · ${row.title}`}
