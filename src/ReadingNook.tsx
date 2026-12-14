@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { FocusButton } from './ShelfFocus'
+import { Carry, type Carrying } from './Carry'
 import { Explore } from './Explore'
 import { Plus, Redo2, Undo2 } from 'lucide-react'
 import { ShelfHistory, type CompletedBook, type GuestLibrary } from './catalog'
 import { ShelfEditor, Spines } from './ShelfEditor'
-import { locationName, occupant, PlacementConflict, shelfRow, shelves, type Destination, type Position } from './nook'
+import { isShelved, locationName, occupant, PlacementConflict, shelfRow, shelves, type Destination, type Position } from './nook'
 import armchair from './armchair.svg'
 import table from './table.svg'
 import './nook.css'
@@ -12,23 +13,29 @@ import './nook.css'
 type Props = {
   demo: true
   library: GuestLibrary
+  carrying?: never
+  carry?: never
   selected?: never
   onCancel?: never
   onSaved?: never
 } | {
   demo?: false
   library: GuestLibrary
+  carrying?: Carrying
+  carry: (value?: Carrying) => void
   selected?: CompletedBook
   onCancel: () => void
   onSaved: (library: GuestLibrary) => void
 }
 
-export function ReadingNook({ library, selected, onCancel, onSaved, demo }: Props) {
+export function ReadingNook({ library, selected, carrying, carry, onCancel, onSaved, demo }: Props) {
   const titleId = useId()
   const { books, placements } = library
   const [history] = useState(() => new ShelfHistory())
   const [precise, setPrecise] = useState(false)
   const current = placements.find(p => p.bookId === selected?.id)
+  const desk = placements.find(p => !isShelved(p))
+  const deskBook = books.find(b => b.id === desk?.bookId)
   const editing = precise || !!current || (!!selected && shelves.every(row =>
     row.every(position => occupant(placements, position)),
   ))
@@ -54,29 +61,47 @@ export function ReadingNook({ library, selected, onCancel, onSaved, demo }: Prop
     setError('')
   }
 
+  useEffect(() => {
+    if (carrying) {
+      setError('')
+      setNotice('')
+    }
+  }, [carrying])
+
+  function cancelCarry() {
+    if (saving) return
+    setError('')
+    setNotice('')
+    carry?.()
+    if (!carrying?.inExplore) room.current?.focus()
+  }
+
   function cancel() {
     reset()
     onCancel?.()
   }
 
-  async function save(action: Destination | 'undo' | 'redo') {
+  async function save(action: Destination | 'undo' | 'redo' | 'desk') {
     if (!onSaved || saving) return
     setSaving(true)
     setError('')
     setNotice('')
     try {
-      const saved = typeof action === 'string'
-        ? await history[action]()
-        : await history.confirm(placements, selected!.id, action)
-      if (typeof action === 'string') {
+      let saved: GuestLibrary
+      if (action === 'desk') {
+        saved = await history.toDesk(placements, carrying!.book.id)
+        setNotice(`Moved “${carrying!.book.title}” to the reading desk.`)
+      } else if (typeof action === 'string') {
+        saved = await history[action]()
         setNotice(action === 'undo' ? 'Shelf change undone.' : 'Shelf change redone.')
       } else {
+        saved = await history.confirm(placements, selected!.id, action)
         const copy = saved.placements.find(p => p.bookId === selected!.id)!
         setNotice(`${current ? 'Moved' : 'Placed'} “${selected!.title}” on ${locationName(copy)}.`)
       }
       reset()
       onSaved(saved)
-      room.current?.focus()
+      if (!carrying?.inExplore) room.current?.focus()
     } catch (cause) {
       setError(cause instanceof PlacementConflict ? cause.message :
         'Placement not saved. Check browser storage and try again.')
@@ -85,18 +110,27 @@ export function ReadingNook({ library, selected, onCancel, onSaved, demo }: Prop
     }
   }
 
+  const panel = carrying && <Carry library={library} carrying={carrying} error={error}
+    saving={saving} cancel={cancelCarry} confirm={() => save('desk')} />
+
   return (
     <section className="nook" aria-labelledby={titleId} ref={room} tabIndex={-1}
-      onKeyDown={event => { if (selected && !saving && event.key === 'Escape') cancel() }}>
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || saving) return
+        if (selected) cancel()
+        if (carrying && !carrying.inExplore) cancelCarry()
+      }}>
       <div className="nook-heading">
         <h2 id={titleId}>Reading Nook</h2>
         <span>{placements.length} on display</span>
         {!selected && <div className="nook-actions">
-          <FocusButton library={library} />
-          <Explore library={library} demo={demo} />
+          {!carrying && <FocusButton library={library} onCarry={carry && (book => carry({ book, inExplore: false }))} />}
+          {(!carrying || carrying.inExplore) && <Explore library={library} demo={demo}
+            onCarry={carry && (book => carry({ book, inExplore: true }))}
+            panel={panel} saving={saving} cancelCarry={cancelCarry} />}
         </div>}
       </div>
-      {selected && editing ? <ShelfEditor {...library} selected={selected} start={current ?? preview}
+      {selected && editing ? <ShelfEditor {...library} selected={selected} start={current && isShelved(current) ? current : preview}
         saving={saving} confirm={save} cancel={cancel} clearError={() => setError('')} /> : <>
         {selected && <p id="instructions">Choose an open position for <strong>“{selected.title}”</strong>.</p>}
         <div className="room" role={selected ? 'radiogroup' : 'group'}
@@ -123,9 +157,13 @@ export function ReadingNook({ library, selected, onCancel, onSaved, demo }: Prop
               </div>
             ))}
           </div>
-          <img src={table} alt="Side table with a lamp and a potted plant" />
+          <div className="desk">
+            <img src={table} alt="Side table used as a reading desk, with a lamp and a potted plant" />
+            {deskBook && <span role="img" aria-label={`Reading desk · ${deskBook.title} by ${deskBook.author}`}
+              data-binding={parseInt(deskBook.id[0], 16) % 3} />}
+          </div>
         </div>
-        {selected ? (
+        {carrying ? (!carrying.inExplore && panel) : selected ? (
           <div className="placement">
             <p aria-live="polite">{preview ? locationName(preview) : 'No position selected'}</p>
             <button className="secondary" disabled={saving} onClick={cancel}>Cancel</button>
@@ -138,7 +176,10 @@ export function ReadingNook({ library, selected, onCancel, onSaved, demo }: Prop
             }}>Snap or fine-tune</button>
           </div>
         ) : <div className="placement">
-          <p className="notice" aria-live="polite">{notice}</p>
+          <div className="notice" aria-live="polite">
+            {deskBook && <strong>Reading desk · <bdi>{deskBook.title}</bdi></strong>}
+            {notice && <p>{notice}</p>}
+          </div>
           {(history.canUndo || history.canRedo) && <>
             <button className="secondary" disabled={saving || !history.canUndo} onClick={() => save('undo')}>
               <Undo2 size={17} aria-hidden />Undo
@@ -149,7 +190,7 @@ export function ReadingNook({ library, selected, onCancel, onSaved, demo }: Prop
           </>}
         </div>}
       </>}
-      {error && <div role="alert">{error}</div>}
+      {!carrying && error && <div role="alert">{error}</div>}
     </section>
   )
 }

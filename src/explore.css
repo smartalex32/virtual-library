@@ -140,3 +140,54 @@ body:has(.explore[open]) { overflow: hidden; }
 @media (max-height: 530px) and (max-width: 740px) {
   .dock > .face { position: static; margin: 0 auto 5px; }
 }
+
+.room-info {
+  position: absolute;
+  top: calc(max(var(--pad), env(safe-area-inset-top)) + 52px);
+  left: var(--pad);
+  max-width: calc(100% - 2 * var(--pad));
+  pointer-events: none;
+}
+.totals {
+  width: fit-content;
+  font-size: 13px;
+  line-height: 1.4;
+  border-radius: 12px;
+  padding: 5px 12px;
+  background: var(--glass);
+  margin-top: 4px;
+}
+.totals strong, .explore .carry strong {
+  display: block;
+  white-space: nowrap;
+  max-width: min(320px, 100vw - 76px);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  color: #f7d69c;
+}
+.explore .carry {
+  margin: 0;
+  background: var(--glass);
+  border: var(--edge);
+  pointer-events: auto;
+  max-width: 360px;
+  padding: 10px;
+  gap: 6px;
+  font-size: 14px;
+  max-height: 45dvh;
+  overflow: auto;
+}
+.explore .carry button { flex: auto; padding-inline: 8px; font-size: 13px; }
+.explore .carry .secondary { color: #fff5dc; background: #281a13; border: 1px solid #cfac87; }
+.explore .carry .secondary:hover { background: #583924; }
+.explore .carry [role=alert] { color: #ffc8b5; }
+.dock > .desk-view { display: inline-flex; margin-right: 6px; }
+.dock > .desk-view + .face { display: inline-flex; position: static; }
+@media (max-height: 530px) {
+  .explore .carry { max-width: 310px; }
+  .explore .carry strong { max-width: 284px; }
+}
+@media (max-height: 660px) {
+  .room-info:has(.carry) .totals { display: none; }
+  .explore .carry p { font-size: 13px; line-height: 1.35; }
+}

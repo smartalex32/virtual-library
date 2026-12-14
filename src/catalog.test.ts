@@ -1,7 +1,7 @@
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { addCompletedBook, listCompletedBooks, openLibrary, placeBook, searchCompletedBooks, ShelfHistory } from './catalog'
-import { shelves } from './nook'
+import { shelves, shelfRow } from './nook'
 
 const book = { title: 'The Dispossessed', author: 'Ursula K. Le Guin', completed: true }
 
@@ -120,7 +120,7 @@ test('undo and redo restore the exact accepted row, including a new copy and dis
   const original = await placeBook(a.id, shelves[0][0])
   const history = new ShelfHistory()
   const inserted = await history.confirm(original.placements, b.id, { shelf: 1, offset: 4 })
-  expect(inserted.placements.find(p => p.bookId === a.id)?.offset).toBe(34)
+  expect(shelfRow(inserted.placements, 1).find(p => p.bookId === a.id)?.offset).toBe(34)
   const moved = await history.confirm(inserted.placements, a.id, { shelf: 1, offset: 123 })
   expect(await history.undo()).toEqual(inserted)
   expect(await history.undo()).toEqual(original)
@@ -156,4 +156,79 @@ test('a failed multi-book save rolls back earlier writes and preserves redo', as
   await expect(history.redo()).rejects.toThrow('Full')
   expect(await openLibrary()).toEqual(original)
   expect(await history.redo()).toEqual(accepted)
+})
+
+test('a desk move preserves one copy and its reading record, with reversible shelf space', async () => {
+  const a = await addCompletedBook(book)
+  const b = await addCompletedBook({ ...book, title: 'Tehanu' })
+  const history = new ShelfHistory()
+  await placeBook(b.id, shelves[1][8])
+  const start = await history.confirm((await openLibrary()).placements, a.id, { shelf: 2, offset: 37 })
+  const original = start.placements.find(p => p.bookId === a.id)!
+  const moved = await history.toDesk(start.placements, a.id)
+  expect(await openLibrary()).toEqual(moved)
+  expect(moved.books).toEqual(start.books)
+  expect(moved.placements).toHaveLength(2)
+  expect(moved.placements.find(p => p.bookId === a.id)).toEqual({
+    bookId: a.id, copyId: original.copyId, dimensions: original.dimensions, surface: 'desk', orientation: 'flat',
+  })
+  expect(await history.undo()).toEqual(start)
+  expect(await history.redo()).toEqual(moved)
+  const back = await history.confirm(moved.placements, a.id, shelves[2][0])
+  expect(back.placements).toContainEqual({ ...original, ...shelves[2][0] })
+  expect(await history.undo()).toEqual(moved)
+  expect(await history.redo()).toEqual(back)
+})
+
+test('the desk cannot be claimed twice and a stale carry or undo cannot overwrite another move', async () => {
+  const a = await addCompletedBook(book)
+  const b = await addCompletedBook(book)
+  await placeBook(a.id, shelves[0][0])
+  const start = await placeBook(b.id, shelves[1][0])
+  const history = new ShelfHistory()
+  const other = new ShelfHistory()
+  const shifted = await other.confirm(start.placements, a.id, shelves[0][2])
+  await expect(history.toDesk(start.placements, a.id)).rejects.toThrow(/changed/)
+  const moved = await history.toDesk(shifted.placements, a.id)
+  await expect(other.toDesk(shifted.placements, b.id)).rejects.toThrow(/changed|occupied/)
+  await expect(other.toDesk(moved.placements, b.id)).rejects.toThrow(/occupied/)
+  await expect(other.undo()).rejects.toThrow(/changed/)
+  expect(await openLibrary()).toEqual(moved)
+  const c = await addCompletedBook(book)
+  await placeBook(c.id, shelves[0][2])
+  const reused = await openLibrary()
+  await expect(history.undo()).rejects.toThrow(/changed/)
+  expect(await openLibrary()).toEqual(reused)
+})
+
+test('a desk move that fails to save leaves the shelf intact and can be retried', async () => {
+  const a = await addCompletedBook(book)
+  const original = await placeBook(a.id, shelves[0][0])
+  const history = new ShelfHistory()
+  vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => { throw new Error('Full') })
+  await expect(history.toDesk(original.placements, a.id)).rejects.toThrow('Full')
+  expect(history.canUndo).toBe(false)
+  expect(await openLibrary()).toEqual(original)
+  await history.toDesk(original.placements, a.id)
+  expect(await history.undo()).toEqual(original)
+})
+
+test('a full bookcase can free and refill one slot without counting the desk as shelf space', async () => {
+  const history = new ShelfHistory()
+  const books = []
+  for (const position of shelves.flat()) {
+    const added = await addCompletedBook({ ...book, title: 'Volume ' + (books.length + 1) })
+    books.push(added)
+    await placeBook(added.id, position)
+  }
+  const last = await addCompletedBook({ ...book, title: 'Volume 31' })
+  const full = await openLibrary()
+  const moved = await history.toDesk(full.placements, books[0].id)
+  expect(moved.books).toEqual(full.books)
+  expect(moved.placements).toHaveLength(30)
+  const filled = await history.confirm(moved.placements, last.id, shelves[0][0])
+  expect(filled.placements).toHaveLength(31)
+  expect(shelfRow(filled.placements, 1)[0].bookId).toBe(last.id)
+  expect(await history.undo()).toEqual(moved)
+  expect(await history.undo()).toEqual(full)
 })

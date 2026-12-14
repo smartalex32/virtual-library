@@ -1,4 +1,7 @@
-import { PlacementConflict, planPlacement, previewMove, shelfRow, type Destination, type Placement, type Position } from './nook'
+import {
+  isShelved, PlacementConflict, planPlacement, previewDesk, previewMove, shelfRow,
+  type Destination, type DisplayPlacement, type Position,
+} from './nook'
 
 export type CompletedBook = {
   id: string
@@ -70,7 +73,7 @@ export function listCompletedBooks(): Promise<CompletedBook[]> {
   return transact('readonly', async books => (await result(books.getAll())).reverse())
 }
 
-export type GuestLibrary = { books: CompletedBook[]; placements: Placement[] }
+export type GuestLibrary = { books: CompletedBook[]; placements: DisplayPlacement[] }
 
 async function snapshot(books: IDBObjectStore, placements: IDBObjectStore): Promise<GuestLibrary> {
   const [catalog, arrangement] = await Promise.all([
@@ -131,26 +134,38 @@ export function searchCompletedBooks(books: CompletedBook[], query: string) {
   return books.filter(book => normalize(book.title).includes(term) || normalize(book.author).includes(term))
 }
 
-type ShelfChange = { shelf: number, bookId: string, before: Placement[], after: Placement[] }
+type ShelfChange = {
+  shelf: number
+  bookId: string
+  before: DisplayPlacement[]
+  after: DisplayPlacement[]
+}
+
+function samePlacement(a: DisplayPlacement, b: DisplayPlacement) {
+  return a.copyId === b.copyId && a.bookId === b.bookId &&
+    a.dimensions.thickness === b.dimensions.thickness && a.dimensions.height === b.dimensions.height &&
+    a.dimensions.depth === b.dimensions.depth && (isShelved(a)
+      ? isShelved(b) && a.shelf === b.shelf && a.offset === b.offset
+      : !isShelved(b))
+}
 
 function saveShelf({ shelf, bookId, before, after }: ShelfChange) {
   return transact('readwrite', async (books, placements) => {
     const library = await snapshot(books, placements)
-    const actual = shelfRow(library.placements, shelf)
-    // A second tab may have moved a neighbor or shelved the new book elsewhere.
+    // Compare just the affected surfaces, including an empty destination.
+    // Also catch a copy moved elsewhere since the reader saw the preview.
+    const desk = [...before, ...after].some(p => !isShelved(p))
+    const actual = library.placements.filter(p =>
+      p.bookId === bookId || (isShelved(p) ? p.shelf === shelf : desk))
     if (!library.books.some(book => book.id === bookId) ||
-        library.placements.some(p => p.bookId === bookId && p.shelf !== shelf) ||
-        actual.length !== before.length || actual.some((p, i) =>
-          p.copyId !== before[i].copyId || p.bookId !== before[i].bookId ||
-          p.offset !== before[i].offset || p.dimensions.thickness !== before[i].dimensions.thickness)) {
+        actual.length !== before.length || actual.some(p => !before.some(old => samePlacement(old, p)))) {
       throw new PlacementConflict('The arrangement changed. Reload to see the latest positions.')
     }
-
     if (!after.some(p => p.bookId === bookId)) await result(placements.delete(bookId))
     for (const copy of after) {
       const saved = actual.find(p => p.copyId === copy.copyId)
       if (!saved) await result(placements.add(copy))
-      else if (saved.offset !== copy.offset) await result(placements.put({ ...saved, offset: copy.offset }))
+      else if (!samePlacement(saved, copy)) await result(placements.put(copy))
     }
     return snapshot(books, placements)
   })
@@ -164,10 +179,23 @@ export class ShelfHistory {
   get canUndo() { return this.past.length > 0 }
   get canRedo() { return this.future.length > 0 }
 
-  async confirm(placements: Placement[], bookId: string, target: Destination) {
-    const before = structuredClone(shelfRow(placements, target.shelf))
+  async confirm(placements: DisplayPlacement[], bookId: string, target: Destination) {
+    const before: DisplayPlacement[] = shelfRow(placements, target.shelf)
+    const current = placements.find(p => p.bookId === bookId)
+    if (current && !isShelved(current)) before.push(current)
     const after = previewMove(placements, bookId, target, crypto.randomUUID())
-    const change = { shelf: target.shelf, bookId, before, after }
+    return this.accept({ shelf: target.shelf, bookId, before, after })
+  }
+
+  async toDesk(placements: DisplayPlacement[], bookId: string) {
+    const { source, desk } = previewDesk(placements, bookId)
+    const before = shelfRow(placements, source.shelf)
+    const after = [...before.filter(p => p !== source), desk]
+    return this.accept({ shelf: source.shelf, bookId, before, after })
+  }
+
+  private async accept(preview: ShelfChange) {
+    const change = structuredClone(preview)
     const library = await saveShelf(change)
     this.past.push(change)
     this.future = []

@@ -1,3 +1,5 @@
+import { deskBook } from './scene/layout'
+
 // Dimensions and offsets in millimetres. With no edition data yet, each
 // upright copy uses the same fallback size, with ten quick placement guides per shelf.
 const size = { thickness: 30, height: 220, depth: 150 }
@@ -11,22 +13,48 @@ export type Placement = Position & {
   orientation: 'upright'
 }
 
+export type DeskPlacement = Pick<Placement, 'copyId' | 'bookId' | 'dimensions'> & {
+  surface: 'desk'
+  orientation: 'flat'
+}
+export type DisplayPlacement = Placement | DeskPlacement
+
+export function isShelved(copy: DisplayPlacement): copy is Placement {
+  return copy.orientation === 'upright'
+}
+
+export function previewDesk(placements: DisplayPlacement[], bookId: string) {
+  const source = placements.find(p => p.bookId === bookId)
+  if (!source || !isShelved(source)) throw new PlacementConflict('Choose a shelved book.')
+  if (placements.some(p => p.orientation === 'flat')) {
+    throw new PlacementConflict('The desk is occupied. Move its book to a shelf first.')
+  }
+  const { copyId, dimensions } = source
+  const { height, depth, thickness } = deskBook.limit
+  if (dimensions.height > height || dimensions.depth > depth || dimensions.thickness > thickness) {
+    throw new PlacementConflict('This book is too large for the desk.')
+  }
+  const desk: DeskPlacement = { bookId, copyId, dimensions, surface: 'desk', orientation: 'flat' }
+  return { source, desk }
+}
+
 export const shelves = [1, 2, 3].map(shelf =>
   Array.from({ length: shelfWidth / size.thickness }, (_, index) => ({
     shelf, offset: index * size.thickness,
   })),
 )
 
-export function locationName(position: Position) {
+export function locationName(position: Position | DeskPlacement) {
+  if ('surface' in position) return 'Reading desk'
   const label = position.offset % size.thickness
     ? `${position.offset} mm from left`
     : `position ${position.offset / size.thickness + 1}`
   return `Shelf ${position.shelf}, ${label}`
 }
 
-export function occupant(placements: Placement[], position: Position) {
+export function occupant(placements: DisplayPlacement[], position: Position) {
   return placements.find(copy =>
-    copy.shelf === position.shelf &&
+    isShelved(copy) && copy.shelf === position.shelf &&
     copy.offset < position.offset + size.thickness &&
     copy.offset + copy.dimensions.thickness > position.offset,
   )
@@ -35,14 +63,14 @@ export function occupant(placements: Placement[], position: Position) {
 export class PlacementConflict extends Error {}
 
 export function planPlacement(
-  placements: Placement[], bookId: string, position: Position, copyId?: string,
+  placements: DisplayPlacement[], bookId: string, position: Position, copyId?: string,
 ): Placement {
   const { shelf, offset } = position
   if (!shelves.some(row => row.some(p => p.shelf === shelf && p.offset === offset))) {
     throw new PlacementConflict('Choose a position on the bookcase.')
   }
   const existing = placements.find(copy => copy.bookId === bookId)
-  if (existing?.shelf === shelf && existing.offset === offset) return existing
+  if (existing && isShelved(existing) && existing.shelf === shelf && existing.offset === offset) return existing
   if (existing || occupant(placements, position)) {
     throw new PlacementConflict('The arrangement changed. Reload to see the latest positions.')
   }
@@ -52,8 +80,8 @@ export function planPlacement(
   }
 }
 
-export function shelfRow(placements: Placement[], shelf: number) {
-  return placements.filter(copy => copy.shelf === shelf).sort((a, b) => a.offset - b.offset)
+export function shelfRow(placements: DisplayPlacement[], shelf: number) {
+  return placements.filter(isShelved).filter(copy => copy.shelf === shelf).sort((a, b) => a.offset - b.offset)
 }
 
 export type Destination = Position | { shelf: number, neighbor: string, side: 'before' | 'after' }
@@ -61,15 +89,17 @@ export type Destination = Position | { shelf: number, neighbor: string, side: 'b
 // Try every insertion preserving the order of the other copies. For a given
 // split, pushing outwards only as far as contact minimizes each displacement.
 export function previewMove(
-  placements: Placement[], bookId: string, target: Destination, newCopyId = `preview-${bookId}`,
+  placements: DisplayPlacement[], bookId: string, target: Destination, newCopyId = `preview-${bookId}`,
 ) {
   const { shelf } = target
   const current = placements.find(p => p.bookId === bookId)
-  if (!shelves.some(row => row[0].shelf === shelf) || (current && current.shelf !== shelf)) {
+  if (!shelves.some(row => row[0].shelf === shelf) || (current && isShelved(current) && current.shelf !== shelf)) {
     throw new PlacementConflict('Choose a position on the same shelf.')
   }
   const row = shelfRow(placements, shelf).filter(p => p !== current)
-  const moving = current ?? planPlacement([], bookId, shelves[shelf - 1][0], newCopyId)
+  const moving: Placement = current
+    ? { bookId, copyId: current.copyId, dimensions: current.dimensions, orientation: 'upright', shelf, offset: 0 }
+    : planPlacement([], bookId, shelves[shelf - 1][0], newCopyId)
   const width = moving.dimensions.thickness
   const total = row.reduce((sum, p) => sum + p.dimensions.thickness, width)
   if (total > shelfWidth) throw new PlacementConflict('This shelf is full. Choose another shelf.')

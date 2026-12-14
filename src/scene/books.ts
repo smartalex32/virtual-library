@@ -2,7 +2,7 @@
 // atlas; all copies merge into a single mesh and triangle ranges map hits back to copyIds.
 import * as THREE from 'three'
 import type { GuestLibrary } from '../catalog'
-import type { Placement } from '../nook'
+import { isShelved, type Placement } from '../nook'
 import { bookcase } from './layout'
 import { bookcaseFrame, shelfTops, spineFront, type Shadow } from './furniture'
 import { hashString, makeCanvas, seeded } from './textures'
@@ -21,7 +21,7 @@ const COLS = 15
 
 type Cell = { spine: [number, number, number, number]; cover: [number, number, number, number]; pages: [number, number, number, number] }
 
-function fitTitle(ctx: CanvasRenderingContext2D, title: string, length: number, maxSize: number, minSize: number) {
+export function fitTitle(ctx: CanvasRenderingContext2D, title: string, length: number, maxSize: number, minSize: number) {
   let size = maxSize
   const font = (s: number) => `600 ${s}px Georgia, 'Times New Roman', serif`
   ctx.font = font(size)
@@ -167,7 +167,8 @@ export type BookShelf = { placed: Placement[]; mesh: THREE.Mesh; copyAt(faceInde
 export function buildBooks(library: GuestLibrary, q: number, shadows: Shadow[]): BookShelf | undefined {
   const titles = new Map(library.books.map(b => [b.id, b]))
   const placed = library.placements
-    .filter((p): p is Placement => titles.has(p.bookId) && p.shelf >= 1 && p.shelf <= shelfTops.length && p.orientation === 'upright')
+    .filter(isShelved)
+    .filter(p => titles.has(p.bookId) && p.shelf >= 1 && p.shelf <= shelfTops.length)
     .sort((a, b) => a.shelf - b.shelf || a.offset - b.offset)
   if (!placed.length) return undefined
 

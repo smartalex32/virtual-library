@@ -4,12 +4,17 @@ import {
   ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Library, RotateCcw, RotateCw, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import type { CompletedBook, GuestLibrary } from './catalog'
-import { locationName, shelfRow, shelves, shelfWidth, type Placement } from './nook'
+import { isShelved, locationName, shelfRow, shelves, shelfWidth, type DisplayPlacement, type Placement } from './nook'
 import './focus.css'
 
-type Props = { library: GuestLibrary, selected?: Placement, onPause?: (paused: boolean) => void }
+type Props = {
+  library: GuestLibrary
+  onCarry?: (book: CompletedBook) => void
+  selected?: Placement
+  onPause?: (paused: boolean) => void
+}
 
-export function FocusButton({ library, selected, onPause }: Props) {
+export function FocusButton({ library, selected, onPause, onCarry }: Props) {
   const [open, setOpen] = useState(false)
   function toggle(value: boolean) {
     onPause?.(value)
@@ -19,7 +24,7 @@ export function FocusButton({ library, selected, onPause }: Props) {
     <button className="focus-trigger" onClick={() => toggle(true)}>
       <Library size={18} aria-hidden />Focus shelf
     </button>
-    {open && createPortal(<ShelfFocus library={library} selected={selected} exit={() => toggle(false)} />, document.body)}
+    {open && createPortal(<ShelfFocus library={library} selected={selected} onCarry={onCarry} exit={() => toggle(false)} />, document.body)}
   </>
 }
 
@@ -41,11 +46,11 @@ function useModal() {
   return dialog
 }
 
-function ShelfFocus({ library, selected, exit }: Props & { exit: () => void }) {
+function ShelfFocus({ library, selected, exit, onCarry }: Props & { exit: () => void }) {
   const dialog = useModal()
   const spine = useRef<HTMLButtonElement>(null)
   const returnButton = useRef<HTMLButtonElement>(null)
-  const [shelf, setShelf] = useState(selected?.shelf ?? library.placements[0]?.shelf ?? 1)
+  const [shelf, setShelf] = useState(selected?.shelf ?? library.placements.find(isShelved)?.shelf ?? 1)
   const [zoom, setZoom] = useState(0)
   const [inspecting, inspect] = useState(false)
   const filled = shelfRow(library.placements, shelf)
@@ -123,24 +128,24 @@ function ShelfFocus({ library, selected, exit }: Props & { exit: () => void }) {
         </> : <p role="status">This shelf is empty.</p>}
       </div>
     </div>
-    {inspecting && active && book && <Inspect book={book} copy={active} />}
+    {inspecting && active && book && <Inspect book={book} copy={active} onCarry={onCarry && (() => { exit(); onCarry(book) })} />}
   </dialog>
 }
 
-type Inspection = { book: CompletedBook, copy?: Placement }
+type Inspection = { book: CompletedBook, copy?: DisplayPlacement, onCarry?: () => void }
 
-export function CatalogInspection({ book, copy, exit }: Inspection & { exit: () => void }) {
+export function CatalogInspection({ book, copy, exit, onCarry }: Inspection & { exit: () => void }) {
   const dialog = useModal()
   return <dialog ref={dialog} className="shelf-focus" aria-label="Inspect book"
     onCancel={event => { event.preventDefault(); exit() }}>
     <div className="focus-bar">
       <button onClick={exit}><ArrowLeft />Back to catalog</button>
     </div>
-    <Inspect book={book} copy={copy} />
+    <Inspect book={book} copy={copy} onCarry={onCarry} />
   </dialog>
 }
 
-function Inspect({ book, copy }: Inspection) {
+function Inspect({ book, copy, onCarry }: Inspection) {
   const [yaw, turn] = useState(20)
   const [pitch, tilt] = useState(-8)
   const [zoom, setZoom] = useState(0)
@@ -190,6 +195,8 @@ function Inspect({ book, copy }: Inspection) {
         <button aria-label="Rotate right" onClick={() => rotate(45, 0)}><RotateCw /></button>
       </div>
       <Zoom value={zoom} set={setZoom} step={25} />
+      {onCarry && copy && isShelved(copy) &&
+        <button className="carry-action" onClick={onCarry}>Carry to desk</button>}
     </div>
   </div>
 }

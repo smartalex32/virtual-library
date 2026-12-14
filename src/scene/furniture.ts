@@ -211,7 +211,7 @@ function pillow(size: number) {
 
 // ── Tea table, tea, berries and lamp ────────────────────────────────
 
-const tableTop = 0.665
+const tableTop = teaTable.surface
 
 // A pair of translucent curls share one tiny texture. Pivot at the tea surface
 // so a sway of the upper plume never pulls its base away from the cup.
@@ -254,7 +254,7 @@ function teaSteam(origin: THREE.Vector3, extras: THREE.Object3D[]) {
 }
 
 function buildTable(batch: Batch, mat: Materials, rng: Rng, shadows: Shadow[], extras: THREE.Object3D[]) {
-  const yaw = 1.06
+  const yaw = teaTable.yaw
   const T = m4(teaTable.x, 0, teaTable.z, 0, yaw)
   const add = adder(batch, T)
   const at = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyMatrix4(T)

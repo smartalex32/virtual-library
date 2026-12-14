@@ -2,7 +2,10 @@ import * as THREE from 'three'
 import { shelfTops } from './scene/furniture'
 import type { GuestLibrary } from './catalog'
 import { distance, route, walk } from './navigation'
-import { armchair, bookcase, buildNook, eyeHeight, fov, initialPitch, initialYaw, room, windowBay, zones, type Point, type ZoneName } from './scene'
+import {
+  armchair, bookcase, buildNook, deskBook, eyeHeight, fov, initialPitch, initialYaw,
+  room, windowBay, zones, type Point, type ZoneName,
+} from './scene'
 
 type Callbacks = {
   location: (zone?: ZoneName) => void
@@ -262,6 +265,22 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
   frame = requestAnimationFrame(animate)
   return {
     dispose, travel, look, face,
+    // Keep camera, route, key bindings and WebGL context across an accepted move.
+    refresh(saved: GuestLibrary) {
+      try {
+        nook.refresh(saved)
+        update(0)
+      } catch {
+        events.failed()
+      }
+    },
+    faceDesk() {
+      face('Armchair')
+      yaw = Math.atan2(position.x - deskBook.x, position.z - deskBook.z)
+      pitch = Math.atan2(deskBook.y + deskBook.limit.thickness / 1000 - eyeHeight, distance(position, deskBook))
+      camera.zoom = portrait() ? 5 : 3
+      camera.updateProjectionMatrix()
+    },
     pause(value: boolean) {
       paused = value
       // A trip interrupted by Shelf Focus must not resume behind the reader.

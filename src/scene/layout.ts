@@ -17,7 +17,27 @@ export const bounds: Rect = { minX: -2.15, maxX: 2.15, minZ: -3.95, maxZ: 0.95 }
 export const windowBay = { minX: -1.95, maxX: 0.65, depth: 0.75, seatHeight: 0.58, spring: 2.2 }
 
 export const armchair = { x: -1.35, z: -2.5, yaw: 0.69 }
-export const teaTable = { x: -1.72, z: -1.51, radius: 0.33, height: 0.66 }
+/** Tripod tea table; `surface` is the height of its top, `yaw` turns its legs and fittings. */
+export const teaTable = { x: -1.72, z: -1.51, radius: 0.33, height: 0.66, surface: 0.665, yaw: 1.06 }
+
+/**
+ * Where the reading desk copy lies on the tea table, as in the approved concept: flat, front
+ * cover up, beside the teacup with its spine toward the Armchair stop. `yaw` turns the
+ * book's spine (local +Z) about +Y; its head lies on the reader's left. The footprint fits
+ * the 220 × 150 mm desk limit and clears the saucer by 21 mm and the lamp foot and vase by more.
+ */
+export const deskBook = (() => {
+  const local = { x: 0.186, z: -0.01, yaw: 0.05 }
+  const c = Math.cos(teaTable.yaw), s = Math.sin(teaTable.yaw)
+  return {
+    x: teaTable.x + c * local.x + s * local.z,
+    z: teaTable.z - s * local.x + c * local.z,
+    y: teaTable.surface,
+    yaw: teaTable.yaw + local.yaw,
+    /** Largest copy the desk takes, in millimetres. */
+    limit: { height: 220, depth: 150, thickness: 30 },
+  }
+})()
 
 /**
  * Carved walnut case standing against the right wall and facing −X. Shelf 1 is the top

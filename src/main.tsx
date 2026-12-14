@@ -7,7 +7,8 @@ import { addCompletedBook, openLibrary, searchCompletedBooks, type CompletedBook
 import { Demonstration } from './Demonstration'
 import { CatalogInspection } from './ShelfFocus'
 import { ReadingNook } from './ReadingNook'
-import { locationName, shelves } from './nook'
+import type { Carrying } from './Carry'
+import { isShelved, locationName, shelves } from './nook'
 import './style.css'
 
 function BookForm({ onAdded }: { onAdded: (book: CompletedBook) => void }) {
@@ -66,7 +67,8 @@ function BookForm({ onAdded }: { onAdded: (book: CompletedBook) => void }) {
   )
 }
 
-function Collection({ library, onSelect }: {
+function Collection({ library, onSelect, onCarry }: {
+  onCarry: (book: CompletedBook) => void
   library: GuestLibrary
   onSelect: (book: CompletedBook, button: HTMLButtonElement) => void
 }) {
@@ -75,7 +77,7 @@ function Collection({ library, onSelect }: {
   const [inspecting, inspect] = useState<CompletedBook>()
   const search = useRef<HTMLInputElement>(null)
   const results = searchCompletedBooks(books, query)
-  const full = placements.length === shelves.flat().length
+  const full = placements.filter(isShelved).length === shelves.flat().length
   return (
     <section aria-labelledby="collection-title">
       <h2 id="collection-title">Completed books <span className="count">{books.length}</span></h2>
@@ -133,6 +135,7 @@ function Collection({ library, onSelect }: {
             })}
           </ul>
           {inspecting && <CatalogInspection book={inspecting}
+            onCarry={() => { inspect(undefined); onCarry(inspecting) }}
             copy={placements.find(p => p.bookId === inspecting.id)} exit={() => inspect(undefined)} />}
         </>
       )}
@@ -144,6 +147,7 @@ function Library() {
   const [demo, setDemo] = useState(false)
   const [library, setLibrary] = useState<GuestLibrary>()
   const [selected, setSelected] = useState<CompletedBook>()
+  const [carrying, carry] = useState<Carrying>()
   const trigger = useRef<HTMLButtonElement | null>(null)
   const [unavailable, setUnavailable] = useState(false)
 
@@ -164,7 +168,7 @@ function Library() {
       <main className="wrap">
         <div className="library-heading">
           <h1 aria-live="polite">{demo ? 'Demo library' : 'My library'}</h1>
-          {!selected && <button className="secondary" onClick={() => setDemo(!demo)}>
+          {!selected && !carrying && <button className="secondary" onClick={() => setDemo(!demo)}>
             {demo ? <ArrowLeft size={18} aria-hidden /> : <Compass size={18} aria-hidden />}
             {demo ? exitLabel : 'Tour the demo'}
           </button>}
@@ -181,20 +185,21 @@ function Library() {
             </div>
           ) : library ? (
             <>
-              <ReadingNook library={library} selected={selected}
+              <ReadingNook library={library} selected={selected} carrying={carrying} carry={carry}
                 onCancel={() => {
                   setSelected(undefined)
                   requestAnimationFrame(() => trigger.current?.focus())
                 }}
                 onSaved={saved => {
+                  carry(undefined)
                   setLibrary(saved)
                   setSelected(undefined)
                 }} />
-              <div className="layout" inert={!!selected}>
+              <div className="layout" inert={!!selected || !!carrying}>
                 <BookForm onAdded={book => setLibrary(current => ({
                   ...current!, books: [book, ...current!.books],
                 }))} />
-                <Collection library={library} onSelect={(book, button) => {
+                <Collection library={library} onCarry={book => carry({ book, inExplore: false })} onSelect={(book, button) => {
                   trigger.current = button
                   setSelected(book)
                 }} />
