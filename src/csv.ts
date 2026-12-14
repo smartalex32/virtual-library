@@ -1,3 +1,4 @@
+import { audibleColumns } from './audible'
 import { storyGraphColumns } from './storygraph'
 import { goodreadsColumns } from './goodreads'
 import { latestScore, ratingState, resolveRating, sourceKey, type RatingState } from './importRatings'
@@ -78,7 +79,7 @@ export function parseCsv(text: string): Csv {
   return { headers: header.cells.map(cell => cell.trim()), records }
 }
 
-export type CsvMapping = Mapping | 'goodreads' | 'storygraph'
+export type CsvMapping = Mapping | 'goodreads' | 'storygraph' | 'audible'
 // A StoryGraph line can offer several independently selectable reads.
 type Entry = Candidate & { selectionId: number }
 export type ReviewedRow = Entry & {
@@ -129,11 +130,13 @@ function mappedColumns(headers: string[], mapping: Mapping) {
 }
 
 export function reviewCsv({ headers, records }: Csv, mapping: CsvMapping, library: GuestLibrary) {
-  const mappedRow = mapping === 'storygraph' ? storyGraphColumns(headers)
+  const mappedRow = mapping === 'audible' ? audibleColumns(headers)
+    : mapping === 'storygraph' ? storyGraphColumns(headers)
     : mapping === 'goodreads' ? goodreadsColumns(headers) : mappedColumns(headers, mapping)
   const hasRatings = mapping === 'storygraph' || (mapping === 'goodreads'
-    ? headers.some(h => h.toLowerCase() === 'my rating') : mapping.rating !== undefined)
-  const source = mapping === 'storygraph' ? 'StoryGraph' : mapping === 'goodreads' ? 'Goodreads' : mapping.source
+    ? headers.some(h => h.toLowerCase() === 'my rating') : typeof mapping !== 'string' && mapping.rating !== undefined)
+  const source = typeof mapping === 'string'
+    ? { storygraph: 'StoryGraph', goodreads: 'Goodreads', audible: 'Audible' }[mapping] : mapping.source
   const books = new Map<string, CompletedBook[]>()
   const blocked = new Map<string, string>()
   const log = sourceKey(source?.trim() || undefined)
@@ -191,6 +194,7 @@ export function reviewCsv({ headers, records }: Csv, mapping: CsvMapping, librar
       const first = seen.get(record)
       if (!first) seen.set(record, candidate)
       else if (first.rating !== candidate.rating || first.scale !== candidate.scale || workKey(first) !== workKey(candidate) ||
+          first.audible?.marked !== candidate.audible?.marked ||
           (candidate.storygraph && (first.storygraph?.status !== candidate.storygraph.status ||
             first.storygraph.started !== candidate.storygraph.started || first.storygraph.binding !== candidate.storygraph.binding)) ||
           (mapping === 'goodreads' && (first.finished !== candidate.finished || first.goodreads?.shelf !== candidate.goodreads?.shelf ||

@@ -1,3 +1,4 @@
+import { audibleColumns, isAudible } from './audible'
 import { isStoryGraph } from './storygraph'
 import { StoryGraphDetails } from './StoryGraphDetails'
 import { isGoodreads } from './goodreads'
@@ -17,7 +18,7 @@ const extraColumns = [
 ] as const
 
 type Preview = Awaited<ReturnType<typeof previewCsv>>
-type Source = { name: string; text: string; headers: string[] }
+type Source = { name: string; text: string; headers: string[]; provider?: 'StoryGraph' | 'Goodreads' | 'Audible' }
 
 export function CsvImport({ onSaved, close }: {
   onSaved: (library: GuestLibrary) => void
@@ -28,7 +29,10 @@ export function CsvImport({ onSaved, close }: {
   const picker = useRef<HTMLInputElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const [source, setSource] = useState<Source>()
-  const provider = source && (isStoryGraph(source.headers) ? 'StoryGraph' : isGoodreads(source.headers) ? 'Goodreads' : undefined)
+  const provider = source?.provider
+  const audible = provider === 'Audible'
+  const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState('all')
   const storygraph = provider === 'StoryGraph'
   const [preview, setPreview] = useState<Preview>()
   const [selected, setSelected] = useState<number[]>([])
@@ -53,7 +57,11 @@ export function CsvImport({ onSaved, close }: {
     try {
       if (file.size > maxCsvBytes) throw new ReadingError('Choose a CSV up to 256 KB.')
       const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
-      setSource({ name: file.name, text, headers: parseCsv(text).headers })
+      const { headers } = parseCsv(text)
+      const provider = isStoryGraph(headers) ? 'StoryGraph' : isGoodreads(headers) ? 'Goodreads'
+        : isAudible(headers) ? 'Audible' : undefined
+      if (provider === 'Audible') audibleColumns(headers)
+      setSource({ name: file.name, text, headers, provider })
     } catch (cause) {
       setError(cause instanceof ReadingError ? cause.message : 'Couldn’t read this file. Choose a UTF‑8 CSV.')
     } finally {
@@ -67,7 +75,7 @@ export function CsvImport({ onSaved, close }: {
     setBusy('Checking rows…')
     setError('')
     try {
-      setPreview(await previewCsv(source.text, storygraph ? 'storygraph' : provider ? 'goodreads' : {
+      setPreview(await previewCsv(source.text, audible ? 'audible' : storygraph ? 'storygraph' : provider ? 'goodreads' : {
         source: String(fields.get('source') ?? '').trim(),
         ...Object.fromEntries(extraColumns.flatMap(([key]) =>
           fields.get(key) ? [[key, Number(fields.get(key))]] : [])),
@@ -76,6 +84,8 @@ export function CsvImport({ onSaved, close }: {
       }))
       decide({})
       setSelected([])
+      setSearch('')
+      setFilter('all')
     } catch (cause) {
       setError(cause instanceof ReadingError ? cause.message : 'Couldn’t check your catalog. Try again.')
     } finally {
@@ -113,7 +123,19 @@ export function CsvImport({ onSaved, close }: {
   const count = (status: ReviewedRow['status']) => preview?.rows.filter(row => row.status === status).length ?? 0
   const matches = count('match')
   const updates = count('update')
-  const additions = preview?.rows.filter(row => row.status === 'add' || row.status === 'list').map(row => row.selectionId) ?? []
+  const query = search.trim().toLowerCase()
+  const visible = preview?.rows.filter(row => {
+    if (!audible) return true
+    if (query && ![row.title, row.author].some(value => value.toLowerCase().includes(query))) return false
+    if (filter === 'selected') return selected.includes(row.selectionId)
+    if (filter === 'all') return true
+    return (row.status === 'add' || row.status === 'match') && row.audible?.marked === (filter === 'finished')
+  }) ?? []
+  // Keep matches individual. Never mix unconfirmed purchases into a bulk
+  // selection of titles marked finished, even when viewing all records.
+  const additions = visible.filter(row => (row.status === 'add' || row.status === 'list') &&
+    (!audible || filter === 'unconfirmed' || (filter !== 'selected' && row.audible?.marked))).map(row => row.selectionId)
+  const hiddenCount = selected.length - visible.filter(row => selected.includes(row.selectionId)).length
   const allNew = additions.every(line => selected.includes(line))
   const checkedRows = preview?.rows.filter(row => selected.includes(row.selectionId)) ?? []
   return <dialog ref={dialog} className="history csv" aria-labelledby="csv-title"
@@ -125,8 +147,8 @@ export function CsvImport({ onSaved, close }: {
     <div className="csv-body" ref={body}>
       <fieldset disabled={!!busy} hidden={!!preview}>
         {!source && <>
-          <p>Choose a StoryGraph or Goodreads export, or a CSV of completed books with column headers. Your file stays on this device.</p>
-          <p>Up to 500 books · 64 columns · 256 KB · UTF‑8</p>
+          <p>Choose a StoryGraph, Goodreads or Audible library CSV, or a list of completed books with column headers. Your file stays on this device.</p>
+          <p>Up to 500 books · 64 columns · <span className="together">256 KB</span> · UTF‑8</p>
         </>}
         <input type="file" hidden ref={picker} accept=".csv,text/csv" onChange={event => {
           const file = event.target.files?.[0]
@@ -143,7 +165,11 @@ export function CsvImport({ onSaved, close }: {
           event.preventDefault()
           void review(event.currentTarget)
         }}>
-          {storygraph ? <>
+          {audible ? <>
+            <h3>Audible library</h3>
+            <p>Check which audiobooks you finished. A purchase or 100% progress alone leaves a title unconfirmed.</p>
+            <p>Finish dates stay unknown. Purchase dates are kept separately.</p>
+          </> : storygraph ? <>
             <h3>StoryGraph library</h3>
             <p>Review each read separately. The star rating goes to the latest read. Unfinished books stay on your reading list.</p>
             <p>Check up to 500 entries including rereads. Reviews and tags stay out of your catalog.</p>
@@ -192,21 +218,41 @@ export function CsvImport({ onSaved, close }: {
       {preview && <fieldset disabled={!!busy}>
         <legend>{updates > 0 && <>{updates} {updates === 1 ? 'update' : 'updates'} · </>}
           {!!count('list') && <><span className="together">{count('list')} for reading list ·</span> </>}
-          <span className="together">{count('add')} {provider ? 'finished' : 'new'} ·</span> {matches ? matches + (matches === 1 ? ' match · ' : ' matches · ') : ''}
+          <span className="together">{count('add')} {provider && !audible ? 'finished' : 'new'} ·</span> {matches ? matches + (matches === 1 ? ' match · ' : ' matches · ') : ''}
           <span className="together">{count('skip')} skipped ·</span> <span className="together">{count('error')} invalid</span></legend>
         {updates > 0 && <p>Choose which source ratings to update. Your other details stay the same.</p>}
         {provider && !!count('list') && <p>Reading list entries start at 0% and stay off shelves.</p>}
-        {(!!matches || !!count('add')) && <p>{storygraph
+        {audible && <>
+          <p>Choose “Unconfirmed” to review purchases in bulk. Uncheck any exceptions before importing.{!!matches && ' Review matches individually.'}</p>
+          <div className="audible-filters">
+            <label>Title or author
+              <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search audiobooks" />
+            </label>
+            <label>Show
+              <select value={filter} onChange={e => setFilter(e.target.value)}>
+                <option value="all">All rows</option>
+                <option value="unconfirmed">Unconfirmed</option>
+                <option value="finished">Marked finished</option>
+                <option value="selected">Selected</option>
+              </select>
+            </label>
+          </div>
+          <p aria-live="polite">{visible.length ? 'Showing ' + visible.length + ' of ' + preview.rows.length : 'No results'}
+            {hiddenCount > 0 && <> · {hiddenCount} selected outside this view</>}</p>
+        </>}
+        {!audible && (!!matches || !!count('add')) && <p>{storygraph
           ? 'Select each read you want to count. Rereads share one book.'
           : provider
           ? 'Each new “read” book counts as one completion.'
           : 'Check only books you finished.'} {matches
           ? 'The count includes linked rows. Linking keeps the first date and score unless you select a rating update. Separate records in Reading history.'
           : !provider && 'Each new work adds one completion and one unshelved book.'}</p>}
-        {provider && additions.length > 1 && <button className="secondary select-new" onClick={() => {
+        {provider && additions.length > (audible ? 0 : 1) && <button className="secondary select-new" onClick={() => {
           setError('')
           setSelected(allNew ? selected.filter(line => !additions.includes(line)) : [...new Set([...selected, ...additions])])
-        }}>{allNew ? 'Clear new' : 'Select all new'} {storygraph ? 'entries' : 'books'} ({additions.length})</button>}
+        }}>{audible
+          ? allNew ? 'Clear these selections' : filter === 'unconfirmed' ? 'Confirm I finished these' : 'Select marked finished'
+          : (allNew ? 'Clear new ' : 'Select all new ') + (storygraph ? 'entries' : 'books')} ({additions.length})</button>}
         <button className="secondary change-columns" onClick={() => { setError(''); setPreview(undefined) }}>{provider ? 'Back to file' : 'Change columns'}</button>
         {!!preview.missing.length && <details className="absent">
           <summary>Missing from this file ({preview.missing.length})</summary>
@@ -217,7 +263,7 @@ export function CsvImport({ onSaved, close }: {
             {item.recordId && <p>Record ID · <bdi>{item.recordId}</bdi></p>}
           </li>)}</ul>
         </details>}
-        {preview.rows.map(row => row.update ? <RatingUpdate key={row.selectionId} row={row}
+        {visible.map(row => row.update ? <RatingUpdate key={row.selectionId} row={row}
           result={proposedRating(row, checkedRows, decisions)} checked={selected.includes(row.selectionId)}
           toggle={checked => toggleRow(row.selectionId, checked)} /> : <ReviewRow key={row.selectionId} row={row}
           choice={decisions[row.selectionId] ?? row.defaultChoice}
@@ -263,10 +309,14 @@ function ReviewRow({ row, choice, choose, checked, toggle }: {
   </label>
   // Incoming details stay together; options and confirmation form a second
   // group so a tall saved read cannot spread the details apart.
-  return <div className={'csv-row ' + status + (row.goodreads || row.storygraph ? ' provider' : '')}>
+  return <div className={'csv-row ' + status + (row.goodreads || row.storygraph || row.audible ? ' provider' : '')}>
     <div className="incoming">
       <strong>{rowLabel} · {label}{row.source && <> · <bdi>{row.source}</bdi></>}</strong>
       <div><bdi>{title || '—'}</bdi> · <bdi>{author || '—'}</bdi></div>
+      {row.audible && status !== 'error' && <>
+        <p className="audible-status">{row.audible.marked ? 'Marked finished' : 'Unconfirmed'}</p>
+        {row.audible.purchased && <p>Purchased · <bdi>{row.audible.purchased}</bdi></p>}
+      </>}
       {row.goodreads && <GoodreadsDetails data={row.goodreads} />}
       {row.storygraph && <StoryGraphDetails data={row.storygraph} invalid={status === 'error'} />}
       {row.storygraph && (status === 'error' || row.storygraph.status !== 'read') ? null

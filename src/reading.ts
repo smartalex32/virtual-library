@@ -14,6 +14,7 @@ export type ImportRecord = {
   finished: string | null
   source?: string
   recordId?: string
+  audible?: { marked: boolean; purchased: string }
   storygraph?: {
     status: string; uid: string; binding: string; raw: string; started: string | null
     count: string; ordinal: number; last: string
@@ -113,6 +114,13 @@ export function validateImportRecord(source: ImportRecord) {
         !Number.isSafeInteger(item.line) || item.line < 2 || !!item.rating !== !!item.scale ||
         [item.rating, item.scale].some(value => value !== undefined && (typeof value !== 'string' || !value.trim()))))) {
     throw new ReadingError('Invalid rating history.')
+  }
+  if (source.audible !== undefined) {
+    const data = source.audible
+    if (source.source !== 'Audible' || source.format !== 'Audiobook' || !/^[A-Z0-9]{10}$/.test(source.edition ?? '') ||
+        !data || typeof data.marked !== 'boolean' || typeof data.purchased !== 'string' || source.finished !== null) {
+      throw new ReadingError('Invalid Audible record.')
+    }
   }
   if (source.storygraph !== undefined) {
     const data = source.storygraph

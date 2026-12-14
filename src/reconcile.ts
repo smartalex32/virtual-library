@@ -24,6 +24,9 @@ export function finishDate(record: Candidate) {
 // completion evidence, never the line number or a mutable score.
 export function recordKey(row: Candidate) {
   const source = sourceKey(row.source)
+  // Both Audible exports are snapshots of the same item, even if its
+  // listening status changes or the export spells the title differently.
+  if (row.audible) return JSON.stringify([source, 'asin', row.edition])
   if (row.storygraph) {
     const { uid, status } = row.storygraph
     return JSON.stringify([source, 'export', uid || [workKey(row), row.format], status === 'read', finishDate(row)])
