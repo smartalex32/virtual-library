@@ -35,7 +35,7 @@ export function recordKey(row: Candidate) {
     [source, workKey(row), row.format, normalize(row.edition), finishDate(row)])
 }
 
-function sameEdition(record: Candidate, edition: EditionDetails) {
+export function sameEdition(record: Candidate, edition: EditionDetails) {
   return record.format === edition.format && normalize(record.edition) === normalize(edition.name)
 }
 
@@ -166,7 +166,7 @@ function useEdition(history: ReadingHistory, row: Candidate) {
   if (!row.format) return
   const existing = history.editions.find(e => sameEdition(row, e))
   if (existing) return existing.id
-  const edition = { id: crypto.randomUUID(), format: row.format, name: row.edition?.trim() ?? '' }
+  const edition = { id: crypto.randomUUID(), imported: true, format: row.format, name: row.edition?.trim() ?? '' }
   history.editions.push(edition)
   return edition.id
 }

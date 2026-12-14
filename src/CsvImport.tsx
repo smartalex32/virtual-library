@@ -6,7 +6,7 @@ import { GoodreadsDetails } from './GoodreadsDetails'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import {
-  applyStagedCsv, discardCsv, importStatus, saveCsvSelection, stageCsv, type resumeCsv, type GuestLibrary,
+  applyStagedCsv, discardCsv, importStatus, previewImportUndo, saveCsvSelection, stageCsv, type resumeCsv, type GuestLibrary,
 } from './catalog'
 import { maxCsvBytes, type Csv, type Mapping, proposedRating, type ReviewedRow } from './csv'
 import type { Score } from './importRatings'
@@ -44,6 +44,8 @@ export function CsvImport({ onSaved, close }: {
   const [busy, setBusy] = useState('Opening imports…')
   const [error, setError] = useState('')
   const [status, setStatus] = useState<Awaited<ReturnType<typeof importStatus>>>()
+  const [undo, setUndo] = useState<Awaited<ReturnType<typeof previewImportUndo>>>()
+  const undoButton = useRef<HTMLButtonElement | null>(null)
   const [ticket, setTicket] = useState<Ticket>()
   const [progress, setProgress] = useState<{ done: number; total: number }>()
   const worker = useRef<Worker | null>(null)
@@ -59,9 +61,44 @@ export function CsvImport({ onSaved, close }: {
     }
   }, [])
   useLayoutEffect(() => {
+    if (!undo && undoButton.current) {
+      undoButton.current.focus()
+      undoButton.current = null
+      return
+    }
     heading.current?.focus()
     body.current!.scrollTop = 0
-  }, [preview, source, !!progress])
+  }, [preview, source, !!progress, undo])
+
+  async function reviewUndo(batchId: string, button: HTMLButtonElement) {
+    setBusy('Checking this import…')
+    setError('')
+    try {
+      const plan = await previewImportUndo(batchId)
+      undoButton.current = button
+      setUndo(plan)
+    } catch (cause) {
+      setError(cause instanceof ReadingError ? cause.message : 'Couldn’t open this import. Try again.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const conflicts = undo?.items.filter(item => item.conflict) ?? []
+  const changes = undo?.items.filter(item => !item.conflict) ?? []
+  async function confirmUndo() {
+    if (!undo || busy || !changes.length) return
+    setError('')
+    setBusy('Undoing import…')
+    try {
+      onSaved(await undo.apply())
+      close(conflicts.length ? 'Saved changes. Open Import history to review the books kept.' : 'Import undone.')
+    } catch (cause) {
+      setError(cause instanceof ReadingError ? cause.message : 'Nothing changed. Free up space and try again.')
+    } finally {
+      setBusy('')
+    }
+  }
 
   function stopWorker() {
     worker.current?.terminate()
@@ -237,8 +274,33 @@ export function CsvImport({ onSaved, close }: {
     <button className="dismiss" aria-label="Close import" disabled={locked} onClick={dismiss}>
       <X size={20} aria-hidden />
     </button>
-    <h2 ref={heading} tabIndex={-1} id="csv-title">{preview ? 'Review books' : progress ? 'Checking rows' : 'Import CSV'}</h2>
+    <h2 ref={heading} tabIndex={-1} id="csv-title">{undo ? 'Preview undo' : preview ? 'Review books' : progress ? 'Checking rows' : 'Import CSV'}</h2>
     <div className="csv-body" ref={body}>
+      {undo && <section className="undo-preview">
+        <h3><bdi>{undo.receipt.source}</bdi></h3>
+        <p>{new Date(undo.receipt.date).toLocaleString()}</p>
+        <p className="undo-summary">{changes.length
+          ? <>Undo changes to {changes.length} {changes.length === 1 ? 'book' : 'books'}.{conflicts.length > 0 && ' Books kept for review will stay unchanged.'}</>
+          : 'All remaining books need review. Nothing will change.'}</p>
+        {!!changes.length && !!conflicts.length && <button className="secondary jump-changes" onClick={() => {
+          const target = body.current?.querySelector<HTMLElement>('#undo-changes')
+          target?.focus()
+          target?.scrollIntoView({ block: 'start' })
+        }}>View proposed changes ↓</button>}
+        {!!conflicts.length && <div className="undo-kept">
+          <h3>Kept for review ({conflicts.length})</h3>
+          <p>Check these books in your library before trying again.</p>
+          {conflicts.map((item, i) => <div key={i}>
+            <strong><bdi>{item.title}</bdi> · <bdi>{item.author}</bdi></strong>
+            <p>{item.conflict}</p>
+          </div>)}
+        </div>}
+        {!!changes.length && <h3 tabIndex={-1} id="undo-changes">Proposed changes</h3>}
+        {changes.map((item, i) => <div className="undo-book" key={i}>
+          <strong><bdi>{item.title}</bdi> · <bdi>{item.author}</bdi></strong>
+          {item.details.map((detail, j) => <p key={j}>{detail}</p>)}
+        </div>)}
+      </section>}
       {progress && <div className="csv-progress">
         <strong><bdi>{source?.name ?? status?.pending?.name}</bdi></strong>
         <progress aria-label="Rows checked" value={progress.done} max={progress.total} />
@@ -255,10 +317,10 @@ export function CsvImport({ onSaved, close }: {
           <button className="secondary" disabled={!!busy} onClick={() => discard('discard')}>Discard file</button>
         </div>
       </section>}
-      <fieldset disabled={!!busy || !status} hidden={!!preview || !!pending || !!progress || !!ticket}>
+      <fieldset disabled={!!busy || !status} hidden={!!undo || !!preview || !!pending || !!progress || !!ticket}>
         {!source && <>
-          <p>Choose a StoryGraph, Goodreads or Audible CSV, or your own log with column headers. This device keeps the full file during review until you import or cancel.</p>
-          <p>Up to 500 books · 64 columns · <span className="together">256 KB</span> · UTF‑8</p>
+          <p className="csv-intro">Choose a StoryGraph, Goodreads or Audible CSV, or your own log with column headers. This device keeps the full file during review until you import or cancel.</p>
+          <p className="csv-intro">Up to 500 books · 64 columns · <span className="together">256 KB</span> · UTF‑8</p>
         </>}
         <input type="file" hidden ref={picker} accept=".csv,text/csv" onChange={event => {
           const file = event.target.files?.[0]
@@ -280,6 +342,13 @@ export function CsvImport({ onSaved, close }: {
             <p>{new Date(item.date).toLocaleString()}</p>
             <p><span className="together">{item.added} added · {item.updated} updated</span>{' '}
               <span className="together">({item.total} {item.total === 1 ? 'row' : 'rows'} in file)</span></p>
+            {item.undo?.remaining === 0 ? <p className="score">Undone</p> : <>
+              {item.undo && <p>Partly undone · {item.undo.remaining} kept for review</p>}
+              <button className="secondary" onClick={event => reviewUndo(item.batchId, event.currentTarget)}
+                aria-label={'Preview undo · ' + item.source + ' · ' + new Date(item.date).toLocaleString()}>
+                Preview undo
+              </button>
+            </>}
           </div>)}
         </details>}
         {source && <form id="csv-map" onSubmit={event => {
@@ -404,8 +473,14 @@ export function CsvImport({ onSaved, close }: {
     </div>
     {error && <p role="alert">{error}</p>}
     <div className="history-actions">
-      <button className="secondary" disabled={locked} onClick={() => discard('close')}>{pending && !ticket ? 'Close' : 'Cancel'}</button>
-      {progress ? <button onClick={pause}>Pause review</button> : busy ? <p role="status">{busy}</p> : preview
+      <button className="secondary" disabled={locked} onClick={() => {
+        if (!undo) return discard('close')
+        setError('')
+        setUndo(undefined)
+      }}>{pending && !ticket ? 'Close' : 'Cancel'}</button>
+      {progress ? <button onClick={pause}>Pause review</button> : busy ? <p role="status">{busy}</p> : undo
+        ? !!changes.length && <button onClick={confirmUndo}>{conflicts.length ? 'Undo changes' : 'Undo import'}</button>
+        : preview
         ? <button disabled={!selected.length} onClick={apply}>Import selected ({selected.length})</button>
         : ticket && !pending ? <button onClick={() => discard('remap')}>Back to file</button>
         : source && !unsupported && <button form="csv-map">Review rows</button>}
