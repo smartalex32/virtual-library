@@ -265,3 +265,123 @@ test('undoing a middle revision keeps a displayed score that a later independent
   expect(read.rating).toBe(2)
   expect(read.csv?.ratingChanges).toMatchObject([{ rating: '1', previousScore: 4 }])
 })
+
+const unrated = first.replace(',4,a', ',,a')
+async function latestBatch(read: { csv?: { ratingChanges?: { batchId: string }[] } }, index = -1) {
+  return read.csv!.ratingChanges!.at(index)!.batchId
+}
+async function displayed() {
+  return historyOf((await openLibrary()).books[0]).reads[0]
+}
+
+test('removing a disputing link adopts the sole remaining revised score on an unrated read', async () => {
+  await importRows('A', unrated)
+  await importRows('B', first.replace(',4,a', ',3,b'))
+  await importRows('A', first.replace(',4,a', ',2,a'))
+  expect((await displayed()).rating ?? null).toBeNull()
+  const plan = await previewImportUndo(await batch('B'))
+  expect(plan.items[0].details[0]).toContain('from unrated to 2 / 5')
+  await plan.apply()
+  expect((await displayed()).rating).toBe(2)
+})
+
+test('an explicit Unrated choice survives removing the disputing link', async () => {
+  const { books: [book] } = await importRows('A', unrated)
+  await importRows('B', first.replace(',4,a', ',3,b'))
+  await importRows('A', first.replace(',4,a', ',2,a'))
+  const read = await displayed()
+  await saveRead(book.id, read, { ...read, rating: null }, [], { override: true })
+  const plan = await previewImportUndo(await batch('B'))
+  expect(plan.items[0].details[0]).not.toContain('Rating from')
+  await plan.apply()
+  expect((await displayed()).rating ?? null).toBeNull()
+})
+
+test('undoing a cleared rating restores the earlier score once a later dispute is left', async () => {
+  await importRows('A', first)
+  await importRows('A', unrated)
+  await importRows('B', first.replace(',4,a', ',3,b'))
+  await importRows('A', first.replace(',4,a', ',1,a'))
+  const before = await displayed()
+  expect(before.rating ?? null).toBeNull()
+  const plan = await previewImportUndo(await latestBatch(before, 0))
+  expect(plan.items[0].details[0]).toContain('from unrated to 4 / 5')
+  await plan.apply()
+  const read = await displayed()
+  expect(read.rating).toBe(4)
+  expect(read.csv?.ratingChanges).toMatchObject([{ rating: '1', previousScore: 4 }])
+})
+
+test('an explicit Unrated choice survives undoing the cleared rating', async () => {
+  const { books: [book] } = await importRows('A', first)
+  await importRows('A', unrated)
+  await importRows('B', first.replace(',4,a', ',3,b'))
+  await importRows('A', first.replace(',4,a', ',1,a'))
+  const read = await displayed()
+  await saveRead(book.id, read, { ...read, rating: null }, [], { override: true })
+  await (await previewImportUndo(await latestBatch(read, 0))).apply()
+  expect((await displayed()).rating ?? null).toBeNull()
+})
+
+test('a never-rated manual read stays unrated when a cleared link rating is undone', async () => {
+  await addCompletedBook({ title: 'Earthsea', author: 'Le Guin', completed: true })
+  await importRows('X', first, { 2: 0 })
+  await importRows('X', unrated)
+  await importRows('Y', first.replace(',4,a', ',3,b'), { 2: 0 })
+  await importRows('X', first.replace(',4,a', ',1,a'))
+  const before = await displayed()
+  expect(before.rating ?? null).toBeNull()
+  const cleared = before.links![0].ratingChanges![0].batchId
+  const plan = await previewImportUndo(cleared)
+  expect(plan.items[0].details[0]).not.toContain('Rating from')
+  await plan.apply()
+  expect((await displayed()).rating ?? null).toBeNull()
+})
+
+test('undoing one side of a dispute keeps a displayed score the other source still reports', async () => {
+  await importRows('A', first)
+  await importRows('B', first.replace(',4,a', ',3,b'))
+  await importRows('A', first.replace(',4,a', ',2,a'))
+  await importRows('B', first.replace(',4,a', ',2,b'))
+  const before = await displayed()
+  expect(before.rating).toBe(2)
+  const plan = await previewImportUndo(await latestBatch(before))
+  expect(plan.items[0].details[0]).not.toContain('Rating from')
+  await plan.apply()
+  const kept = await displayed()
+  expect(kept.rating).toBe(2)
+  // Once no source reports 2, the score displayed before B's update returns.
+  const last = await previewImportUndo(kept.links![0].ratingChanges![0].batchId)
+  expect(last.items[0].details[0]).toContain('from 2 / 5 to 4 / 5')
+  await last.apply()
+  expect((await displayed()).rating).toBe(4)
+})
+
+test('successive undos keep a displayed score that a linked source still reports', async () => {
+  await importRows('A', first)
+  await importRows('A', first.replace(',4,a', ',2,a'))
+  await importRows('B', first.replace(',4,a', ',2,b'))
+  await importRows('A', first.replace(',4,a', ',1,a'))
+  const before = await displayed()
+  expect(before.rating).toBe(2)
+  for (const index of [0, 0]) {
+    const read = await displayed()
+    const plan = await previewImportUndo(await latestBatch(read, index))
+    expect(plan.items[0].details[0]).not.toContain('Rating from')
+    await plan.apply()
+    expect((await displayed()).rating).toBe(2)
+  }
+  expect((await displayed()).csv?.ratingChanges).toBeUndefined()
+})
+
+test('undoing a link update never adopts the link’s own earlier score on an unrated read', async () => {
+  await importRows('A', unrated)
+  await importRows('B', first.replace(',4,a', ',3,b'))
+  await importRows('B', first.replace(',4,a', ',5,b'))
+  const before = await displayed()
+  expect(before.rating).toBe(5)
+  const plan = await previewImportUndo(before.links![0].ratingChanges![0].batchId)
+  expect(plan.items[0].details[0]).toContain('from 5 / 5 to unrated')
+  await plan.apply()
+  expect((await displayed()).rating ?? null).toBeNull()
+})

@@ -111,29 +111,35 @@ function reverseRead(read: Read, editions: Edition[], batchId: string) {
   }
 
   const remaining = evidence(read)
+  const current = (score?: number | null) => score != null && remaining.some(record =>
+    nativeScore(latestScore(record)) === score)
   // A score is still reported if a surviving source gave it, now or in an
-  // earlier revision. Only such a score may stand in for a dispute.
-  const reported = (score?: number | null) => score != null && remaining.some(record =>
+  // earlier revision.
+  const reported = (score?: number | null) => current(score) || remaining.some(record =>
     nativeScore(record) === score || record.ratingChanges?.some(revision => nativeScore(revision) === score))
-  // Attaching a link alone never sets a score, so removing one never adopts
-  // a score on a read that displays none.
-  const leaving = removed.length > 0 && oldScore != null
-  // A later disputed revision can keep a score that only an undone middle
-  // revision reported. The score displayed before that revision stands in,
-  // unless a surviving source still reports the displayed score.
-  const unsupported = !latestChanged && reversed.middleChanged && oldScore != null && !reported(oldScore)
-  const previousScore = unsupported ? reversed.middleScore : reversed.previousScore
-  if (!override && (primary || latestChanged || leaving || unsupported)) {
+  // Only the primary source and rating updates ever set a displayed score.
+  // Attaching a link never does, so a link's own score is never adopted.
+  const adopting = remaining.filter(record => record === read.csv || record.ratingChanges?.length)
+  const adoptable = (score: number | null) => score === null ||
+    adopting.some(record => nativeScore(latestScore(record)) === score)
+  // Unrated is supported while no adopting source gives a score.
+  const supported = (score: number | null) => score === null ?
+    !adopting.some(record => nativeScore(latestScore(record)) !== null) : current(score)
+  // The score displayed before the undone revision, if any.
+  const restored = latestChanged ? reversed.previousScore : reversed.middleChanged ? reversed.middleScore : undefined
+  if (!override && (primary || removed.length || latestChanged || reversed.middleChanged)) {
     const state = ratingState(read)
-    const fallback = read.csv ? nativeScore(latestScore(read.csv)) : null
-    // Conflicting sources can legitimately retain a score that neither
-    // currently reports. A revision remembers that displayed value, but it
-    // may have come from a source that has since been undone.
-    const remembered = previousScore === null || reported(previousScore) ? previousScore : undefined
-    const current = remembered !== undefined ? remembered : reported(oldScore) ? oldScore! : fallback
-    // A linked rating can be present but never adopted, e.g. on a manual read.
-    const unrated = previousScore === null && fallback === null && !state.preferred
-    read.rating = unrated ? null : resolveRating({ ...state, current, override: false }).score
+    const before = oldScore ?? null
+    const resolved = resolveRating({ ...state, current: before, override: false })
+    // A preferred source or an undisputed adoptable score decides. Otherwise
+    // keep a display a surviving source still supports, restore the score
+    // displayed before the undone revision if it is still reported, keep a
+    // score that was reported earlier, or fall back to the primary source.
+    read.rating = resolved.settled && (state.preferred || adoptable(resolved.score)) ? resolved.score
+      : supported(before) ? before
+      : restored === null || reported(restored) ? restored!
+      : before !== null && reported(before) ? before
+      : read.csv ? nativeScore(latestScore(read.csv)) : null
     read.ratingOverride = false
   }
   const action = primary ? 'Keep read from ' + (read.csv?.source ?? 'CSV') +

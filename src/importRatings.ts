@@ -45,7 +45,7 @@ export function resolveRating({ current, override, preferred, scores }: RatingSt
     return { score: current, reason: 'Conflicting ratings. Choose a preferred source in Reading history.' }
   }
   if (values.has(null)) return { score: current, reason: 'Only quarter stars out of 5 can set the rating.' }
-  if (!rated.length) return { score: null, reason: preferred ? 'The preferred source is now unrated.' : 'No source has a rating.' }
-  return { score: nativeScore(rated[0]), usedPreference: !!preferred,
+  if (!rated.length) return { score: null, settled: true, reason: preferred ? 'The preferred source is now unrated.' : 'No source has a rating.' }
+  return { score: nativeScore(rated[0]), settled: true, usedPreference: !!preferred,
     reason: preferred ? 'Using the preferred source.' : 'Using the imported rating.' }
 }
