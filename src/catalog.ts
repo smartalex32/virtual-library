@@ -3,6 +3,7 @@ import {
   type Attempt, type Edition, type ImportRecord, type Read, type ReadingAction, type ReadingHistory,
 } from './reading'
 import { importRead, separate, type Separation } from './reconcile'
+import { planUndo } from './undoImport'
 import { protectedRating, ratingState, resolveRating } from './importRatings'
 import { mapCsv, type Csv, type ReviewedRow, parseCsv, proposedRating, reviewCsv, type CsvMapping } from './csv'
 import { saveOmnibus, type OmnibusDraft } from './omnibus'
@@ -186,6 +187,45 @@ export type ImportReceipt = {
   added: number
   updated: number
   total: number
+  undo?: { revision: number; remaining: number }
+}
+
+export async function previewImportUndo(batchId: string) {
+  const preview = await transact('readonly', async (books, placements, _, history) => {
+    const receipt: ImportReceipt | undefined = await result(history.get(batchId))
+    if (!receipt || receipt.undo?.remaining === 0) throw new ReadingError('This import is no longer available to undo.')
+    const catalog: CatalogBook[] = await result(books.getAll())
+    const placed = new Set((await result(placements.getAllKeys())).map(String))
+    const { items, revision } = planUndo(catalog, placed, batchId)
+    return { receipt, items, revision }
+  })
+  return {
+    receipt: structuredClone(preview.receipt), items: preview.items,
+    apply() {
+      return transact('readwrite', async (books, placements, _, history) => {
+        const receipt: ImportReceipt = await result(history.get(batchId))
+        // A retry of this confirmation cannot undo newly resolved conflicts.
+        if (receipt.undo?.revision !== preview.receipt.undo?.revision) return snapshot(books, placements)
+        const catalog: CatalogBook[] = await result(books.getAll())
+        const keys = await result(books.getAllKeys())
+        const placed = new Set((await result(placements.getAllKeys())).map(String))
+        const { changes, revision, items } = planUndo(catalog, placed, batchId)
+        if (revision !== preview.revision) {
+          throw new ReadingError('Your catalog changed. Cancel and preview the undo again.')
+        }
+        if (!changes.size) throw new ReadingError('No changes are available to undo.')
+        const key = new Map(catalog.map((book, index) => [book.id, keys[index]]))
+        for (const [id, book] of changes) {
+          const index = key.get(id)!
+          if (book) await result(books.put(book, index))
+          else await result(books.delete(index))
+        }
+        receipt.undo = { revision: (receipt.undo?.revision ?? 0) + 1, remaining: items.length - changes.size }
+        await result(history.put(receipt))
+        return snapshot(books, placements)
+      })
+    },
+  }
 }
 
 type Ticket = { id: string; revision: number }
@@ -359,7 +399,8 @@ async function commitCsv(books: IDBObjectStore, placements: IDBObjectStore, hist
       const read = historyOf(book).reads.find(read => read.id === update.readId)!
       const source = evidence(read)[update.index]
       source.ratingChanges ??= []
-      source.ratingChanges.push({ batchId, line: row.line, rating: row.rating, scale: row.scale })
+      source.ratingChanges.push({ batchId, line: row.line, rating: row.rating, scale: row.scale,
+        previousScore: update.state.current })
       read.ratingOverride = update.state.override
       read.rating = proposedRating(row, current, choices).score
       changed.add(book)

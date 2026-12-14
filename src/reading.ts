@@ -1,5 +1,5 @@
 export const formats = ['Print', 'Ebook', 'Audiobook'] as const
-export type Edition = { id: string; format: typeof formats[number]; name: string }
+export type Edition = { id: string; imported?: boolean; format: typeof formats[number]; name: string }
 
 export function editionLabel(edition: Edition) {
   return edition.name ? edition.format + ' · ' + edition.name : edition.format
@@ -24,7 +24,7 @@ export type ImportRecord = {
   edition?: string
   rating?: string
   scale?: string
-  ratingChanges?: { batchId: string; line: number; rating?: string; scale?: string }[]
+  ratingChanges?: { batchId: string; line: number; rating?: string; scale?: string; previousScore?: number | null }[]
 }
 
 export function listState(record: Pick<ImportRecord, 'goodreads' | 'storygraph'>): Attempt['state'] | undefined {
@@ -115,6 +115,9 @@ export function validateImportRecord(source: ImportRecord) {
         [item.rating, item.scale].some(value => value !== undefined && (typeof value !== 'string' || !value.trim()))))) {
     throw new ReadingError('Invalid rating history.')
   }
+  for (const change of source.ratingChanges ?? []) {
+    if (change.previousScore != null) checkRating(change.previousScore)
+  }
   if (source.audible !== undefined) {
     const data = source.audible
     if (source.source !== 'Audible' || source.format !== 'Audiobook' || !/^[A-Z0-9]{10}$/.test(source.edition ?? '') ||
@@ -154,6 +157,7 @@ export function validateHistory(history: ReadingHistory) {
   for (const edition of history.editions) {
     const label = edition.format + ':' + edition.name
     if (typeof edition.id !== 'string' || !edition.id.trim() || ids.has(edition.id) ||
+        (edition.imported !== undefined && typeof edition.imported !== 'boolean') ||
         !formats.includes(edition.format) || typeof edition.name !== 'string' ||
         edition.name.trim() !== edition.name || labels.has(label)) {
       throw new ReadingError('Choose a distinct edition name or select an existing edition.')
