@@ -16,6 +16,14 @@ When a rating changes, compare the saved and incoming scores and check **Update 
 
 In **Reading history**, edit a read to choose its **Preferred source**. Changing the rating yourself protects it, including a choice of **Unrated**. Clear **Keep my rating on re-import** to follow imported scores again. Conflicts without a preference keep the displayed rating. Only quarter-star ratings out of five can set it automatically.
 
+### Audible library exports
+
+Choose **Import CSV** for a comma-separated [audible-cli library export](https://github.com/mkb79/audible-cli/blob/274539eba80a63ddccb79a9ec4f59b2fe911e232/src/audible_cli/cmds/cmd_library.py) (choose CSV instead of the default TSV) or the [Audible Library Extractor](https://joonaspaakko.gitbook.io/audible-library-extractor/gallery/csv-export) default CSV. Keep **ASIN**, **Title**, **Authors** and either **is_finished** or **Progress**. These two library formats are supported. Amazon account archives and listening event logs are outside this importer.
+
+**Select marked finished** selects new titles with an explicit True or Finished flag. Purchases and progress percentages alone stay unconfirmed. Choose **Unconfirmed**, search by title or author, then confirm the visible new titles you finished. Uncheck exceptions and review matches individually. Clear the search and choose **Selected** to check your whole batch before importing.
+
+The library keeps purchase dates separately and leaves completion dates unknown. The same ASIN identifies one library item across both files. To count a second listen, add a reread in **Reading history**. Ratings, descriptions and URLs stay out of the import.
+
 ### StoryGraph exports
 
 Choose **Import CSV** and select your StoryGraph library export. Check each reading status and date before saving. Each dated reread has its own checkbox. The single star rating on a row goes to the latest read. Earlier scores from prior imports stay intact. Books without an ISBN or format are still usable.

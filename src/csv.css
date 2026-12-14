@@ -94,3 +94,15 @@
 @media (min-width: 620px) and (max-height: 520px) {
   .csv .csv-row.provider:not(.match) .confirm-row { grid-row: 1; }
 }
+
+.csv .audible-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.csv .audible-filters input { min-height: 48px; }
+.csv .audible-status { color: var(--pine); font-weight: 600; }
+@media (max-width: 460px) {
+  .csv .audible-filters { grid-template-columns: 1fr; gap: 0; }
+}

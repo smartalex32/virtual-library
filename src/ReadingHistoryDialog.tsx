@@ -281,6 +281,8 @@ function SourceDetails({ record }: { record: ImportRecord }) {
     {record.recordId && <p>Record ID · <bdi>{record.recordId}</bdi></p>}
     <p><bdi>{record.title}</bdi> · <bdi>{record.author}</bdi></p>
     <p>{record.format ?? 'Unknown edition'}{!record.storygraph && record.edition && <> · <bdi>{record.edition}</bdi></>}</p>
+    {record.audible && <p>{record.audible.marked ? 'Marked finished in Audible' : 'You confirmed this finish'}
+      {record.audible.purchased && <> · Purchased <bdi>{record.audible.purchased}</bdi></>}</p>}
     {record.storygraph && <StoryGraphDetails data={record.storygraph} history />}
     {record.storygraph && record.storygraph.status !== 'read' ? null : record.goodreads ? <>
       <GoodreadsDetails data={record.goodreads} />
