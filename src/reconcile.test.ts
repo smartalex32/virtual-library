@@ -26,7 +26,8 @@ afterEach(() => vi.unstubAllGlobals())
 test('exact editions associate once across sources and retain independent evidence through a work split', async () => {
   const before = await openLibrary()
   const match = await preview('Tracker', other)
-  expect(match.rows[0].reason).toMatch(/Same edition and date/)
+  expect(match.rows[0].reason).toBe('Same edition and date. Link without adding a completion.')
+  expect(match.rows[0].choices?.[0].read?.matched).toBeUndefined()
   const results = await Promise.all([match.apply([2]), match.apply([2])])
   expect(results.map(r => r.added).sort()).toEqual([0, 1])
   const saved = await openLibrary()
@@ -133,7 +134,16 @@ test('a third source matches the retained edition and date together, without rep
   await match.apply([2], { 2: 0 })
   const exact = await preview('Third', second)
   expect(exact.rows[0].defaultChoice).toBe(0)
-  expect(exact.rows[0].choices?.[0].details).toContain('2024-03-07')
+  // Name the retained record that supports the match, apart from the displayed date.
+  expect(exact.rows[0].reason).toMatch(/Same edition and date as the Tracker record \(2024-03-07\)/)
+  expect(exact.rows[0].choices?.[0].read).toMatchObject({
+    finished: '2024-02-28', rating: '4.25 / 5',
+    matched: { name: 'Tracker', finished: '2024-03-07', edition: 'Print · Hardback' },
+    sources: [
+      { name: 'Notebook', finished: '2024-02-28', edition: 'Print · Paperback' },
+      { name: 'Tracker', finished: '2024-03-07', edition: 'Print · Hardback' },
+    ],
+  })
   const { library } = await exact.apply([2])
   const { reads } = historyOf(library.books[0])
   expect(reads).toHaveLength(1)

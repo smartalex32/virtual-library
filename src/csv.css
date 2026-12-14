@@ -54,3 +54,15 @@
   .csv .csv-row.match .match-options { grid-area: 1 / 2 / 7; margin-top: 0; align-self: start; }
   .csv .csv-row.match .confirm-row { grid-area: 7 / 2; max-width: none; }
 }
+.csv .nowrap { white-space: nowrap; }
+.csv .csv-row { overflow-wrap: anywhere; }
+.csv .saved-read + .saved-read { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.csv .saved-read > b { display: block; color: var(--pine); }
+.csv .saved-read dl { margin: 4px 0 0; display: grid; gap: 2px; }
+.csv .saved-read dl > div { display: flex; flex-wrap: wrap; column-gap: 10px; }
+.csv .saved-read dt { flex: none; width: 8.5em; color: var(--muted); }
+.csv .saved-read dd { flex: 1 1 11em; margin: 0; min-width: 0; color: #354d43; }
+.csv .saved-read .source-record { display: block; }
+.csv .saved-read .source-record + .source-record { margin-top: 2px; }
+.csv .match-options .matched-record { margin: 8px 0; padding: 8px 10px; border-radius: 6px; background: #fbf8ee; border-left: 3px solid var(--pine); }
+.csv .matched-record > b { display: block; color: var(--pine); }

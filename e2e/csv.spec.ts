@@ -97,3 +97,57 @@ test('review a mixed read, separate a work and re-import the same evidence on a 
   await expect(dialog).toContainText('Already imported')
   await expect(dialog.getByRole('checkbox')).toHaveCount(0)
 })
+
+for (const [width, height] of [[320, 568], [844, 390], [1440, 900]]) {
+test(`a retained source date that supports a match is labelled apart from the shown finish date at ${width}×${height}`, async ({ page }) => {
+  await page.setViewportSize({ width, height })
+  await page.goto('/')
+  const dialog = page.getByRole('dialog')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const title = 'Ein außerordentlich langer Titel über Leuchttürme Gezeiten und Wörterbücher'
+  const pocket = 'Pocket log kept on the night train between Rotterdam and Hamburg'
+  async function review(source: string, date: string) {
+    await button('Import CSV').click()
+    const chooser = page.waitForEvent('filechooser')
+    await button('Choose CSV').click()
+    await (await chooser).setFiles({ name: 'log.csv', mimeType: 'text/csv',
+      buffer: Buffer.from(`Title,Author,Finished,Format,Edition,Rating,Scale\n${title},Le Guin,${date},Print,Paperback,4.25,5`) })
+    await dialog.getByLabel('Source name').fill(source)
+    await button('Review rows').click()
+  }
+  async function apply(choice?: string) {
+    if (choice) await dialog.getByLabel('Save row 2 as').selectOption(choice)
+    await dialog.getByRole('checkbox').check()
+    await button('Import selected (1)').click()
+    await expect(dialog).toHaveCount(0)
+  }
+  await review('Notebook', '2000-02-29')
+  await apply()
+  await review(pocket, '2000-03-08')
+  await apply('0')
+  await review('Journal', '2000-03-08')
+  const reason = dialog.locator('.match-reason')
+  await expect(reason).toHaveText(`Same edition and date as the ${pocket} record (2000-03-08). Link without adding a completion.`)
+  const saved = dialog.getByRole('region', { name: 'Saved read 1' })
+  await expect(saved.getByRole('definition').first()).toHaveText('2000-02-29')
+  await expect(saved.getByRole('term').first()).toHaveText('Shown finish date')
+  const matched = saved.locator('.matched-record')
+  await expect(matched).toContainText(`Matching record ${pocket} · 2000-03-08 · Print · Paperback`)
+  await expect(matched).toContainText('Linking keeps the shown finish date, 2000-02-29.')
+  await expect(dialog.getByLabel('Save row 2 as')).toHaveValue('0')
+  // Dates and scores stay whole, and nothing scrolls sideways.
+  const pieces = dialog.locator('.nowrap')
+  expect(await pieces.count()).toBeGreaterThan(5)
+  const broken = await pieces.evaluateAll(els => els.flatMap(el => {
+    const lines = new Set([...el.getClientRects()].map(r => Math.round(r.top)))
+    return lines.size === 1 ? [] : [el.textContent + ' ' + JSON.stringify([...el.getClientRects()].map(r => [r.x, r.y, r.width, r.height]))]
+  }))
+  expect(broken).toEqual([])
+  expect(await dialog.evaluate(el => [el, el.querySelector('.csv-body')!].every(box => box.scrollWidth <= box.clientWidth))).toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  for (const [i, part] of [reason, matched].entries()) {
+    await part.evaluate(el => el.scrollIntoView({ block: 'start' }))
+    await page.screenshot({ path: test.info().outputPath(`retained-${width}-${i}.png`) })
+  }
+})
+}

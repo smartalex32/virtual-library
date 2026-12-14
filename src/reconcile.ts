@@ -31,9 +31,23 @@ function sameEdition(record: Candidate, edition: EditionDetails) {
   return record.format === edition.format && normalize(record.edition) === normalize(edition.name)
 }
 
+// A saved source record. The date and edition are its own, which may differ
+// from the read's displayed finish date and editions.
+export type SourceRecord = { name: string; finished: string | null; edition: string }
+
+export type SavedRead = {
+  finished: string | null
+  editions: string
+  rating: string | null
+  sources: SourceRecord[]
+  // The retained record that supports the match when its date differs from
+  // the displayed finish date.
+  matched?: SourceRecord
+}
+
 export type Choice = {
   label: string
-  details?: string
+  read?: SavedRead
   workId?: string
   readId?: string
   afterLine?: number
@@ -62,14 +76,22 @@ function compareRead(row: Candidate, read: Read, editions: Edition[]) {
   const records = evidence(read)
   const results = records.map(record => compare(row, finishDate(record), sourceEditions(record)))
   const base = editions.filter(e => !read.linkedEditionIds?.includes(e.id))
-  results.push(compare(row, read.finished, base))
+  const shown = compare(row, read.finished, base)
+  // Name the supporting record only if the displayed date didn't match.
+  const support = (kind: typeof shown) => shown === kind ? undefined : records[results.indexOf(kind)]
+  results.push(shown)
   if (results.includes('exact')) {
     const repeated = records.some(r => normalize(r.source ?? 'CSV') === normalize(row.source ?? 'CSV'))
-    return repeated ? 'same-source' : 'exact'
+    return { kind: repeated ? 'same-source' : 'exact', record: support('exact') }
   }
-  if (results.includes('near')) return 'near'
-  if (results.includes('mixed')) return 'mixed'
-  return results.every(kind => kind === 'reread') ? 'reread' : 'uncertain'
+  if (results.includes('near')) return { kind: 'near', record: support('near') }
+  if (results.includes('mixed')) return { kind: 'mixed' }
+  return { kind: results.every(kind => kind === 'reread') ? 'reread' : 'uncertain' }
+}
+
+function sourceRecord(record: Candidate): SourceRecord {
+  return { name: record.source ?? 'CSV', finished: finishDate(record),
+    edition: [record.format, record.edition].filter(Boolean).join(' · ') }
 }
 
 export function suggestInFile(row: Candidate, first: Candidate) {
@@ -94,25 +116,26 @@ export function suggest(row: Candidate, books: CompletedBook[]) {
     const prefix = books.length > 1 ? 'Book ' + (index + 1) + ' · ' : ''
     for (const [i, read] of history.reads.entries()) {
       const used = history.editions.filter(e => read.editionIds.includes(e.id))
-      const sources = evidence(read).map(record => {
-        const source = record.source ?? 'CSV'
-        const date = finishDate(record)
-        return date === read.finished ? source :
-          [source, date ?? 'Unknown date', record.format, record.edition].filter(Boolean).join(' · ')
-      }).join(', ')
       const label = prefix + 'Read ' + (i + 1)
-      const details = [read.finished ?? 'Unknown date',
-        used.map(editionLabel).join(' + ') || 'Unknown edition', sources,
-        read.rating != null ? read.rating + ' / 5' : 'Unrated'].filter(Boolean).join(' · ')
-      const choice = choices.push({ label, details, workId: book.id, readId: read.id }) - 1
-      matches.push({ choice, kind: compareRead(row, read, used) })
+      const { kind, record } = compareRead(row, read, used)
+      const saved: SavedRead = {
+        finished: read.finished, editions: used.map(editionLabel).join(' + '),
+        rating: read.rating != null ? read.rating + ' / 5' : null,
+        sources: evidence(read).map(sourceRecord),
+        ...record && { matched: sourceRecord(record) },
+      }
+      const choice = choices.push({ label, read: saved, workId: book.id, readId: read.id }) - 1
+      matches.push({ choice, kind, record })
     }
     choices.push({ label: prefix + 'Separate reread', workId: book.id })
   }
   choices.push({ label: 'Different work' })
   const exact = matches.filter(m => m.kind === 'exact')
   if (books.length === 1 && exact.length === 1 && !matches.some(m => m.kind === 'same-source')) {
-    return { choices, defaultChoice: exact[0].choice, reason: 'Same edition and date. Link without adding a completion.' }
+    const { record } = exact[0]
+    const reason = record ? 'Same edition and date as the ' + (record.source ?? 'CSV') + ' record (' + finishDate(record) + '). Link without adding a completion.'
+      : 'Same edition and date. Link without adding a completion.'
+    return { choices, defaultChoice: exact[0].choice, reason }
   }
   if (books.length === 1 && matches.every(m => m.kind === 'reread')) {
     return { choices, defaultChoice: choices.length - 2, reason: 'Dates are more than three days apart. Count a separate reread.' }

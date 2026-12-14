@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { previewCsv, type GuestLibrary } from './catalog'
 import { maxCsvBytes, parseCsv, type ReviewedRow } from './csv'
+import type { SavedRead, SourceRecord } from './reconcile'
 import { ReadingError } from './reading'
 import './history.css'
 import './csv.css'
@@ -196,16 +197,16 @@ function ReviewRow({ row, choice, choose, checked, toggle }: {
   return <div className={'csv-row ' + status}>
     <strong>Row {line} · {label}{row.source && <> · <bdi>{row.source}</bdi></>}</strong>
     <div><bdi>{title || '—'}</bdi> · <bdi>{author || '—'}</bdi></div>
-    <p>{finished?.trim() ? <>Finished · <bdi>{finished}</bdi></> : 'Unknown finish date'}</p>
+    <p>{finished?.trim() ? <>Finished · <bdi className="nowrap">{finished}</bdi></> : 'Unknown finish date'}</p>
     {row.recordId && <p>Record ID · <bdi>{row.recordId}</bdi></p>}
     {row.format && <p>{row.format}{row.edition && <> · <bdi>{row.edition}</bdi></>}</p>}
-    {row.rating && <p>Original rating · {row.rating} / {row.scale}</p>}
-    {reason && <p className="match-reason">{reason}</p>}
+    {row.rating && <p>Original rating · <span className="nowrap">{row.rating} / {row.scale}</span></p>}
+    {reason && <p className="match-reason"><KeepDates text={reason} /></p>}
     {choices && <div className="match-options">
-      {reads.length === 1 && <p><b>Saved read 1</b> · {reads[0].details}</p>}
+      {reads.length === 1 && <SavedReadSummary label="Saved read 1" read={reads[0].read!} />}
       {reads.length > 1 && <details>
         <summary>Compare saved reads ({reads.length})</summary>
-        {reads.map(item => <p key={item.label}><b>{item.label}</b> · {item.details}</p>)}
+        {reads.map(item => <SavedReadSummary key={item.label} label={item.label} read={item.read!} />)}
       </details>}
       <label>Save row {line} as
         <select value={choice ?? ''} onChange={e => choose(Number(e.target.value))}>
@@ -213,7 +214,7 @@ function ReviewRow({ row, choice, choose, checked, toggle }: {
           {choices.map(({ label, readId }, i) => <option key={i} value={i}>{readId ? 'Link to ' + label : label}</option>)}
         </select>
       </label>
-      {option?.readId && reads.length > 1 && <p>{option.details}</p>}
+      {option?.read && reads.length > 1 && <p>{option.label} shows <DateText date={option.read.finished} /></p>}
       {option?.linkToFirst && <p>Keep both records as one completion. Select row {option.afterLine} too.</p>}
       {option && !option.readId && !option.linkToFirst && <p>{option.workId || option.afterLine
         ? 'Add a completion to the same work.' : 'Add a new work and one completion.'}</p>}
@@ -225,4 +226,38 @@ function ReviewRow({ row, choice, choose, checked, toggle }: {
       I finished this book
     </label>}
   </div>
+}
+
+// Keep dates and scores whole on narrow screens.
+function KeepDates({ text }: { text: string }) {
+  return text.split(/(\d{4}-\d{2}-\d{2})/).map((part, i) =>
+    i % 2 ? <span key={i} className="nowrap">{part}</span> : part)
+}
+
+function DateText({ date }: { date: string | null }) {
+  return date ? <bdi className="nowrap">{date}</bdi> : <>Unknown date</>
+}
+
+function sourceText({ name, finished, edition }: SourceRecord) {
+  return <><bdi>{name}</bdi> · <DateText date={finished} />{edition && <> · <bdi>{edition}</bdi></>}</>
+}
+
+// The displayed finish date belongs to the read. A matching record keeps its
+// own date, which can differ, so label the two separately.
+function SavedReadSummary({ label, read }: { label: string; read: SavedRead }) {
+  const { finished, editions, rating, sources, matched } = read
+  return <section className="saved-read" aria-label={label}>
+    <b>{label}</b>
+    <dl>
+      <div><dt>Shown finish date</dt><dd><DateText date={finished} /></dd></div>
+      <div><dt>Edition</dt><dd><bdi>{editions || 'Unknown edition'}</bdi></dd></div>
+      <div><dt>Rating</dt><dd>{rating ? <span className="nowrap">{rating}</span> : 'Unrated'}</dd></div>
+      <div><dt>Source records</dt><dd>{sources.map((source, i) =>
+        <span key={i} className="source-record">{sourceText(source)}</span>)}</dd></div>
+    </dl>
+    {matched && <p className="matched-record">
+      <b>Matching record</b> {sourceText(matched)}
+      {matched.finished !== finished && <><br />Linking keeps the shown finish date, <DateText date={finished} />.</>}
+    </p>}
+  </section>
 }
