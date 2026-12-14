@@ -1,3 +1,4 @@
+import { historyOf, ReadingError, validateHistory, type Edition, type Read, type ReadingHistory } from './reading'
 import { encodeCatalog, verifyCatalog } from './backup'
 import {
   isShelved, PlacementConflict, planPlacement, previewDesk, previewMove, shelfRow,
@@ -11,6 +12,7 @@ export type CompletedBook = {
   completed: true
   completionDate: null
   edition: null
+  readingHistory?: ReadingHistory
   isbn: null
   cover: null
 }
@@ -128,6 +130,36 @@ export async function addCompletedBook(input: BookInput) {
   const book = completedBook(input)
   await transact('readwrite', store => result(store.add(book)))
   return book
+}
+
+export function saveRead(bookId: string, previous: Read | null, details: Omit<Read, 'id'>, additions: Edition[]): Promise<GuestLibrary> {
+  return transact('readwrite', async (books, placements) => {
+    // Keep the insertion key and check the edited read under the write lock.
+    const [catalog, keys, arrangement] = await Promise.all([
+      result(books.getAll()), result(books.getAllKeys()), result(placements.getAll()),
+    ])
+    const index = catalog.findIndex(book => book.id === bookId)
+    const book: CompletedBook = catalog[index]
+    if (!book) throw new ReadingError('This book is unavailable. Reload your library.')
+    const history = historyOf(book)
+    const { started, finished, editionIds } = details
+    if (previous) {
+      const saved = history.reads.find(read => read.id === previous.id)
+      if (!saved || saved.started !== previous.started || saved.finished !== previous.finished ||
+          saved.editionIds.length !== previous.editionIds.length ||
+          saved.editionIds.some((id, i) => id !== previous.editionIds[i])) {
+        throw new ReadingError('This read changed in another tab. Reload to see the latest dates and editions.')
+      }
+      Object.assign(saved, { started, finished, editionIds })
+    } else {
+      history.reads.push({ started, finished, editionIds, id: crypto.randomUUID() })
+    }
+    history.editions.push(...additions)
+    validateHistory(history)
+    book.readingHistory = history
+    await result(books.put(book, keys[index]))
+    return { books: catalog.reverse(), placements: arrangement }
+  })
 }
 
 export async function exportCatalog(unsaved?: BookInput) {

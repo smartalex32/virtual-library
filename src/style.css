@@ -44,7 +44,7 @@ p { color: var(--muted); }
 .backup h2 { padding-right: 32px; }
 .backup h3 { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 20px; }
 .backup p, .backup [aria-live]:not(:empty) { margin-top: 10px; }
-.backup button, form button[type=button] { margin-top: 16px; }
+.backup button, .layout > form button[type=button] { margin-top: 16px; }
 .backup .close-backup {
   position: absolute;
   top: 10px;
@@ -90,7 +90,7 @@ p { color: var(--muted); }
 }
 .empty { text-align: center; padding: 38px 0; }
 .empty p { max-width: 32ch; margin: 8px auto; }
-form {
+.layout > form {
   position: relative;
   background: #fffef9;
   border: 1px solid var(--line);
@@ -98,7 +98,7 @@ form {
   border-radius: 14px;
   box-shadow: 0 5px 16px #57473108, 0 2px 2px #57473105;
 }
-form::before {
+.layout > form::before {
   content: '';
   position: absolute;
   right: 32px;
@@ -108,7 +108,7 @@ form::before {
   background: #b95836;
   clip-path: polygon(0 0,100% 0,100% 100%,50% 81%,0 100%);
 }
-form h2 { margin-bottom: 24px; }
+.layout > form h2 { margin-bottom: 24px; }
 label { display: block; font-weight: 600; font-size: 15px; margin-block: 18px 7px; }
 input, button { font: inherit; }
 input:not([type]) {
@@ -137,7 +137,7 @@ button:hover { background: #0b3e31; }
 button:disabled { opacity: .75; cursor: progress; }
 [role=alert] { color: #9b3318; }
 [role=status] { color: var(--pine); }
-form div:not(:empty) { margin-top: 16px; font-size: 15px; overflow-wrap: anywhere; }
+.layout > form div:not(:empty) { margin-top: 16px; font-size: 15px; overflow-wrap: anywhere; }
 ul { padding: 0; }
 li { gap: 18px; padding-block: 22px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 li::before {

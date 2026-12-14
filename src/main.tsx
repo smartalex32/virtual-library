@@ -7,6 +7,7 @@ import { addCompletedBook, openLibrary, searchCompletedBooks, type BookInput, ty
 import { CatalogBackup, ExportButton } from './CatalogBackup'
 import { Demonstration } from './Demonstration'
 import { CatalogInspection } from './ShelfFocus'
+import { ReadingHistoryDialog } from './ReadingHistoryDialog'
 import { ReadingNook } from './ReadingNook'
 import type { Carrying } from './Carry'
 import { isShelved, locationName, shelves } from './nook'
@@ -72,7 +73,8 @@ function BookForm({ onAdded }: { onAdded: (book: CompletedBook) => void }) {
   )
 }
 
-function Collection({ library, onSelect, onCarry }: {
+function Collection({ library, onSelect, onCarry, onSaved }: {
+  onSaved: (library: GuestLibrary) => void
   onCarry: (book: CompletedBook) => void
   library: GuestLibrary
   onSelect: (book: CompletedBook, button: HTMLButtonElement) => void
@@ -80,6 +82,8 @@ function Collection({ library, onSelect, onCarry }: {
   const { books, placements } = library
   const [query, setQuery] = useState('')
   const [inspecting, inspect] = useState<CompletedBook>()
+  const [historyId, setHistoryId] = useState<string>()
+  const historyBook = books.find(book => book.id === historyId)
   const search = useRef<HTMLInputElement>(null)
   const results = searchCompletedBooks(books, query)
   const full = placements.filter(isShelved).length === shelves.flat().length
@@ -131,6 +135,8 @@ function Collection({ library, onSelect, onCarry }: {
                   <div className="book-actions">
                     <button aria-label={`Inspect ${book.title} by ${book.author} · ${location}`}
                       onClick={() => inspect(book)}>Inspect</button>
+                    <button className="secondary" aria-haspopup="dialog" aria-label={`Reading history · ${book.title}`}
+                      onClick={() => setHistoryId(book.id)}>Reading history</button>
                     {!copy && full ? <span>Bookcase full</span> :
                       <button className="secondary" aria-label={`${copy ? 'Move' : 'Place on shelf'} · ${book.title}`}
                         onClick={event => onSelect(book, event.currentTarget)}>{copy ? 'Move' : 'Place on shelf'}</button>}
@@ -139,6 +145,8 @@ function Collection({ library, onSelect, onCarry }: {
               )
             })}
           </ul>
+          {historyBook && <ReadingHistoryDialog book={historyBook} onSaved={onSaved}
+            exit={() => setHistoryId(undefined)} />}
           {inspecting && <CatalogInspection book={inspecting}
             onCarry={() => { inspect(undefined); onCarry(inspecting) }}
             copy={placements.find(p => p.bookId === inspecting.id)} exit={() => inspect(undefined)} />}
@@ -206,7 +214,7 @@ function Library() {
                 <BookForm onAdded={book => setLibrary(current => ({
                   ...current!, books: [book, ...current!.books],
                 }))} />
-                <Collection library={library} onCarry={book => carry({ book, inExplore: false })} onSelect={(book, button) => {
+                <Collection library={library} onSaved={setLibrary} onCarry={book => carry({ book, inExplore: false })} onSelect={(book, button) => {
                   trigger.current = button
                   setSelected(book)
                 }} />
