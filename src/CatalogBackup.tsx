@@ -56,7 +56,7 @@ export function CatalogBackup({ empty, onRestored }: {
     try {
       const text = await file.text()
       const library = await verifyCatalog(text)
-      setPreview({ file: text, count: library.books.length, displayed: library.placements.length })
+      setPreview({ file: text, count: library.books.length + (library.unfinished?.length ?? 0), displayed: library.placements.length })
     } catch {
       setError('This file is damaged or unsupported. Choose a Virtual Library JSON export.')
     } finally {
@@ -98,7 +98,7 @@ export function CatalogBackup({ empty, onRestored }: {
       </button>
       <h2 id="backup-title">Export &amp; restore</h2>
       <div>
-        <p>Download your saved books and their positions as a JSON file. Keep it somewhere private.</p>
+        <p>Download your saved books, reading progress and positions as a JSON file. Keep it somewhere private.</p>
         <ExportButton />
       </div>
       <div>

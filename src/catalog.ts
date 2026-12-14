@@ -1,34 +1,42 @@
-import { historyOf, ReadingError, validateHistory, type Edition, type Read, type ReadingHistory } from './reading'
+import {
+  historyOf, ReadingError, updateAttempts, validateAttempts, validateHistory,
+  type Attempt, type Edition, type Read, type ReadingAction, type ReadingHistory,
+} from './reading'
 import { encodeCatalog, verifyCatalog } from './backup'
 import {
   isShelved, PlacementConflict, planPlacement, previewDesk, previewMove, shelfRow,
   type Destination, type DisplayPlacement, type Position,
 } from './nook'
 
-export type CompletedBook = {
+type Work = {
   id: string
   title: string
   author: string
-  completed: true
+  attempts?: Attempt[]
   completionDate: null
   edition: null
-  readingHistory?: ReadingHistory
   isbn: null
   cover: null
 }
 
+export type CompletedBook = Work & { completed: true; readingHistory?: ReadingHistory }
+export type UnfinishedBook = Work & { completed: false; attempts: Attempt[]; readingHistory?: never }
+export type CatalogBook = CompletedBook | UnfinishedBook
+
+// Keep the original store and insertion keys. Version 3 also prevents old
+// clients that assume every record is completed from opening the new catalog.
 const storeName = 'completed-books'
 const placementStore = 'nook-placements'
 
 function openCatalog(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('virtual-library-guest', 2)
+    const request = indexedDB.open('virtual-library-guest', 3)
     request.onupgradeneeded = event => {
       if (event.oldVersion < 1) {
         // The generated key records insertion order independently of reading dates.
         request.result.createObjectStore(storeName, { autoIncrement: true })
       }
-      request.result.createObjectStore(placementStore, { keyPath: 'bookId' })
+      if (event.oldVersion < 2) request.result.createObjectStore(placementStore, { keyPath: 'bookId' })
     }
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
@@ -73,16 +81,25 @@ async function transact<T>(
 }
 
 export function listCompletedBooks(): Promise<CompletedBook[]> {
-  return transact('readonly', async books => (await result(books.getAll())).reverse())
+  return openLibrary().then(library => library.books)
 }
 
-export type GuestLibrary = { books: CompletedBook[]; placements: DisplayPlacement[] }
+export type GuestLibrary = { books: CompletedBook[]; unfinished?: UnfinishedBook[]; placements: DisplayPlacement[] }
+
+function partition(catalog: CatalogBook[], placements: DisplayPlacement[]): GuestLibrary {
+  const library: GuestLibrary = { books: [], placements }
+  for (const book of catalog.reverse()) {
+    if (book.completed) library.books.push(book)
+    else (library.unfinished ??= []).push(book)
+  }
+  return library
+}
 
 async function snapshot(books: IDBObjectStore, placements: IDBObjectStore): Promise<GuestLibrary> {
   const [catalog, arrangement] = await Promise.all([
     result(books.getAll()), result(placements.getAll()),
   ])
-  return { books: catalog.reverse(), placements: arrangement }
+  return partition(catalog, arrangement)
 }
 
 export function openLibrary() {
@@ -107,23 +124,40 @@ export function placeBook(bookId: string, position: Position) {
 
 export type BookInput = { title: string; author: string; completed: boolean }
 
-function completedBook(input: BookInput): CompletedBook {
+function newWork(input: Pick<BookInput, 'title' | 'author'>): Work {
   const title = input.title.trim()
   const author = input.author.trim()
-  if (!title || !author || input.completed !== true) {
-    throw new Error('Enter a title and author and confirm you finished the book.')
+  if (!title || !author) {
+    throw new Error('Enter a title and author.')
   }
 
   return {
     id: crypto.randomUUID(),
     title,
     author,
-    completed: true,
     completionDate: null,
     edition: null,
     isbn: null,
     cover: null,
   }
+}
+
+function completedBook(input: BookInput): CompletedBook {
+  if (input.completed !== true) throw new Error('Confirm you finished the book.')
+  return { ...newWork(input), completed: true }
+}
+
+function plannedBook(input: Pick<BookInput, 'title' | 'author'>): UnfinishedBook {
+  return {
+    ...newWork(input), completed: false,
+    attempts: [{ id: crypto.randomUUID(), state: 'planned', percent: 0 }],
+  }
+}
+
+export async function planBook(input: Pick<BookInput, 'title' | 'author'>) {
+  const book = plannedBook(input)
+  await transact('readwrite', store => result(store.add(book)))
+  return book
 }
 
 export async function addCompletedBook(input: BookInput) {
@@ -132,15 +166,44 @@ export async function addCompletedBook(input: BookInput) {
   return book
 }
 
-export function saveRead(bookId: string, previous: Read | null, details: Omit<Read, 'id'>, additions: Edition[]): Promise<GuestLibrary> {
+function editBook(bookId: string, edit: (book: CatalogBook) => CatalogBook) {
   return transact('readwrite', async (books, placements) => {
-    // Keep the insertion key and check the edited read under the write lock.
+    // Keep the insertion key and check the edited record under the write lock.
     const [catalog, keys, arrangement] = await Promise.all([
       result(books.getAll()), result(books.getAllKeys()), result(placements.getAll()),
     ])
     const index = catalog.findIndex(book => book.id === bookId)
-    const book: CompletedBook = catalog[index]
-    if (!book) throw new ReadingError('This book is unavailable. Reload your library.')
+    if (index < 0) throw new ReadingError('This book is unavailable. Reload your library.')
+    const book = edit(catalog[index])
+    if (book.readingHistory) validateHistory(book.readingHistory)
+    validateAttempts(book.attempts ?? [], book.completed, book.completed ? historyOf(book).reads : [])
+    catalog[index] = book
+    await result(books.put(book, keys[index]))
+    return partition(catalog, arrangement)
+  })
+}
+
+export function trackReading(previous: CatalogBook, action: ReadingAction) {
+  return editBook(previous.id, book => {
+    const attempts = book.attempts ?? []
+    const last = attempts.at(-1)
+    const seen = previous.attempts?.at(-1)
+    if (book.completed !== previous.completed || last?.id !== seen?.id || last?.state !== seen?.state ||
+        last?.percent !== seen?.percent ||
+        (book.completed && previous.completed && historyOf(book).reads.length !== historyOf(previous).reads.length)) {
+      throw new ReadingError('Reading changed in another tab. Reload to see the latest progress.')
+    }
+    const finished = updateAttempts(attempts, action)
+    if (!finished) return { ...book, attempts }
+    const readingHistory = book.completed ? historyOf(book) : { editions: [], reads: [] }
+    readingHistory.reads.push({ id: finished.id, editionIds: [], started: null, finished: null })
+    return { ...book, completed: true, readingHistory, attempts }
+  })
+}
+
+export function saveRead(bookId: string, previous: Read | null, details: Omit<Read, 'id'>, additions: Edition[]): Promise<GuestLibrary> {
+  return editBook(bookId, book => {
+    if (!book.completed) throw new ReadingError('Confirm your first completion before editing reads.')
     const history = historyOf(book)
     const { started, finished, editionIds } = details
     if (previous) {
@@ -155,16 +218,14 @@ export function saveRead(bookId: string, previous: Read | null, details: Omit<Re
       history.reads.push({ started, finished, editionIds, id: crypto.randomUUID() })
     }
     history.editions.push(...additions)
-    validateHistory(history)
-    book.readingHistory = history
-    await result(books.put(book, keys[index]))
-    return { books: catalog.reverse(), placements: arrangement }
+    return { ...book, readingHistory: history }
   })
 }
 
 export async function exportCatalog(unsaved?: BookInput) {
   const library = await openLibrary()
-  if (unsaved) library.books.unshift(completedBook(unsaved))
+  if (unsaved?.completed) library.books.unshift(completedBook(unsaved))
+  else if (unsaved) (library.unfinished ??= []).unshift(plannedBook(unsaved))
   return encodeCatalog(library)
 }
 
@@ -178,6 +239,7 @@ export async function restoreCatalog(file: string) {
       throw new CatalogOccupied('Restore in an empty guest library to protect your current books.')
     }
     for (const book of library.books.reverse()) await result(books.add(book))
+    for (const book of library.unfinished?.reverse() ?? []) await result(books.add(book))
     for (const copy of library.placements) await result(placements.add(copy))
     return snapshot(books, placements)
   })

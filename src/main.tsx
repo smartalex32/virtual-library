@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowLeft, Compass, BookOpen, BookPlus, Check, HardDrive, Search, UserRound, X } from 'lucide-react'
 import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/lora'
-import { addCompletedBook, openLibrary, searchCompletedBooks, type BookInput, type CompletedBook, type GuestLibrary } from './catalog'
+import { addCompletedBook, openLibrary, planBook, searchCompletedBooks, type BookInput, type CatalogBook, type CompletedBook, type GuestLibrary } from './catalog'
 import { CatalogBackup, ExportButton } from './CatalogBackup'
 import { Demonstration } from './Demonstration'
 import { CatalogInspection } from './ShelfFocus'
@@ -13,34 +13,34 @@ import type { Carrying } from './Carry'
 import { isShelved, locationName, shelves } from './nook'
 import './style.css'
 
-function BookForm({ onAdded }: { onAdded: (book: CompletedBook) => void }) {
+function BookForm({ onAdded }: { onAdded: (book: CatalogBook) => void }) {
   const [saving, setSaving] = useState(false)
   const [unsaved, setUnsaved] = useState<BookInput>()
   const [notice, setNotice] = useState('')
   const titleInput = useRef<HTMLInputElement>(null)
+  const authorInput = useRef<HTMLInputElement>(null)
 
   function clearFeedback() {
     setUnsaved(undefined)
     setNotice('')
   }
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+  async function save(form: HTMLFormElement, planning: boolean) {
     if (saving) return
-    const form = event.currentTarget
+    if (planning && (!titleInput.current?.reportValidity() || !authorInput.current?.reportValidity())) return
     const data = new FormData(form)
     clearFeedback()
     setSaving(true)
     const input = {
       title: String(data.get('title')),
       author: String(data.get('author')),
-      completed: data.has('completed'),
+      completed: !planning && data.has('completed'),
     }
     try {
-      const book = await addCompletedBook(input)
+      const book = planning ? await planBook(input) : await addCompletedBook(input)
       onAdded(book)
       form.reset()
-      setNotice('Added “' + book.title + '” to your library.')
+      setNotice('Added “' + book.title + (planning ? '” to your reading list.' : '” to your library.'))
       titleInput.current?.focus()
     } catch {
       setUnsaved(input)
@@ -50,12 +50,12 @@ function BookForm({ onAdded }: { onAdded: (book: CompletedBook) => void }) {
   }
 
   return (
-    <form onSubmit={save} onInput={clearFeedback} aria-labelledby="form-title">
+    <form onSubmit={event => { event.preventDefault(); void save(event.currentTarget, false) }} onInput={clearFeedback} aria-labelledby="form-title">
       <h2 id="form-title">Add a book</h2>
       <label htmlFor="title">Book title</label>
       <input id="title" name="title" ref={titleInput} required pattern=".*\S.*" readOnly={saving} />
       <label htmlFor="author">Author</label>
-      <input id="author" name="author" required pattern=".*\S.*" readOnly={saving} />
+      <input id="author" name="author" ref={authorInput} required pattern=".*\S.*" readOnly={saving} />
       <label className="confirmation">
         <input type="checkbox" name="completed" required disabled={saving} />
         I finished this book
@@ -64,6 +64,8 @@ function BookForm({ onAdded }: { onAdded: (book: CompletedBook) => void }) {
         <BookPlus size={19} aria-hidden="true" />
         {saving ? 'Saving…' : 'Add to library'}
       </button>
+      <button className="secondary plan" type="button" disabled={saving}
+        onClick={event => void save(event.currentTarget.form!, true)}>Plan to read</button>
       <div role="alert">{unsaved && <>
         Book not saved. Free up space and retry, or export your catalog with “<bdi>{unsaved.title}</bdi>” before leaving.
       </>}</div>
@@ -79,16 +81,36 @@ function Collection({ library, onSelect, onCarry, onSaved }: {
   library: GuestLibrary
   onSelect: (book: CompletedBook, button: HTMLButtonElement) => void
 }) {
-  const { books, placements } = library
+  const { books, placements, unfinished = [] } = library
   const [query, setQuery] = useState('')
   const [inspecting, inspect] = useState<CompletedBook>()
   const [historyId, setHistoryId] = useState<string>()
-  const historyBook = books.find(book => book.id === historyId)
+  const historyBook = books.find(book => book.id === historyId) ?? unfinished.find(book => book.id === historyId)
+  const historyTrigger = useRef<HTMLButtonElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const results = searchCompletedBooks(books, query)
   const full = placements.filter(isShelved).length === shelves.flat().length
   return (
-    <section aria-labelledby="collection-title">
+    <div className="collection">
+      {unfinished.length > 0 && <section aria-labelledby="reading-list">
+        <h2 id="reading-list">Reading list <span className="count">{unfinished.length}</span></h2>
+        <ul>{unfinished.map(book => {
+          const last = book.attempts.at(-1)!
+          return <li key={book.id} data-binding={parseInt(book.id[0], 16) % 3}>
+            <div>
+              <h3><bdi>{book.title}</bdi></h3>
+              <p><bdi>{book.author}</bdi></p>
+              <strong className="reading-state">{last.state === 'planned' ? 'Planned' :
+                (last.state === 'reading' ? 'Reading' : 'Abandoned') + ' · ' + last.percent + '%'}</strong>
+            </div>
+            <div className="book-actions">
+              <button aria-haspopup="dialog" aria-label={`Track reading · ${book.title}`}
+                onClick={() => setHistoryId(book.id)}>Track reading</button>
+            </div>
+          </li>
+        })}</ul>
+      </section>}
+      <section aria-labelledby="collection-title">
       <h2 id="collection-title">Completed books <span className="count">{books.length}</span></h2>
       {books.length === 0 ? (
         <div className="empty">
@@ -131,11 +153,13 @@ function Collection({ library, onSelect, onCarry, onSaved }: {
                     <h3><bdi>{book.title}</bdi></h3>
                     <p><bdi>{book.author}</bdi></p>
                     <span className="completed"><Check size={16} aria-hidden /> Finished · {location}</span>
+                    {book.attempts?.at(-1)?.state === 'reading' &&
+                      <strong className="reading-state">Rereading · {book.attempts.at(-1)!.percent}%</strong>}
                   </div>
                   <div className="book-actions">
                     <button aria-label={`Inspect ${book.title} by ${book.author} · ${location}`}
                       onClick={() => inspect(book)}>Inspect</button>
-                    <button className="secondary" aria-haspopup="dialog" aria-label={`Reading history · ${book.title}`}
+                    <button ref={historyId === book.id ? historyTrigger : undefined} className="secondary" aria-haspopup="dialog" aria-label={`Reading history · ${book.title}`}
                       onClick={() => setHistoryId(book.id)}>Reading history</button>
                     {!copy && full ? <span>Bookcase full</span> :
                       <button className="secondary" aria-label={`${copy ? 'Move' : 'Place on shelf'} · ${book.title}`}
@@ -145,14 +169,21 @@ function Collection({ library, onSelect, onCarry, onSaved }: {
               )
             })}
           </ul>
-          {historyBook && <ReadingHistoryDialog book={historyBook} onSaved={onSaved}
-            exit={() => setHistoryId(undefined)} />}
           {inspecting && <CatalogInspection book={inspecting}
             onCarry={() => { inspect(undefined); onCarry(inspecting) }}
             copy={placements.find(p => p.bookId === inspecting.id)} exit={() => inspect(undefined)} />}
         </>
       )}
-    </section>
+      </section>
+      {historyBook && <ReadingHistoryDialog book={historyBook} onSaved={saved => {
+        if (!historyBook.completed && saved.books.some(b => b.id === historyId)) setQuery('')
+        onSaved(saved)
+      }} exit={() => {
+        const trigger = historyTrigger.current
+        setHistoryId(undefined)
+        if (trigger) requestAnimationFrame(() => trigger.focus())
+      }} />}
+    </div>
   )
 }
 
@@ -168,7 +199,7 @@ function Library() {
     openLibrary().then(setLibrary, () => setUnavailable(true))
   }, [])
 
-  const exitLabel = !library ? 'Back to my library' : library.books.length ? 'Resume my library' : 'Start my library'
+  const exitLabel = !library ? 'Back to my library' : (library.books.length || library.unfinished?.length) ? 'Resume my library' : 'Start my library'
 
   return (
     <>
@@ -192,7 +223,7 @@ function Library() {
             <p><HardDrive size={18} aria-hidden="true" />
               Saved only in this browser. Clearing site data will erase your library.</p>
             {library && !selected && !carrying &&
-              <CatalogBackup empty={!library.books.length} onRestored={setLibrary} />}
+              <CatalogBackup empty={!library.books.length && !library.unfinished?.length} onRestored={setLibrary} />}
           </div>
           {unavailable ? (
             <div role="alert">
@@ -212,7 +243,9 @@ function Library() {
                 }} />
               <div className="layout" inert={!!selected || !!carrying}>
                 <BookForm onAdded={book => setLibrary(current => ({
-                  ...current!, books: [book, ...current!.books],
+                  ...current!, ...(book.completed
+                    ? { books: [book, ...current!.books] }
+                    : { unfinished: [book, ...(current!.unfinished ?? [])] }),
                 }))} />
                 <Collection library={library} onSaved={setLibrary} onCarry={book => carry({ book, inExplore: false })} onSelect={(book, button) => {
                   trigger.current = button

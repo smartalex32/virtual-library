@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Plus, X } from 'lucide-react'
-import { saveRead, type CompletedBook, type GuestLibrary } from './catalog'
-import { formats, historyOf, ReadingError, type Edition, type Read } from './reading'
+import { saveRead, trackReading, type CatalogBook, type CompletedBook, type GuestLibrary } from './catalog'
+import { formats, historyOf, ReadingError, type Edition, type Read, type ReadingAction } from './reading'
 import './history.css'
 
 function editionLabel(edition: Edition) {
@@ -13,13 +13,17 @@ function dateLabel(value: string | null) {
 }
 
 export function ReadingHistoryDialog({ book, onSaved, exit }: {
-  book: CompletedBook
+  book: CatalogBook
   onSaved: (library: GuestLibrary) => void
   exit: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
-  const { editions, reads } = historyOf(book)
+  const { editions, reads } = book.completed ? historyOf(book) : { editions: [], reads: [] }
+  const last = book.attempts?.at(-1)
+  const [error, setError] = useState('')
+  const [confirm, setConfirm] = useState<'finish' | 'abandon'>()
+  const [progress, setProgress] = useState(String(last?.percent ?? 0))
   const [editing, edit] = useState<number>()
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
@@ -33,10 +37,46 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
   useLayoutEffect(() => {
     heading.current?.focus({ preventScroll: true })
     dialog.current!.scrollTop = 0
-  }, [editing])
+  }, [editing, confirm, book])
+
+  useLayoutEffect(() => {
+    if (error) dialog.current!.scrollTop = 0
+  }, [error])
+
+  // An independent history edit can bring in fresh progress from another tab.
+  useLayoutEffect(() => {
+    setProgress(String(last?.percent ?? 0))
+  }, [last?.id, last?.percent])
+
+  async function track(action: ReadingAction) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const saved = await trackReading(book, action)
+      onSaved(saved)
+      setConfirm(undefined)
+      if (action.type === 'progress') setProgress(String(action.percent))
+      setNotice({
+        start: 'Reading started.', progress: 'Progress saved.', abandon: 'Saved as abandoned.',
+        finish: book.completed ? 'Reread finished.' : 'Finished. You can now place this book on a shelf.',
+      }[action.type])
+    } catch (cause) {
+      setError(cause instanceof ReadingError ? cause.message : 'Change not saved. Free up space and try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function cancelConfirmation() {
+    setConfirm(undefined)
+    setError('')
+  }
 
   function openEditor(index: number) {
     setNotice('')
+    setError('')
     edit(index)
   }
 
@@ -44,16 +84,58 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
     onCancel={event => {
       event.preventDefault()
       if (busy) return
-      if (editing !== undefined) edit(undefined)
+      if (confirm) cancelConfirmation()
+      else if (editing !== undefined) edit(undefined)
       else exit()
     }}>
     <button className="dismiss" aria-label="Close reading history" disabled={busy} onClick={exit}><X size={20} /></button>
     <h2 id="history-heading" tabIndex={-1} ref={heading}>
-      {editing === undefined ? 'Reading history' : editing === reads.length ? 'Add a reread' : 'Edit read ' + (editing + 1)}
+      {confirm === 'finish' ? 'Finished this book?' : confirm === 'abandon' ? 'Abandon this read?' :
+        editing === undefined ? (book.completed ? 'Reading history' : 'Track reading') : editing === reads.length ? 'Add a reread' : 'Edit read ' + (editing + 1)}
     </h2>
     <p className="work"><bdi>{book.title}</bdi> · <bdi>{book.author}</bdi></p>
-    {editing === undefined ? <>
+    {error && <p role="alert">{error}</p>}
+    {confirm ? <>
+      <p>{confirm === 'finish'
+        ? 'This will add one completed read to your history.'
+        : `Your history will show that you stopped at ${Number(progress)}%. You can start again later.`}</p>
+      <div className="history-actions">
+        <button className="secondary" disabled={busy} onClick={cancelConfirmation}>Cancel</button>
+        <button disabled={busy} onClick={() => track({ type: confirm, percent: Number(progress) })}>
+          {confirm === 'finish' ? 'Confirm completion' : 'Confirm abandonment'}
+        </button>
+      </div>
+    </> : editing === undefined || !book.completed ? <>
       <div role="status">{notice}</div>
+      {last?.state === 'reading' ? <form className="tracking" onSubmit={event => {
+        event.preventDefault()
+        const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value')
+        if (action === 'finish' || action === 'abandon') {
+          setError('')
+          setConfirm(action)
+        } else void track({ type: 'progress', percent: Number(progress) })
+      }}>
+        <h3>{book.completed ? 'Rereading' : 'Reading'} · {last.percent}%</h3>
+        <progress aria-label="Saved progress" max={100} value={last.percent} />
+        <label htmlFor="progress">Progress (%)</label>
+        <div className="progress-input">
+          <input id="progress" type="number" inputMode="numeric" min="0" max="100" required
+            value={progress} disabled={busy} onChange={event => { setProgress(event.target.value); setNotice(''); setError('') }} />
+          <button disabled={busy}>Save progress</button>
+        </div>
+        <p>Even at 100%, you choose when to mark it finished.</p>
+        <div className="history-actions">
+          <button className="secondary" value="abandon" disabled={busy}>Abandon</button>
+          <button value="finish" disabled={busy}>Mark finished</button>
+        </div>
+      </form> : <>
+        {last?.state === 'planned' && <p className="planned">Planned · Only finished books can go on a shelf.</p>}
+        <button className="start-reading" disabled={busy} onClick={() => track({ type: 'start' })}>
+          {book.completed ? 'Start a reread' : last?.state === 'planned' ? 'Start reading' : 'Start again'}
+        </button>
+      </>}
+      {book.attempts?.map(attempt => attempt.state === 'abandoned' &&
+        <p key={attempt.id} className="abandoned">Abandoned at {attempt.percent}%</p>)}
       {reads.map((read, i) => <article key={read.id}>
         <div>
           <h3>Read {i + 1}</h3>
@@ -61,9 +143,12 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
           <p>Started · {dateLabel(read.started)}</p>
           <p>Finished · {dateLabel(read.finished)}</p>
         </div>
-        <button className="secondary" aria-label={'Edit read ' + (i + 1)} onClick={() => openEditor(i)}>Edit</button>
+        <button className="secondary" disabled={busy} aria-label={'Edit read ' + (i + 1)} onClick={() => openEditor(i)}>Edit</button>
       </article>)}
-      <button onClick={() => openEditor(reads.length)}><Plus size={18} aria-hidden />Add a reread</button>
+      {book.completed && last?.state !== 'reading' && <>
+        <p className="planned">Already finished another read?</p>
+        <button disabled={busy} onClick={() => openEditor(reads.length)}><Plus size={18} aria-hidden />Add a reread</button>
+      </>}
     </> : <ReadEditor book={book} previous={reads[editing] ?? null} busy={busy} setBusy={setBusy}
       cancel={() => edit(undefined)} saved={library => {
         onSaved(library)

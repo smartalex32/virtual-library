@@ -1,4 +1,4 @@
-import { validateHistory } from './reading'
+import { historyOf, validateAttempts, validateHistory } from './reading'
 import type { GuestLibrary } from './catalog'
 import { validateArrangement } from './nook'
 
@@ -11,13 +11,18 @@ async function checksum(library: GuestLibrary) {
 }
 
 export async function encodeCatalog(library: GuestLibrary) {
-  return JSON.stringify({ format, version: 1, library, sha256: await checksum(library) }, null, 2)
+  // Older readers ignore unknown top-level fields, so require a newer
+  // reader whenever an export contains a separate reading list.
+  const version = library.unfinished ? 2 : 1
+  return JSON.stringify({ format, version, library, sha256: await checksum(library) }, null, 2)
 }
 
 export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const data = JSON.parse(file)
   const library: GuestLibrary = data.library
-  if (data.format !== format || data.version !== 1 ||
+  const supported = (data.version === 1 && library.unfinished === undefined) ||
+    (data.version === 2 && Array.isArray(library.unfinished) && library.unfinished.length > 0)
+  if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       data.sha256 !== await checksum(library)) {
     throw new Error('Damaged or unsupported catalog.')
@@ -26,16 +31,24 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   // Retain extension fields on the original records. Unknown reading details
   // in this version must still be explicit nulls, never guessed or omitted.
   const ids = new Set<string>()
-  for (const book of library.books) {
+  const completedIds = new Set<string>()
+  for (const [index, book] of [...library.books, ...(library.unfinished ?? [])].entries()) {
     if (typeof book.id !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(book.id) ||
         ids.has(book.id) || typeof book.title !== 'string' || !book.title.trim() ||
-        typeof book.author !== 'string' || !book.author.trim() || book.completed !== true ||
+        typeof book.author !== 'string' || !book.author.trim() || book.completed !== (index < library.books.length) ||
         book.completionDate !== null || book.edition !== null || book.isbn !== null || book.cover !== null) {
-      throw new Error('Invalid completed book.')
+      throw new Error('Invalid book.')
     }
-    if (book.readingHistory !== undefined) validateHistory(book.readingHistory)
+    if (book.completed) {
+      if (book.readingHistory !== undefined) validateHistory(book.readingHistory)
+      if (book.attempts !== undefined) validateAttempts(book.attempts, true, historyOf(book).reads)
+      completedIds.add(book.id)
+    } else {
+      if (book.readingHistory !== undefined) throw new Error('Unfinished book has completed reads.')
+      validateAttempts(book.attempts, false, [])
+    }
     ids.add(book.id)
   }
-  validateArrangement(library.placements, ids)
+  validateArrangement(library.placements, completedIds)
   return library
 }
