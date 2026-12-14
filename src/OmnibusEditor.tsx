@@ -29,7 +29,7 @@ export function OmnibusEditor({ book, library, busy, save, cancel }: {
   }
   const released = volumes(book).slice(1).filter(copy => !copy.extra &&
     (reset || !split || !works.some(work => work.copyId === copy.copyId)))
-  const freed = library.placements.filter(p => released.some(copy => copy.book.id === p.bookId))
+  const freed = released.flatMap(copy => library.placements.filter(p => p.bookId === copy.book.id))
 
   return <form className="omnibus" onSubmit={event => {
     event.preventDefault()
