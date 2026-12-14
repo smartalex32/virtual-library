@@ -275,3 +275,11 @@ dialog.shelf-focus button {
 @media (max-height: 530px) and (510px <= width < 680px) {
   .focus-bar h2 { display: none; }
 }
+
+dialog.shelf-focus .carry-action, .explore .carry button:last-child {
+  color: #322015;
+  background: #f4dfb4;
+}
+dialog.shelf-focus .carry-action:hover, .explore .carry button:last-child:hover {
+  background: #fff0cf;
+}

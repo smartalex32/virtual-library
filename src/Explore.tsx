@@ -1,11 +1,11 @@
-import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import {
   ArrowLeft, Armchair, BookOpen, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
   Crosshair, DoorOpen, Eye, Footprints, MousePointer2, SlidersHorizontal, Snowflake, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
-import type { GuestLibrary } from './catalog'
+import type { CompletedBook, GuestLibrary } from './catalog'
 import { FocusButton } from './ShelfFocus'
-import { locationName } from './nook'
+import { isShelved, locationName } from './nook'
 import type { ZoneName } from './scene/layout'
 import type { explore } from './exploration'
 import './explore.css'
@@ -13,22 +13,32 @@ import './explore.css'
 const stops = { Entrance: DoorOpen, Armchair, Window: Snowflake, Bookcase: BookOpen }
 const names = Object.keys(stops) as ZoneName[]
 
-type ExploreProps = { library: GuestLibrary, demo?: boolean }
+type ExploreProps = {
+  library: GuestLibrary
+  demo?: boolean
+  onCarry?: (book: CompletedBook) => void
+  panel?: ReactNode
+  saving: boolean
+  cancelCarry: () => void
+}
 
-export function Explore({ library, demo }: ExploreProps) {
+export function Explore(props: ExploreProps) {
   const [open, setOpen] = useState(false)
   const [failure, setFailure] = useState(false)
   const close = useCallback((failed: boolean) => { setOpen(false); setFailure(failed) }, [])
+  useLayoutEffect(() => {
+    if (failure && props.panel && !props.saving) props.cancelCarry()
+  }, [failure, props])
   return <>
     <button className="enter" onClick={() => { setFailure(false); setOpen(true) }}>
       <Footprints size={18} aria-hidden />Explore
     </button>
     {failure && <div role="alert">3D unavailable. You can still use the organizer or try Explore again.</div>}
-    {open && <Room library={library} demo={demo} close={close} />}
+    {open && <Room {...props} close={close} />}
   </>
 }
 
-function Room({ library, demo, close }: ExploreProps & { close: (failed: boolean) => void }) {
+function Room({ library, demo, close, onCarry, panel, saving, cancelCarry }: ExploreProps & { close: (failed: boolean) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const engine = useRef<ReturnType<typeof explore> | null>(null)
@@ -42,6 +52,9 @@ function Room({ library, demo, close }: ExploreProps & { close: (failed: boolean
   const [locked, setLocked] = useState(false)
   const [lockError, setLockError] = useState(false)
   const [keys, setKeys] = useState(['w', 'a', 's', 'd'])
+  const rendered = useRef(library)
+  const desk = library.placements.find(p => !isShelved(p))
+  const deskBook = library.books.find(b => b.id === desk?.bookId)
   const copy = library.placements.find(p => p.copyId === id)
   const book = copy && library.books.find(b => b.id === copy.bookId)
 
@@ -64,7 +77,7 @@ function Room({ library, demo, close }: ExploreProps & { close: (failed: boolean
     document.addEventListener('pointerlockerror', denied)
     import('./exploration').then(({ explore }) => {
       if (!active) return
-      engine.current = explore(view, library, { location: setLocation, select, failed })
+      engine.current = explore(view, rendered.current, { location: setLocation, select, failed })
       setReady(true)
     }).catch(failed)
     return () => {
@@ -74,11 +87,19 @@ function Room({ library, demo, close }: ExploreProps & { close: (failed: boolean
       engine.current?.dispose()
       modal.close()
     }
-  }, [library, close])
+  }, [close])
+
+  useLayoutEffect(() => {
+    if (library !== rendered.current) {
+      rendered.current = library
+      engine.current?.refresh(library)
+      select(undefined)
+    }
+  }, [library])
 
   useLayoutEffect(() => {
     if (ready) canvas.current?.focus()
-  }, [ready])
+  }, [ready, !!panel])
 
   const stickVisible = joystick && !settings && !locked
   useLayoutEffect(() => {
@@ -103,16 +124,21 @@ function Room({ library, demo, close }: ExploreProps & { close: (failed: boolean
       e.preventDefault()
       if (locked) document.exitPointerLock()
       else if (settings) showSettings(false)
+      else if (panel) cancelCarry()
       else close(false)
     }}>
     <canvas ref={canvas} inert={!ready} tabIndex={0} aria-label="Reading Nook view" aria-describedby="movement-help" />
     <div className="tools">
-      <button onClick={() => close(false)}><ArrowLeft size={18} />{demo ? 'Demo library' : 'Organizer'}</button>
+      <button disabled={saving} onClick={() => {
+        if (panel) cancelCarry()
+        close(false)
+      }}><ArrowLeft size={18} />{demo ? 'Demo library' : 'Organizer'}</button>
       {ready && !locked && <>
-        <FocusButton library={library} selected={copy} onPause={paused => {
-          showSettings(false)
-          engine.current?.pause(paused)
-        }} />
+        {!panel && <FocusButton library={library} selected={copy && isShelved(copy) ? copy : undefined}
+          onCarry={onCarry && (book => { select(undefined); onCarry(book) })} onPause={paused => {
+            showSettings(false)
+            engine.current?.pause(paused)
+          }} />}
         <button className="mouse" onClick={async () => {
           canvas.current!.focus()
           try {
@@ -128,6 +154,13 @@ function Room({ library, demo, close }: ExploreProps & { close: (failed: boolean
         </button>
       </>}
     </div>
+    {ready && !locked && !settings && <div className="room-info">
+      {panel}
+      {!demo && <div className="totals" aria-live="polite">
+        {deskBook && <strong>Reading desk · <bdi>{deskBook.title}</bdi></strong>}
+        {library.books.length} completed · {library.placements.length} on display
+      </div>}
+    </div>}
     {!ready && <p className="message" role="status">Opening the nook…</p>}
     {locked && <><span className="reticle" /><p className="message">Esc to release mouse</p></>}
     {lockError && <p className="message" role="alert">Mouse capture unavailable. Drag to look.</p>}
@@ -170,6 +203,11 @@ function Room({ library, demo, close }: ExploreProps & { close: (failed: boolean
       onPointerMove={steer} onPointerCancel={() => engine.current?.steer(0, 0)}
       onLostPointerCapture={() => engine.current?.steer(0, 0)}><Crosshair /></div>}
     <div className="dock" hidden={!ready || locked}>
+      {location === 'Armchair' && !book && (desk || panel) && <button className="desk-view" onClick={() => {
+        setZoom(true)
+        engine.current?.faceDesk()
+        canvas.current?.focus()
+      }}>View desk</button>}
       {book && copy ? <button className="selection" onClick={() => select(undefined)}>
         <span aria-live="polite"><strong>{book.title}</strong> · {book.author}<br />{locationName(copy)}</span><X size={18} />
       </button> : location && <button className="face" onClick={() => {

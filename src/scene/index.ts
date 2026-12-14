@@ -1,8 +1,10 @@
 // Reading Nook × Dark Academia, Concept 1. Builds the furnished room into a scene and
-// returns a picker that maps an unobstructed ray hit on a saved copy to its copyId.
+// returns a picker that maps an unobstructed ray hit on a saved copy, shelved or on the
+// reading desk, to its copyId.
 import * as THREE from 'three'
 import type { GuestLibrary } from '../catalog'
 import { buildBooks } from './books'
+import { buildDeskCopy } from './desk'
 import { buildBookends, buildFurniture, type Shadow } from './furniture'
 import { Batch, type Bake } from './geometry'
 import { bookcase, obstacles, room, windowBay } from './layout'
@@ -125,16 +127,45 @@ export function buildNook(scene: THREE.Scene, library: GuestLibrary, options: No
   const batch = new Batch(bake)
   buildRoom(batch, mat, rng)
   const fixtures = buildFurniture(batch, mat, rng)
-  const books = buildBooks(library, q, fixtures.shadows)
-  if (books) buildBookends(batch, mat, books.placed)
   const solids: THREE.Object3D[] = batch.flush(group)
-  group.add(windowGlass(mat), contactShadows(fixtures.shadows), ...fixtures.extras)
+  group.add(windowGlass(mat), ...fixtures.extras)
   buildOutside(group, rng, q)
 
-  if (books) {
-    group.add(books.mesh)
-    solids.push(books.mesh)
+  // Keep the room and its textures resident when the reader moves a book.
+  // Only the bindings, brass supports and contact shadows depend on placement.
+  function display(saved: GuestLibrary) {
+    const shadows = [...fixtures.shadows]
+    const books = buildBooks(saved, q, shadows)
+    const desk = buildDeskCopy(saved, q, shadows)
+    const supports = new Batch(bake)
+    if (books) buildBookends(supports, mat, books.placed)
+    const meshes = supports.flush(group)
+    if (books) meshes.push(books.mesh)
+    if (desk) meshes.push(desk.mesh)
+    for (const mesh of meshes) {
+      mesh.castShadow = mesh.receiveShadow = true
+      if (!mesh.parent) group.add(mesh)
+    }
+    const contacts = contactShadows(shadows)
+    group.add(contacts)
+    return {
+      books, desk, meshes,
+      remove() {
+        for (const mesh of [...meshes, contacts]) {
+          mesh.removeFromParent()
+          mesh.geometry.dispose()
+          // Bookends borrow the room's brass. Only the bindings and
+          // contact shadows own materials and texture maps.
+          if (mesh.material === mat.brass) continue
+          const material = mesh.material as THREE.MeshStandardMaterial
+          material.map?.dispose()
+          material.roughnessMap?.dispose()
+          material.dispose()
+        }
+      },
+    }
   }
+  let arrangement = display(library)
 
   // Bounded lighting: hemisphere fill, three warm points and the cool window spot. One static shadow map.
   const { hemisphere: h } = lighting
@@ -200,11 +231,19 @@ export function buildNook(scene: THREE.Scene, library: GuestLibrary, options: No
   group.updateMatrixWorld(true)
 
   return {
+    refresh(saved: GuestLibrary) {
+      arrangement.remove()
+      arrangement = display(saved)
+      group.updateMatrixWorld(true)
+      sky.shadow.needsUpdate = true
+    },
     /** The copyId of the saved copy the ray hits first, if nothing stands in front of it. */
     pick(raycaster: THREE.Raycaster): string | undefined {
-      if (!books) return undefined
-      const [hit] = raycaster.intersectObjects(solids, false)
-      if (!hit || hit.object !== books.mesh || hit.faceIndex == null) return undefined
+      const { books, desk, meshes } = arrangement
+      if (!books && !desk) return undefined
+      const [hit] = raycaster.intersectObjects([...solids, ...meshes], false)
+      if (desk && hit?.object === desk.mesh) return desk.copyId
+      if (!books || hit?.object !== books.mesh || hit.faceIndex == null) return undefined
       return books.copyAt(hit.faceIndex)
     },
   }

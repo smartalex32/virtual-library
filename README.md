@@ -18,6 +18,12 @@ Choose **Focus shelf** from the organizer or Explore. If you picked a spine in t
 
 Drag to turn the book, or use the rotate, tilt and zoom buttons. **Return book** or **Esc** restores the shelf. The close button exits directly, and another **Esc** from the shelf also returns to the previous view. Inspection leaves the saved position untouched, even if you close the browser. All shelf and book controls work without WebGL.
 
+## Carry a book to the desk
+
+Inspect a shelved book from the catalog or **Focus shelf**, then choose **Carry to desk**. In Explore you can keep walking or choose **Armchair** and **View desk** to see the surface beside the lamp. The original shelf position stays reserved until you choose **Confirm move to desk**. Cancelling or closing the page keeps the original placement.
+
+The reading desk holds one book. Choose **Move** in the catalog to put it back on a shelf, or use **Undo** and **Redo** during the same session.
+
 ## Local development
 
 Use Node.js 24 and npm. Run `npm ci`, then `npm run dev` and open the localhost address Vite prints.

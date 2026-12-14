@@ -2,11 +2,11 @@ import { useState } from 'react'
 import { Minus, Plus } from 'lucide-react'
 import type { CompletedBook, GuestLibrary } from './catalog'
 import {
-  locationName, PlacementConflict, previewMove, shelfRow, shelves, shelfWidth,
+  isShelved, locationName, PlacementConflict, previewMove, shelfRow, shelves, shelfWidth,
   type Destination, type Placement, type Position,
 } from './nook'
 
-export function Spines({ books, placements, highlight }: GuestLibrary & { highlight?: string }) {
+export function Spines({ books, placements, highlight }: { books: CompletedBook[], placements: Placement[], highlight?: string }) {
   return placements.map(copy => {
     const book = books.find(b => b.id === copy.bookId)!
     const label = `${locationName(copy)} · ${book.title} by ${book.author}`
@@ -28,7 +28,8 @@ type EditorProps = GuestLibrary & {
 }
 
 export function ShelfEditor({ books, placements, selected, start, saving, confirm, cancel, clearError }: EditorProps) {
-  const current = placements.find(p => p.bookId === selected.id)
+  const displayed = placements.find(p => p.bookId === selected.id)
+  const current = displayed && isShelved(displayed) ? displayed : undefined
   const [shelf, setShelf] = useState(start?.shelf ?? 1)
   const [value, setValue] = useState(String(start?.offset ?? 0))
   const [snap, setSnap] = useState('')
@@ -66,7 +67,7 @@ export function ShelfEditor({ books, placements, selected, start, saving, confir
   }
 
   return <div className="editor">
-    <h3>{current ? 'Move' : 'Place'} “<bdi>{selected.title}</bdi>”</h3>
+    <h3>{displayed ? 'Move' : 'Place'} “<bdi>{selected.title}</bdi>”</h3>
     <div className="editor-row">
       <strong>Shelf {shelf} · {problem ? 'Saved positions' : 'Preview'}</strong>
       <div className="shelf" role="group" aria-label="Shelf arrangement">
@@ -106,6 +107,7 @@ export function ShelfEditor({ books, placements, selected, start, saving, confir
     </div>
     <div className="change-summary" aria-live="polite" aria-atomic="true">
       {problem ? <strong>{problem}</strong> : unchanged ? 'Choose a new position to preview a move.' : <>
+        {displayed && !current && 'From the reading desk to '}
         <strong>{current ? `${current.offset} → ` : ''}{offset} mm from the left.</strong>
         {shifts.length ? shifts.map((shift, i) => <p key={i}>{shift}</p>) : ' No other books move.'}
       </>}
@@ -113,7 +115,7 @@ export function ShelfEditor({ books, placements, selected, start, saving, confir
     <div className="placement">
       <button className="secondary" disabled={saving} onClick={cancel}>Cancel</button>
       <button disabled={saving || !!problem || unchanged} onClick={() => confirm(target)}>
-        {saving ? 'Saving…' : current ? 'Confirm move' : 'Confirm placement'}
+        {saving ? 'Saving…' : displayed ? 'Confirm move' : 'Confirm placement'}
       </button>
     </div>
   </div>
