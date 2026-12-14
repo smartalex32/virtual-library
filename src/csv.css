@@ -32,7 +32,7 @@
   .csv form .source-name + p { grid-column: 2 / -1; align-self: center; }
   .csv form label, .csv-body form label + p { margin-top: 0; }
   .csv .csv-row { padding-block: 8px; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; }
-  .csv .csv-row > * { grid-column: 1; }
+  .csv .csv-row > *, .csv .csv-row:not(.match) > .incoming > * { grid-column: 1; }
   .csv .csv-row .confirm-row { grid-area: 1 / 2 / 4; align-self: center; margin: 0; }
 }
 .csv form .source-name { margin-top: 0; }

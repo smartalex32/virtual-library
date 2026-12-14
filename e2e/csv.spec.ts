@@ -274,3 +274,57 @@ test(`a near match keeps incoming details together and spaces the save choice fr
   await page.screenshot({ path: test.info().outputPath(`near-${width}.png`) })
 })
 }
+
+test('new, invalid and skipped rows with long values keep their details aligned and readable at 844×390', async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 })
+  await page.goto('/')
+  const dialog = page.getByRole('dialog')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const title = 'An exceptionally extensive history of the old river and the red stone bridge by the bright white birches in winter'
+  const rating = 'Excellent review with long freeform text and detailed comments on each part of this novel for export from another service'
+  const rows = [
+    'Title,Author,Finished,Format,Edition,Rating,Scale',
+    `${title},Author,Thursday 23 September at 10 in the morning local time,Print,Original,4.2,5`,
+    `Ferry,Jansson,2025-08-03,Print,Original,${rating},10`,
+    `Ferry,Jansson,2025-08-03,Print,Original,${rating},10`,
+  ]
+  await button('Import CSV').click()
+  const chooser = page.waitForEvent('filechooser')
+  await button('Choose CSV').click()
+  await (await chooser).setFiles({ name: 'logs.csv', mimeType: 'text/csv', buffer: Buffer.from(rows.join('\n')) })
+  await button('Review rows').click()
+  await expect(dialog).toContainText('1 new · 1 skipped · 1 invalid')
+  await page.evaluate(() => document.fonts.ready)
+  for (const status of ['error', 'add', 'skip']) {
+    const row = dialog.locator(`.csv-row.${status}`)
+    // Every detail starts at the row's left edge, has room for text and wraps
+    // into full-width lines rather than one character per line.
+    const details = await row.evaluate(el => {
+      const left = el.getBoundingClientRect().left
+      return [...el.querySelectorAll('.incoming > *')].map(child => {
+        const range = document.createRange()
+        range.selectNodeContents(child)
+        const lines = [...range.getClientRects()].filter(r => r.width > 0)
+        const text = (child as HTMLElement).innerText
+        return { text: text.slice(0, 30), chars: text.length, offset: Math.round(child.getBoundingClientRect().left - left),
+          width: Math.round(child.getBoundingClientRect().width), widest: Math.round(Math.max(...lines.map(r => r.width))),
+          lines: new Set(lines.map(r => Math.round(r.top + r.height / 2))).size }
+      })
+    })
+    expect(details.length, status).toBeGreaterThan(3)
+    for (const detail of details) {
+      expect(detail.offset, JSON.stringify(detail)).toBe(0)
+      expect(detail.width, JSON.stringify(detail)).toBeGreaterThan(400)
+      expect(detail.chars / detail.lines, JSON.stringify(detail)).toBeGreaterThanOrEqual(Math.min(detail.chars, 30))
+    }
+    expect(Math.max(...details.map(d => d.widest)), status).toBeGreaterThan(300)
+    if (status === 'add') {
+      const [confirm, rowBox] = [await row.locator('.confirm-row').boundingBox(), await row.boundingBox()]
+      expect(confirm!.x - rowBox!.x).toBeGreaterThan(Math.max(...details.map(d => d.offset + d.width)))
+    } else await expect(row.locator('.confirm-row')).toHaveCount(0)
+    await row.evaluate(el => el.scrollIntoView({ block: 'start' }))
+    await page.screenshot({ path: test.info().outputPath(`landscape-${status}-long.png`) })
+  }
+  expect(await dialog.evaluate(el => [el, el.querySelector('.csv-body')!, ...el.querySelectorAll('.csv-row')]
+    .every(box => box.scrollWidth <= box.clientWidth))).toBe(true)
+})
