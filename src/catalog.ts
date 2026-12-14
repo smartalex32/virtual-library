@@ -1,9 +1,10 @@
 import {
   evidence, historyOf, ReadingError, updateAttempts, validateAttempts, validateHistory,
-  type Attempt, type Edition, type Read, type ReadingAction, type ReadingHistory,
+  type Attempt, type Edition, type ImportRecord, type Read, type ReadingAction, type ReadingHistory,
 } from './reading'
 import { importRead, separate, type Separation } from './reconcile'
 import { protectedRating, ratingState, resolveRating } from './importRatings'
+import { listState } from './goodreads'
 import { parseCsv, proposedRating, reviewCsv, type Mapping } from './csv'
 import { saveOmnibus, type OmnibusDraft } from './omnibus'
 import { encodeCatalog, verifyCatalog } from './backup'
@@ -18,6 +19,7 @@ type Work = {
   title: string
   author: string
   attempts?: Attempt[]
+  listSource?: ImportRecord
   completionDate: null
   edition: null
   isbn: null
@@ -174,11 +176,12 @@ export async function addCompletedBook(input: BookInput) {
 
 // The confirmation belongs to a specific file and mapping. Re-evaluate matches
 // under the write lock so concurrent imports cannot create a second completion.
-export async function previewCsv(text: string, columns: Mapping) {
+export async function previewCsv(text: string, columns: Mapping | 'goodreads') {
   const csv = parseCsv(text)
-  const mapping = { ...columns }
+  const mapping = columns === 'goodreads' ? columns : { ...columns }
   const { rows, missing } = reviewCsv(csv, mapping, await openLibrary())
-  const offered = new Map(rows.filter(row => row.status === 'add' || row.status === 'match' || row.status === 'update').map(row => [row.line, row]))
+  const offered = new Map(rows.filter(row => row.status !== 'error' && row.status !== 'skip')
+    .map(row => [row.line, row]))
   return {
     rows: structuredClone(rows), missing,
     async apply(lines: number[], decisions: Record<number, number> = {}) {
@@ -204,6 +207,15 @@ export async function previewCsv(text: string, columns: Mapping) {
         const additions = new Map<number, CompletedBook>()
         for (const row of current) {
           const { status, choices: options, defaultChoice, reason, imported, update, ...record } = row
+          if (status === 'list') {
+            const book = plannedBook(record)
+            book.attempts[0].state = listState(record.goodreads?.shelf)!
+            book.listSource = { ...record, batchId }
+            await result(books.add(book))
+            library.unfinished ??= []
+            library.unfinished.unshift(book)
+            continue
+          }
           if (update) {
             const book = existing.get(update.workId)!
             const read = historyOf(book).reads.find(read => read.id === update.readId)!

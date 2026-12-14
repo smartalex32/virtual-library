@@ -14,6 +14,7 @@ export type ImportRecord = {
   finished: string | null
   source?: string
   recordId?: string
+  goodreads?: { shelf: string; isbn?: string; isbn13?: string; rawDate: string }
   format?: Edition['format']
   edition?: string
   rating?: string
@@ -85,6 +86,33 @@ export function checkDate(value: string | null) {
   throw new ReadingError('Enter a valid date like 2024-02-29, 2024-02, 2024 or ~2024. Leave unknown dates blank.')
 }
 
+export function validateImportRecord(source: ImportRecord) {
+  if (!source || !Number.isSafeInteger(source.line) || source.line < 2 ||
+      [source.batchId, source.title, source.author].some(field => typeof field !== 'string' || !field.trim()) ||
+      (source.finished !== null && typeof source.finished !== 'string') ||
+      [source.source, source.recordId, source.edition, source.rating, source.scale].some(
+        value => value !== undefined && (typeof value !== 'string' || !value.trim())) ||
+      (source.format !== undefined && !formats.includes(source.format)) ||
+      (source.edition && !source.format) || !!source.rating !== !!source.scale) {
+    throw new ReadingError('Invalid CSV import record.')
+  }
+  if (source.ratingChanges !== undefined && (!Array.isArray(source.ratingChanges) ||
+      source.ratingChanges.some(item => !item || typeof item.batchId !== 'string' || !item.batchId.trim() ||
+        !Number.isSafeInteger(item.line) || item.line < 2 || !!item.rating !== !!item.scale ||
+        [item.rating, item.scale].some(value => value !== undefined && (typeof value !== 'string' || !value.trim()))))) {
+    throw new ReadingError('Invalid rating history.')
+  }
+  if (source.goodreads !== undefined) {
+    const data = source.goodreads
+    if (source.source !== 'Goodreads' || !data || typeof data.shelf !== 'string' ||
+        typeof data.rawDate !== 'string' || [data.isbn, data.isbn13].some(
+          value => value !== undefined && (typeof value !== 'string' || !value.trim()))) {
+      throw new ReadingError('Invalid Goodreads record.')
+    }
+    checkDate(source.finished)
+  }
+}
+
 export function validateHistory(history: ReadingHistory) {
   if (history.overallOverride !== undefined) checkRating(history.overallOverride)
   if (!Array.isArray(history.editions) || !Array.isArray(history.reads) || !history.reads.length) {
@@ -128,21 +156,7 @@ export function validateHistory(history: ReadingHistory) {
       throw new ReadingError('Invalid rating preference.')
     }
     for (const source of evidence(read)) {
-      if (!source || !Number.isSafeInteger(source.line) || source.line < 2 ||
-          [source.batchId, source.title, source.author].some(field => typeof field !== 'string' || !field.trim()) ||
-          (source.finished !== null && typeof source.finished !== 'string') ||
-          [source.source, source.recordId, source.edition, source.rating, source.scale].some(
-            value => value !== undefined && (typeof value !== 'string' || !value.trim())) ||
-          (source.format !== undefined && !formats.includes(source.format)) ||
-          (source.edition && !source.format) || !!source.rating !== !!source.scale) {
-        throw new ReadingError('Invalid CSV import record.')
-      }
-      if (source.ratingChanges !== undefined && (!Array.isArray(source.ratingChanges) ||
-          source.ratingChanges.some(item => !item || typeof item.batchId !== 'string' || !item.batchId.trim() ||
-            !Number.isSafeInteger(item.line) || item.line < 2 || !!item.rating !== !!item.scale ||
-            [item.rating, item.scale].some(value => value !== undefined && (typeof value !== 'string' || !value.trim()))))) {
-        throw new ReadingError('Invalid rating history.')
-      }
+      validateImportRecord(source)
     }
     checkDate(read.started)
     checkDate(read.finished)

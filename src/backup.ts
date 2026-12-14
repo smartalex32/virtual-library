@@ -1,4 +1,5 @@
-import { historyOf, validateAttempts, validateHistory } from './reading'
+import { historyOf, validateAttempts, validateHistory, validateImportRecord } from './reading'
+import { listState } from './goodreads'
 import type { GuestLibrary } from './catalog'
 import { validateArrangement } from './nook'
 import { validateDisplay, volumes } from './display'
@@ -42,6 +43,10 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
         typeof book.author !== 'string' || !book.author.trim() || book.completed !== (index < library.books.length) ||
         book.completionDate !== null || book.edition !== null || book.isbn !== null || book.cover !== null) {
       throw new Error('Invalid book.')
+    }
+    if (book.listSource !== undefined) {
+      validateImportRecord(book.listSource)
+      if (!listState(book.listSource.goodreads?.shelf)) throw new Error('Invalid reading list source.')
     }
     if (book.completed) {
       if (book.readingHistory !== undefined) validateHistory(book.readingHistory)

@@ -1,3 +1,4 @@
+import { goodreadsColumns, listState } from './goodreads'
 import { latestScore, ratingState, resolveRating, sourceKey, type RatingState } from './importRatings'
 import { finishDate, recordKey, suggest, suggestInFile, workKey, type Candidate, type Choice } from './reconcile'
 import type { CompletedBook, GuestLibrary } from './catalog'
@@ -54,6 +55,13 @@ export function parseCsv(text: string): Csv {
       if (char === '\n') row = { line: ++line, cells: [] }
       value = ''
       closed = false
+    } else if (char === '"' && value === '=' && /^(isbn(13)?|book id)$/i.test(records[0]?.cells[row.cells.length]?.trim() ?? '')) {
+      // Some exports leave the spreadsheet wrapper outside CSV quoting.
+      const wrapper = /^"([0-9Xx]*)"(?=,|\n|$)/.exec(source.slice(i))
+      if (wrapper) {
+        value += wrapper[0]
+        i += wrapper[0].length - 1
+      } else row.error = 'Unexpected identifier quoting.'
     } else if (char === '"' && !value && !closed) {
       quoted = true
     } else {
@@ -70,7 +78,7 @@ export function parseCsv(text: string): Csv {
 }
 
 export type ReviewedRow = Candidate & {
-  status: 'add' | 'skip' | 'error' | 'match' | 'update'
+  status: 'list' | 'add' | 'skip' | 'error' | 'match' | 'update'
   update?: {
     workId: string
     readId: string
@@ -85,7 +93,7 @@ export type ReviewedRow = Candidate & {
   imported?: boolean
 }
 
-export function reviewCsv({ headers, records }: Csv, mapping: Mapping, library: GuestLibrary) {
+function mappedColumns(headers: string[], mapping: Mapping) {
   const { title, author, finished, source, ...extra } = mapping
   const columns = [title, author, ...(finished === null ? [] : [finished]), ...Object.values(extra).filter(i => i !== undefined)]
   if (columns.some(i => !Number.isInteger(i) || !headers[i]) || new Set(columns).size !== columns.length) {
@@ -93,11 +101,47 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping, library: 
   }
   if (extra.edition !== undefined && extra.format === undefined) throw new ReadingError('Map the format for each edition.')
   if (extra.scale !== undefined && extra.rating === undefined) throw new ReadingError('Map the rating for this scale.')
+  return function mappedRow(line: number, cells: string[]) {
+    const field = (column?: number) => column !== undefined && cells[column]?.trim() ? cells[column] : undefined
+    const medium = field(extra.format)
+    const format = formats.find(f => f.toLowerCase() === medium?.trim().toLowerCase())
+    const rating = field(extra.rating)
+    const candidate: Candidate = {
+      line, title: cells[title] ?? '', author: cells[author] ?? '',
+      finished: finished === null ? null : cells[finished] ?? null,
+    }
+    if (source?.trim()) candidate.source = source.trim()
+    if (format) candidate.format = format
+    if (field(extra.edition)) candidate.edition = field(extra.edition)
+    if (field(extra.recordId)) candidate.recordId = field(extra.recordId)
+    if (rating) {
+      candidate.rating = rating
+      candidate.scale = extra.scale === undefined ? '5' : field(extra.scale)
+    }
+    const error = (medium || candidate.edition) && !format ? 'Use Print, Ebook or Audiobook for the format.'
+      : rating && !candidate.scale ? 'Missing rating scale.' : undefined
+    return { candidate, error }
+  }
+}
+
+export function reviewCsv({ headers, records }: Csv, mapping: Mapping | 'goodreads', library: GuestLibrary) {
+  const goodreads = mapping === 'goodreads'
+  const mappedRow = goodreads ? goodreadsColumns(headers) : mappedColumns(headers, mapping)
+  const hasRatings = goodreads ? headers.some(h => h.toLowerCase() === 'my rating') : mapping.rating !== undefined
+  const source = goodreads ? 'Goodreads' : mapping.source
   const books = new Map<string, CompletedBook[]>()
   const blocked = new Map<string, string>()
   const log = sourceKey(source?.trim() || undefined)
   const imported = new Map<string, { book: CompletedBook; read: Read; readNumber: number; index: number }>()
   const missing = new Map<string, Candidate>()
+  const listed = new Map<string, Candidate>()
+  for (const book of [...library.books, ...(library.unfinished ?? [])]) {
+    const record = book.listSource
+    if (record && sourceKey(record.source) === log) {
+      listed.set(recordKey(record), record)
+      missing.set(recordKey(record), record)
+    }
+  }
   for (const book of library.books) {
     const id = workKey(book)
     const group = books.get(id) ?? []
@@ -121,27 +165,12 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping, library: 
   const seen = new Map<string, Candidate>()
   const conflicts = new Set<string>()
   const parsed = records.map(({ line, cells, error }) => {
-    const field = (column?: number) => column !== undefined && cells[column]?.trim() ? cells[column] : undefined
-    const medium = field(extra.format)
-    const format = formats.find(f => f.toLowerCase() === medium?.trim().toLowerCase())
-    const rating = field(extra.rating)
-    const candidate: Candidate = {
-      line, title: cells[title] ?? '', author: cells[author] ?? '',
-      finished: finished === null ? null : cells[finished] ?? null,
-    }
-    if (source?.trim()) candidate.source = source.trim()
-    if (format) candidate.format = format
-    if (field(extra.edition)) candidate.edition = field(extra.edition)
-    if (field(extra.recordId)) candidate.recordId = field(extra.recordId)
-    if (rating) {
-      candidate.rating = rating
-      candidate.scale = extra.scale === undefined ? '5' : field(extra.scale)
-    }
+    const result = mappedRow(line, cells)
+    const { candidate } = result
+    error ??= result.error
     if (!error && cells.length !== headers.length) error = `Expected ${headers.length} columns, found ${cells.length}.`
     if (!error && !candidate.title.trim()) error = 'Missing title.'
     if (!error && !candidate.author.trim()) error = 'Missing author.'
-    if (!error && (medium || candidate.edition) && !format) error = 'Use Print, Ebook or Audiobook for the format.'
-    if (!error && rating && !candidate.scale) error = 'Missing rating scale.'
     if (!error) {
       try { checkDate(finishDate(candidate)) }
       catch { error = 'Invalid finish date. Use YYYY‑MM‑DD, YYYY‑MM, YYYY or ~YYYY.' }
@@ -151,13 +180,17 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping, library: 
     if (!error) {
       const first = seen.get(record)
       if (!first) seen.set(record, candidate)
-      else if (first.rating !== rating || first.scale !== candidate.scale || workKey(first) !== workKey(candidate)) {
+      else if (first.rating !== candidate.rating || first.scale !== candidate.scale || workKey(first) !== workKey(candidate) ||
+          (goodreads && (first.finished !== candidate.finished || first.goodreads?.shelf !== candidate.goodreads?.shelf ||
+            first.goodreads?.isbn !== candidate.goodreads?.isbn || first.goodreads?.isbn13 !== candidate.goodreads?.isbn13))) {
         conflicts.add(record)
       }
     }
     return { candidate, record, error }
   })
 
+  const completions = new Set(parsed.filter(({ candidate, error, record }) =>
+    !error && !conflicts.has(record) && candidate.goodreads?.shelf === 'read').map(({ candidate }) => workKey(candidate)))
   const pending = new Map<string, Candidate>()
   const rows = parsed.map<ReviewedRow>(({ candidate, record, error }) => {
     if (error) return { ...candidate, status: 'error', reason: error }
@@ -171,6 +204,14 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping, library: 
     }
     const firstLine = seen.get(record)!.line
     if (line !== firstLine) return { ...candidate, status: 'skip', reason: 'Same record as row ' + firstLine + '.' }
+    const priorList = listed.get(record)
+    const state = listState(candidate.goodreads?.shelf)
+    if (priorList || (saved && state)) {
+      const prior = priorList ?? evidence(saved!.read)[saved!.index]
+      if (workKey(prior) !== id) return { ...candidate, status: 'error', reason: 'This record ID belongs to another book.' }
+      return { ...candidate, status: 'skip', imported: prior.goodreads?.shelf === candidate.goodreads?.shelf,
+        reason: 'Already in your catalog. Manage progress in Reading history.' }
+    }
     if (saved) {
       const { book, read, readNumber, index } = saved
       const original = evidence(read)[index]
@@ -178,7 +219,7 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping, library: 
         return { ...candidate, status: 'error', reason: 'This record ID belongs to another book. Check the source and ID.' }
       }
       const prior = latestScore(original)
-      if (extra.rating !== undefined && (prior.rating !== rating || prior.scale !== candidate.scale)) {
+      if (hasRatings && (prior.rating !== rating || prior.scale !== candidate.scale)) {
         return { ...candidate, status: 'update', update: {
           workId: book.id, readId: read.id, readNumber, finished: read.finished, index, state: ratingState(read),
         } }
@@ -192,6 +233,12 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping, library: 
     if (reason) return { ...candidate, status: 'skip', reason }
     const first = pending.get(id)
     const group = books.get(id)
+    if (state) {
+      if (first || group || completions.has(id)) return { ...candidate, status: 'skip',
+        reason: 'Already in your catalog or listed elsewhere in this file. Check your reading history.' }
+      pending.set(id, candidate)
+      return { ...candidate, status: 'list' }
+    }
     // Keep the original mapper conservative for anonymous, imprecise repeats.
     if ((first || group) && !candidate.source && !format && !candidate.recordId && !rating && finishDate(candidate)?.length !== 10) {
       return { ...candidate, status: 'skip', reason: (first ? 'Same title and author as row ' + first.line + '.' : 'Already in your catalog.') +

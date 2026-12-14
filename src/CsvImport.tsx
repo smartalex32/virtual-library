@@ -1,3 +1,5 @@
+import { isGoodreads, listState } from './goodreads'
+import { GoodreadsDetails } from './GoodreadsDetails'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { previewCsv, type GuestLibrary } from './catalog'
@@ -24,6 +26,7 @@ export function CsvImport({ onSaved, close }: {
   const picker = useRef<HTMLInputElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const [source, setSource] = useState<Source>()
+  const goodreads = source && isGoodreads(source.headers)
   const [preview, setPreview] = useState<Preview>()
   const [selected, setSelected] = useState<number[]>([])
   const [decisions, decide] = useState<Record<number, number>>({})
@@ -61,7 +64,7 @@ export function CsvImport({ onSaved, close }: {
     setBusy('Checking rows…')
     setError('')
     try {
-      setPreview(await previewCsv(source.text, {
+      setPreview(await previewCsv(source.text, goodreads ? 'goodreads' : {
         source: String(fields.get('source') ?? '').trim(),
         ...Object.fromEntries(extraColumns.flatMap(([key]) =>
           fields.get(key) ? [[key, Number(fields.get(key))]] : [])),
@@ -85,6 +88,10 @@ export function CsvImport({ onSaved, close }: {
       const { library, added, updated } = await preview.apply(selected, decisions)
       onSaved(library)
       const matched = preview.rows.some(row => selected.includes(row.line) && row.status === 'match')
+      if (goodreads && (added || updated)) {
+        close('Saved your Goodreads selection. Only finished books count as completions.')
+        return
+      }
       close(updated ? 'Saved your selected changes. See past ratings in Reading history.' :
         added && matched ? 'Saved source records. Review or separate them in Reading history.' : added ? `Imported ${added} completed ${added === 1 ? 'book' : 'books'}.` :
         'These books are already in your catalog. Nothing added.')
@@ -103,6 +110,8 @@ export function CsvImport({ onSaved, close }: {
   const count = (status: ReviewedRow['status']) => preview?.rows.filter(row => row.status === status).length ?? 0
   const matches = count('match')
   const updates = count('update')
+  const additions = preview?.rows.filter(row => row.status === 'add' || row.status === 'list').map(row => row.line) ?? []
+  const allNew = additions.every(line => selected.includes(line))
   const checkedRows = preview?.rows.filter(row => selected.includes(row.line)) ?? []
   return <dialog ref={dialog} className="history csv" aria-labelledby="csv-title"
     onCancel={event => { event.preventDefault(); if (!busy) close() }}>
@@ -113,7 +122,7 @@ export function CsvImport({ onSaved, close }: {
     <div className="csv-body" ref={body}>
       <fieldset disabled={!!busy} hidden={!!preview}>
         {!source && <>
-          <p>Bring in completed books from a CSV with column headers. Your file stays on this device.</p>
+          <p>Choose a Goodreads library export or a CSV of completed books with column headers. Your file stays on this device.</p>
           <p>Up to 500 books · 64 columns · 256 KB · UTF‑8</p>
         </>}
         <input type="file" hidden ref={picker} accept=".csv,text/csv" onChange={event => {
@@ -131,6 +140,11 @@ export function CsvImport({ onSaved, close }: {
           event.preventDefault()
           void review(event.currentTarget)
         }}>
+          {goodreads ? <>
+            <h3>Goodreads library</h3>
+            <p>Review finished books and reading list entries by exclusive shelf. Only “read” counts as finished.</p>
+            <p>Dates keep their original precision. Reviews and private notes stay out of your catalog.</p>
+          </> : <>
           <label className="source-name">Source name
             <input name="source" placeholder="CSV" />
           </label>
@@ -165,17 +179,26 @@ export function CsvImport({ onSaved, close }: {
             </div>
             <p>Map a record ID only if it identifies one read across exports.</p>
           </details>
+          </>}
         </form>}
       </fieldset>
       {preview && <fieldset disabled={!!busy}>
         <legend>{updates > 0 && <>{updates} {updates === 1 ? 'update' : 'updates'} · </>}
-          {count('add')} new · {matches ? matches + (matches === 1 ? ' match · ' : ' matches · ') : ''}
-          {count('skip')} skipped · {count('error')} invalid</legend>
+          {!!count('list') && <><span className="together">{count('list')} for reading list ·</span> </>}
+          <span className="together">{count('add')} {goodreads ? 'finished' : 'new'} ·</span> {matches ? matches + (matches === 1 ? ' match · ' : ' matches · ') : ''}
+          <span className="together">{count('skip')} skipped ·</span> <span className="together">{count('error')} invalid</span></legend>
         {updates > 0 && <p>Choose which source ratings to update. Your other details stay the same.</p>}
-        {(!!matches || !!count('add')) && <p>Check only books you finished. {matches
+        {goodreads && !!count('list') && <p>Reading list entries start at 0% and stay off shelves.</p>}
+        {(!!matches || !!count('add')) && <p>{goodreads
+          ? 'Each new “read” book counts as one completion.'
+          : 'Check only books you finished.'} {matches
           ? 'The count includes linked rows. Linking keeps the first date and score unless you select a rating update. Separate records in Reading history.'
-          : 'Each new work adds one completion and one unshelved book.'}</p>}
-        <button className="secondary change-columns" onClick={() => { setError(''); setPreview(undefined) }}>Change columns</button>
+          : !goodreads && 'Each new work adds one completion and one unshelved book.'}</p>}
+        {goodreads && additions.length > 1 && <button className="secondary select-new" onClick={() => {
+          setError('')
+          setSelected(allNew ? selected.filter(line => !additions.includes(line)) : [...new Set([...selected, ...additions])])
+        }}>{allNew ? 'Clear new books' : 'Select all new books'} ({additions.length})</button>}
+        <button className="secondary change-columns" onClick={() => { setError(''); setPreview(undefined) }}>{goodreads ? 'Back to file' : 'Change columns'}</button>
         {!!preview.missing.length && <details className="absent">
           <summary>Missing from this file ({preview.missing.length})</summary>
           <p>These records stay in your library. Nothing will be removed.</p>
@@ -211,24 +234,30 @@ function ReviewRow({ row, choice, choose, checked, toggle }: {
   toggle: (checked: boolean) => void
 }) {
   const { line, title, author, status, reason, finished, choices } = row
-  const label = { add: 'New', update: 'Update', match: 'Match', skip: 'Skipped', error: 'Invalid' }[status]
+  const label = { list: 'Reading list', add: 'New', update: 'Update', match: 'Match', skip: 'Skipped', error: 'Invalid' }[status]
   const option = choice === undefined ? undefined : choices?.[choice]
   const reads = choices?.filter(item => item.readId) ?? []
-  const confirm = (status === 'add' || choices) && <label className="confirm-row">
+  const state = listState(row.goodreads?.shelf)
+  const action = status === 'list' ? 'Save as ' + (state === 'planned' ? 'planned' : state === 'reading' ? 'reading' : 'abandoned')
+    : 'I finished this book'
+  const confirm = (status === 'list' || status === 'add' || choices) && <label className="confirm-row">
     <input type="checkbox" checked={checked} disabled={!!choices && !option}
-      aria-label={`I finished this book · Row ${line} · ${title}`}
+      aria-label={`${action} · Row ${line} · ${title}`}
       onChange={event => toggle(event.target.checked)} />
-    I finished this book
+    {action}
   </label>
   // Incoming details stay together; options and confirmation form a second
   // group so a tall saved read cannot spread the details apart.
-  return <div className={'csv-row ' + status}>
+  return <div className={'csv-row ' + status + (row.goodreads ? ' goodreads' : '')}>
     <div className="incoming">
       <strong>Row {line} · {label}{row.source && <> · <bdi>{row.source}</bdi></>}</strong>
       <div><bdi>{title || '—'}</bdi> · <bdi>{author || '—'}</bdi></div>
-      <p>{finished?.trim() ? <>Finished · <bdi className="together">{finished}</bdi></> : 'Unknown finish date'}</p>
+      {row.goodreads && <GoodreadsDetails data={row.goodreads} />}
+      {row.goodreads && row.goodreads.shelf !== 'read'
+        ? row.goodreads.rawDate && <p>Date Read · <bdi>{row.goodreads.rawDate}</bdi></p>
+        : <p>{finished?.trim() ? <>Finished · <bdi className="together">{finished}</bdi></> : 'Unknown finish date'}</p>}
       {row.recordId && <p>Record ID · <bdi>{row.recordId}</bdi></p>}
-      {row.format && <p>{row.format}{row.edition && <> · <bdi>{row.edition}</bdi></>}</p>}
+      {row.format && <p>{row.format}{!row.goodreads && row.edition && <> · <bdi>{row.edition}</bdi></>}</p>}
       {row.rating && <p>Original rating · <span className="together">{row.rating} / {row.scale}</span></p>}
       {reason && <p className="match-reason"><KeepDates text={reason} /></p>}
     </div>
@@ -311,6 +340,7 @@ function RatingUpdate({ row, result, checked, toggle }: {
       <div><bdi>{row.title}</bdi> by <bdi>{row.author}</bdi></div>
       <p>Read {readNumber} · <DateText date={finished} /></p>
       {row.recordId && <p>Record ID · <bdi>{row.recordId}</bdi></p>}
+      {row.goodreads && <GoodreadsDetails data={row.goodreads} />}
       <p>Saved source rating <ScoreText value={state.scores[index]} /></p>
       <p>Incoming rating <ScoreText value={row} /></p>
       {state.scores.map((source, i) => i !== index &&

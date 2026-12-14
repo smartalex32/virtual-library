@@ -1,3 +1,4 @@
+import { GoodreadsDetails } from './GoodreadsDetails'
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Plus, Star, X } from 'lucide-react'
 import { separateImport, saveOverallRating, saveRead, trackReading, type CatalogBook, type CompletedBook, type GuestLibrary } from './catalog'
@@ -212,6 +213,10 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
       </>}
       {book.attempts?.map(attempt => attempt.state === 'abandoned' &&
         <p key={attempt.id} className="abandoned">Abandoned at {attempt.percent}%</p>)}
+      {book.listSource && <details className="sources">
+        <summary>Original reading list entry</summary>
+        <SourceDetails record={book.listSource} />
+      </details>}
       {reads.map((read, i) => <div key={read.id}>
         <article>
           <div>
@@ -275,7 +280,10 @@ function SourceDetails({ record }: { record: ImportRecord }) {
     {record.recordId && <p>Record ID · <bdi>{record.recordId}</bdi></p>}
     <p><bdi>{record.title}</bdi> · <bdi>{record.author}</bdi></p>
     <p>{record.format ?? 'Unknown edition'}{record.edition && <> · <bdi>{record.edition}</bdi></>}</p>
-    <p>Finished · <bdi>{record.finished?.trim() || 'Unknown'}</bdi></p>
+    {record.goodreads ? <>
+      <GoodreadsDetails data={record.goodreads} />
+      <p>Date Read · <bdi>{record.goodreads.rawDate || 'Unknown'}</bdi></p>
+    </> : <p>Finished · <bdi>{record.finished?.trim() || 'Unknown'}</bdi></p>}
     {(record.rating || record.ratingChanges) && <p>Original rating · {record.rating ?
       <span className="stars"><bdi>{record.rating}</bdi> / <bdi>{record.scale}</bdi></span> : 'Unrated'}</p>}
     {record.ratingChanges?.map((item, index) => <p key={index}>
