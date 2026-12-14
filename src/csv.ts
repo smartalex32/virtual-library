@@ -19,7 +19,7 @@ export type Mapping = {
   recordId?: number
 }
 type RecordRow = { line: number; cells: string[]; error?: string }
-type Csv = { headers: string[]; records: RecordRow[] }
+export type Csv = { headers: string[]; records: RecordRow[] }
 
 // Keep physical line numbers, even across empty lines and quoted line breaks.
 // An unclosed quote makes the remaining record boundaries unknowable.
@@ -129,10 +129,20 @@ function mappedColumns(headers: string[], mapping: Mapping) {
   }
 }
 
-export function reviewCsv({ headers, records }: Csv, mapping: CsvMapping, library: GuestLibrary) {
+export function mapCsv({ headers, records }: Csv, mapping: CsvMapping) {
   const mappedRow = mapping === 'audible' ? audibleColumns(headers)
     : mapping === 'storygraph' ? storyGraphColumns(headers)
     : mapping === 'goodreads' ? goodreadsColumns(headers) : mappedColumns(headers, mapping)
+  return records.flatMap(({ line, cells, error }) => {
+    const result = mappedRow(line, cells)
+    const items: { candidate: Candidate; error?: string }[] = Array.isArray(result) ? result : [result]
+    if (!error && cells.length !== headers.length) error = `Expected ${headers.length} columns, found ${cells.length}.`
+    return error ? [{ candidate: items[0].candidate, error }] : items
+  })
+}
+
+export function reviewCsv({ headers, records }: Csv, mapping: CsvMapping, library: GuestLibrary,
+  entries = mapCsv({ headers, records }, mapping)) {
   const hasRatings = mapping === 'storygraph' || (mapping === 'goodreads'
     ? headers.some(h => h.toLowerCase() === 'my rating') : typeof mapping !== 'string' && mapping.rating !== undefined)
   const source = typeof mapping === 'string'
@@ -172,12 +182,6 @@ export function reviewCsv({ headers, records }: Csv, mapping: CsvMapping, librar
   // contradict the first one even when one matches the saved score exactly.
   const seen = new Map<string, Candidate>()
   const conflicts = new Set<string>()
-  const entries = records.flatMap(({ line, cells, error }) => {
-    const result = mappedRow(line, cells)
-    const items: { candidate: Candidate; error?: string }[] = Array.isArray(result) ? result : [result]
-    if (!error && cells.length !== headers.length) error = `Expected ${headers.length} columns, found ${cells.length}.`
-    return error ? [{ candidate: items[0].candidate, error }] : items
-  })
   if (entries.length > 500) throw new ReadingError('Choose up to 500 entries including rereads.')
   let next = records.at(-1)!.line
   const parsed = entries.map(({ candidate: item, error }) => {

@@ -7,7 +7,7 @@
 .csv-file bdi { min-width: 0; }
 .csv form { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 14px; }
 .csv h3 { font-size: 20px; }
-.csv .change-columns { background: transparent; border: 0; margin: 4px 0; padding: 6px; }
+.csv .change-columns { width: auto; background: transparent; border: 0; margin: 4px 0; padding: 6px; }
 .csv .csv-row { border-top: 1px solid var(--line); padding: 12px 0; }
 .csv-row strong { display: block; font-size: 14px; color: var(--pine); margin-bottom: 4px; }
 .csv-row.skip strong { color: #844022; }
@@ -106,3 +106,16 @@
 @media (max-width: 460px) {
   .csv .audible-filters { grid-template-columns: 1fr; gap: 0; }
 }
+
+.csv-progress, .pending-file {
+  padding: 16px;
+  border-radius: 10px;
+  background: #edf2e9;
+}
+.csv-progress progress { display: block; margin: 12px 0 8px; }
+.pending-file strong { display: block; margin: 8px 0 4px; }
+.pending-file div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.pending-file button { width: auto; padding-inline: 12px; flex: 1 0 auto; }
+.csv .import-log { margin-top: 14px; border-top: 1px solid var(--line); }
+.import-log div { padding: 10px 0; border-top: 1px solid var(--line); }
+.csv .import-log p { margin-top: 3px; }

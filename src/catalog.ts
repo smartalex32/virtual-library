@@ -4,7 +4,7 @@ import {
 } from './reading'
 import { importRead, separate, type Separation } from './reconcile'
 import { protectedRating, ratingState, resolveRating } from './importRatings'
-import { parseCsv, proposedRating, reviewCsv, type CsvMapping } from './csv'
+import { mapCsv, type Csv, type ReviewedRow, parseCsv, proposedRating, reviewCsv, type CsvMapping } from './csv'
 import { saveOmnibus, type OmnibusDraft } from './omnibus'
 import { encodeCatalog, verifyCatalog } from './backup'
 import { completedEditions, intendedVolumes, validateDisplay, volumes, type Display } from './display'
@@ -33,16 +33,22 @@ export type CatalogBook = CompletedBook | UnfinishedBook
 // interpret placements for extra editions or split volumes.
 const storeName = 'completed-books'
 const placementStore = 'nook-placements'
+const stageStore = 'csv-stage'
+const historyStore = 'import-history'
 
 function openCatalog(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('virtual-library-guest', 5)
+    const request = indexedDB.open('virtual-library-guest', 6)
     request.onupgradeneeded = event => {
       if (event.oldVersion < 1) {
         // The generated key records insertion order independently of reading dates.
         request.result.createObjectStore(storeName, { autoIncrement: true })
       }
       if (event.oldVersion < 2) request.result.createObjectStore(placementStore, { keyPath: 'bookId' })
+      if (event.oldVersion < 6) {
+        request.result.createObjectStore(stageStore)
+        request.result.createObjectStore(historyStore, { keyPath: 'batchId' })
+      }
     }
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
@@ -62,18 +68,18 @@ function result<T>(request: IDBRequest<T>): Promise<T> {
 
 async function transact<T>(
   mode: 'readonly' | 'readwrite',
-  run: (books: IDBObjectStore, placements: IDBObjectStore) => Promise<T>,
+  run: (books: IDBObjectStore, placements: IDBObjectStore, staging: IDBObjectStore, history: IDBObjectStore) => Promise<T>,
 ): Promise<T> {
   const database = await openCatalog()
   try {
-    const tx = database.transaction([storeName, placementStore], mode)
+    const tx = database.transaction([storeName, placementStore, stageStore, historyStore], mode)
     const committed = new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve()
       tx.onabort = () => reject(tx.error ?? new Error('Library transaction aborted.'))
     })
     // A successful request can still be rolled back before the transaction commits.
     const [value] = await Promise.all([
-      run(tx.objectStore(storeName), tx.objectStore(placementStore)).catch(error => {
+      run(tx.objectStore(storeName), tx.objectStore(placementStore), tx.objectStore(stageStore), tx.objectStore(historyStore)).catch(error => {
         // A later write can throw synchronously after an earlier one succeeded.
         try { tx.abort() } catch { /* already aborted */ }
         throw error
@@ -173,6 +179,131 @@ export async function addCompletedBook(input: BookInput) {
   return book
 }
 
+export type ImportReceipt = {
+  batchId: string
+  source: string
+  date: string
+  added: number
+  updated: number
+  total: number
+}
+
+type Ticket = { id: string; revision: number }
+type Stage = Ticket & {
+  name: string
+  csv: Csv
+  mapping: CsvMapping
+  processed: number
+  entries: ReturnType<typeof mapCsv>
+  saved?: { rows: ReviewedRow[]; decisions: Record<number, number>; confirmed: boolean }
+}
+
+export function importStatus() {
+  return transact('readonly', async (_, __, staging, history) => {
+    const stage: Stage | undefined = await result(staging.get('pending'))
+    const receipts: ImportReceipt[] = await result(history.getAll())
+    return {
+      pending: stage && {
+        id: stage.id, revision: stage.revision, name: stage.name, processed: stage.processed,
+        total: stage.csv.records.length, confirmed: stage.saved?.confirmed, count: stage.saved?.rows.length,
+      },
+      receipts: receipts.sort((a, b) => b.date.localeCompare(a.date)),
+    }
+  })
+}
+
+async function pending(store: IDBObjectStore, ticket: Ticket) {
+  const stage: Stage | undefined = await result(store.get('pending'))
+  if (!stage || stage.id !== ticket.id || stage.revision !== ticket.revision) {
+    throw new ReadingError('This import changed in another tab. Close and reopen Import CSV.')
+  }
+  return stage
+}
+
+export async function stageCsv(name: string, csv: Csv, mapping: CsvMapping) {
+  // Check the mapping before saving a file the reader could never resume.
+  mapCsv({ headers: csv.headers, records: [] }, mapping)
+  const ticket = { id: crypto.randomUUID(), revision: 0 }
+  const stage: Stage = { ...ticket, name, csv, mapping, processed: 0, entries: [] }
+  await transact('readwrite', async (_, __, staging) => {
+    if (await result(staging.count())) throw new ReadingError('Reopen Import CSV to finish your pending review first.')
+    await result(staging.add(stage, 'pending'))
+  })
+  return ticket
+}
+
+export function discardCsv(ticket: Ticket) {
+  return transact('readwrite', async (_, __, staging) => {
+    await pending(staging, ticket)
+    await result(staging.delete('pending'))
+  })
+}
+
+// Each checkpoint covers whole CSV records, including every reread from a
+// single line. Reconcile across the full file only after the last checkpoint.
+export async function resumeCsv(ticket: Ticket, progress: (done: number, total: number) => void) {
+  let stage: Stage
+  do {
+    stage = await transact('readwrite', async (_, __, staging) => {
+      const draft = await pending(staging, ticket)
+      const { headers, records } = draft.csv
+      if (draft.processed < records.length) {
+        const chunk = records.slice(draft.processed, draft.processed + 50)
+        draft.entries.push(...mapCsv({ headers, records: chunk }, draft.mapping))
+        draft.processed += chunk.length
+        await result(staging.put(draft, 'pending'))
+      }
+      return draft
+    })
+    progress(stage.processed, stage.csv.records.length)
+  } while (stage.processed < stage.csv.records.length)
+  const { csv, mapping, saved, name } = stage
+  const review = reviewCsv(csv, mapping, await openLibrary(), stage.entries)
+  // A saved choice is an index into a particular set of match options.
+  // Never reinterpret it against a changed catalog.
+  const changed = !!saved && !sameSelection(review.rows, saved.rows)
+  return { ...review, ticket, csv, mapping, name, changed,
+    selected: changed ? [] : saved?.rows.map(r => r.selectionId) ?? [],
+    decisions: changed ? {} : saved?.decisions ?? {},
+  }
+}
+
+function sameSelection(rows: ReviewedRow[], selected: ReviewedRow[]) {
+  const ids = new Set(selected.map(r => r.selectionId))
+  return JSON.stringify(rows.filter(r => ids.has(r.selectionId))) === JSON.stringify(selected)
+}
+
+// Save a retriable confirmation before opening the catalog write transaction.
+// A stale tab can neither change it nor apply a later revision by mistake.
+export function saveCsvSelection(review: Awaited<ReturnType<typeof resumeCsv>>, selection: number[],
+  decisions: Record<number, number>, confirmed: boolean) {
+  const selected = new Set(selection)
+  const rows = review.rows.filter(row => selected.has(row.selectionId))
+  if ((confirmed && !rows.length) || rows.length !== selected.size || rows.some(r => r.status === 'error' || r.status === 'skip')) {
+    throw new ReadingError('Select only reviewed additions, matches or updates.')
+  }
+  return transact('readwrite', async (_, __, staging) => {
+    const stage = await pending(staging, review.ticket)
+    stage.saved = { rows, decisions: Object.fromEntries(rows.map(r => r.selectionId)
+      .filter(id => decisions[id] !== undefined).map(id => [id, decisions[id]])), confirmed }
+    stage.revision++
+    await result(staging.put(stage, 'pending'))
+    return { id: stage.id, revision: stage.revision }
+  })
+}
+
+export function applyStagedCsv(ticket: Ticket) {
+  return transact('readwrite', async (books, placements, staging, history) => {
+    if (await result(history.get(ticket.id))) return { library: await snapshot(books, placements), added: 0, updated: 0 }
+    const stage = await pending(staging, ticket)
+    if (!stage.saved?.confirmed) throw new ReadingError('Confirm your selection before importing.')
+    const { rows, decisions } = stage.saved
+    const outcome = await commitCsv(books, placements, history, stage.csv, stage.mapping, rows, decisions, stage.id)
+    await result(staging.delete('pending'))
+    return outcome
+  })
+}
+
 // The confirmation belongs to a specific file and mapping. Re-evaluate matches
 // under the write lock so concurrent imports cannot create a second completion.
 export async function previewCsv(text: string, columns: CsvMapping) {
@@ -189,85 +320,95 @@ export async function previewCsv(text: string, columns: CsvMapping) {
       if (!selected.size || selectionIds.some(id => !offered.has(id))) {
         throw new ReadingError('Select only reviewed additions, matches or updates.')
       }
-      return transact('readwrite', async (books, placements) => {
-        const [catalog, keys, arrangement] = await Promise.all([
-          result(books.getAll()), result(books.getAllKeys()), result(placements.getAll()),
-        ])
-        const key = new Map(catalog.map((book, i) => [book.id, keys[i]]))
-        const library = partition(catalog, arrangement)
-        const current = reviewCsv(csv, mapping, library).rows.filter(row => selected.has(row.selectionId))
-        if (current.every(row => row.imported)) return { library, added: 0 }
-        if (current.some(row => JSON.stringify(row) !== JSON.stringify(offered.get(row.selectionId)))) {
-          throw new ReadingError('Your catalog changed. Review the file again before importing.')
-        }
-        const batchId = crypto.randomUUID()
-        const existing = new Map(library.books.map(book => [book.id, book]))
-        const changed = new Set<CompletedBook>()
-        const additions = new Map<number, CompletedBook>()
-        const newReadIds = new Map<number, string>()
-        for (const row of current) {
-          const { selectionId, status, choices: options, defaultChoice, reason, imported, update, ...record } = row
-          if (status === 'list') {
-            const book = plannedBook(record)
-            book.attempts[0].state = listState(record)!
-            book.listSource = { ...record, batchId }
-            await result(books.add(book))
-            library.unfinished ??= []
-            library.unfinished.unshift(book)
-            continue
-          }
-          if (update) {
-            const book = existing.get(update.workId)!
-            const read = historyOf(book).reads.find(read => read.id === update.readId)!
-            const source = evidence(read)[update.index]
-            source.ratingChanges ??= []
-            source.ratingChanges.push({ batchId, line: row.line, rating: row.rating, scale: row.scale })
-            read.ratingOverride = update.state.override
-            read.rating = proposedRating(row, current, choices).score
-            changed.add(book)
-            continue
-          }
-          const index = choices[selectionId] ?? defaultChoice
-          const choice = index !== undefined && Number.isInteger(index) ? options?.[index] : undefined
-          if (status === 'match' && !choice) throw new ReadingError('Choose how to save row ' + row.line + '.')
-          const readId = choice?.linkSelection ? newReadIds.get(choice.linkSelection) : choice?.readId
-          if (choice?.linkSelection && !readId) {
-            throw new ReadingError('Select row ' + choice.afterLine + ' with the matching read before linking row ' + row.line + '.')
-          }
-          let book: CompletedBook
-          if (choice?.afterLine) {
-            const earlier = additions.get(choice.afterLine)
-            if (!earlier) throw new ReadingError('Select row ' + choice.afterLine + ' before adding its reread.')
-            book = earlier
-          } else if (choice?.workId) {
-            book = existing.get(choice.workId)!
-            changed.add(book)
-          } else if (additions.has(row.line)) {
-            // Multiple selected dates from one StoryGraph row share a work.
-            book = additions.get(row.line)!
-          } else {
-            book = completedBook({ ...record, completed: true })
-            book.readingHistory = { editions: [], reads: [] }
-            additions.set(row.line, book)
-          }
-          book.readingHistory ??= historyOf(book)
-          importRead(book.readingHistory, { ...record, batchId }, readId)
-          if (!readId) newReadIds.set(selectionId, book.readingHistory.reads.at(-1)!.id)
-        }
-        for (const book of [...changed, ...additions.values()]) {
-          validateHistory(book.readingHistory!)
-          validateDisplay(book)
-        }
-        for (const book of changed) await result(books.put(book, key.get(book.id)))
-        for (const book of additions.values()) {
-          await result(books.add(book))
-          library.books.unshift(book)
-        }
-        const updated = current.filter(row => row.update).length
-        return { library, added: current.length - updated, updated }
-      })
+      return transact('readwrite', (books, placements, _, history) =>
+        commitCsv(books, placements, history, csv, mapping, rows.filter(r => selected.has(r.selectionId)), choices, crypto.randomUUID()))
     },
   }
+}
+
+async function commitCsv(books: IDBObjectStore, placements: IDBObjectStore, history: IDBObjectStore,
+  csv: Csv, mapping: CsvMapping, reviewed: ReviewedRow[], choices: Record<number, number>, batchId: string) {
+  const selected = new Set(reviewed.map(row => row.selectionId))
+  const [catalog, keys, arrangement] = await Promise.all([
+    result(books.getAll()), result(books.getAllKeys()), result(placements.getAll()),
+  ])
+  const key = new Map(catalog.map((book, i) => [book.id, keys[i]]))
+  const library = partition(catalog, arrangement)
+  const current = reviewCsv(csv, mapping, library).rows.filter(row => selected.has(row.selectionId))
+  if (current.every(row => row.imported)) return { library, added: 0 }
+  if (!sameSelection(current, reviewed)) {
+    throw new ReadingError('Your catalog changed. Review the file again before importing.')
+  }
+  const existing = new Map(library.books.map(book => [book.id, book]))
+  const changed = new Set<CompletedBook>()
+  const additions = new Map<number, CompletedBook>()
+  const newReadIds = new Map<number, string>()
+  for (const row of current) {
+    const { selectionId, status, choices: options, defaultChoice, reason, imported, update, ...record } = row
+    if (status === 'list') {
+      const book = plannedBook(record)
+      book.attempts[0].state = listState(record)!
+      book.listSource = { ...record, batchId }
+      await result(books.add(book))
+      library.unfinished ??= []
+      library.unfinished.unshift(book)
+      continue
+    }
+    if (update) {
+      const book = existing.get(update.workId)!
+      const read = historyOf(book).reads.find(read => read.id === update.readId)!
+      const source = evidence(read)[update.index]
+      source.ratingChanges ??= []
+      source.ratingChanges.push({ batchId, line: row.line, rating: row.rating, scale: row.scale })
+      read.ratingOverride = update.state.override
+      read.rating = proposedRating(row, current, choices).score
+      changed.add(book)
+      continue
+    }
+    const index = choices[selectionId] ?? defaultChoice
+    const choice = index !== undefined && Number.isInteger(index) ? options?.[index] : undefined
+    if (status === 'match' && !choice) throw new ReadingError('Choose how to save row ' + row.line + '.')
+    const readId = choice?.linkSelection ? newReadIds.get(choice.linkSelection) : choice?.readId
+    if (choice?.linkSelection && !readId) {
+      throw new ReadingError('Select row ' + choice.afterLine + ' with the matching read before linking row ' + row.line + '.')
+    }
+    let book: CompletedBook
+    if (choice?.afterLine) {
+      const earlier = additions.get(choice.afterLine)
+      if (!earlier) throw new ReadingError('Select row ' + choice.afterLine + ' before adding its reread.')
+      book = earlier
+    } else if (choice?.workId) {
+      book = existing.get(choice.workId)!
+      changed.add(book)
+    } else if (additions.has(row.line)) {
+      // Multiple selected dates from one StoryGraph row share a work.
+      book = additions.get(row.line)!
+    } else {
+      book = completedBook({ ...record, completed: true })
+      book.readingHistory = { editions: [], reads: [] }
+      additions.set(row.line, book)
+    }
+    book.readingHistory ??= historyOf(book)
+    importRead(book.readingHistory, { ...record, batchId }, readId)
+    if (!readId) newReadIds.set(selectionId, book.readingHistory.reads.at(-1)!.id)
+  }
+  for (const book of [...changed, ...additions.values()]) {
+    validateHistory(book.readingHistory!)
+    validateDisplay(book)
+  }
+  for (const book of changed) await result(books.put(book, key.get(book.id)))
+  for (const book of additions.values()) {
+    await result(books.add(book))
+    library.books.unshift(book)
+  }
+  const updated = current.filter(row => row.update).length
+  const added = current.length - updated
+  const receipt: ImportReceipt = {
+    batchId, source: current[0].source || 'CSV', date: new Date().toISOString(), added, updated,
+    total: csv.records.length,
+  }
+  await result(history.add(receipt))
+  return { library, added, updated }
 }
 
 export function separateImport(previous: CompletedBook, action: Separation) {
