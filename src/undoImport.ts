@@ -1,6 +1,6 @@
 import type { CatalogBook } from './catalog'
 import { validateDisplay } from './display'
-import { latestScore, nativeScore, protectedRating, ratingState, resolveRating } from './importRatings'
+import { latestScore, nativeScore, protectedRating, ratingState, resolveRating, type Score } from './importRatings'
 import {
   evidence, listState, ReadingError, validateHistory, type Edition, type ImportRecord, type Read,
 } from './reading'
@@ -28,6 +28,8 @@ function editionOf(record: ImportRecord, editions: Edition[]) {
 }
 
 function reverseRatings(retained: ImportRecord[], batchId: string) {
+  // Where the undone revision sat in each record it revised.
+  const undone = new Map<ImportRecord, number>()
   let latestChanged = false
   let middleChanged = false
   let previousScore: number | null | undefined
@@ -37,6 +39,7 @@ function reverseRatings(retained: ImportRecord[], batchId: string) {
     const index = record.ratingChanges.findIndex(change => change.batchId === batchId)
     if (index < 0) continue
     const [revision] = record.ratingChanges.splice(index, 1)
+    undone.set(record, index)
     const successor = record.ratingChanges[index]
     // Skipping a middle revision also moves the next undo point back.
     if (successor) {
@@ -49,7 +52,7 @@ function reverseRatings(retained: ImportRecord[], batchId: string) {
     }
     if (!record.ratingChanges.length) delete record.ratingChanges
   }
-  return { latestChanged, previousScore, middleChanged, middleScore }
+  return { undone, latestChanged, previousScore, middleChanged, middleScore }
 }
 
 // Plan on a private copy. A conflict keeps the work intact, including the
@@ -122,9 +125,21 @@ function reverseRead(read: Read, editions: Edition[], batchId: string) {
   const adopting = remaining.filter(record => record === read.csv || record.ratingChanges?.length)
   const adoptable = (score: number | null) => score === null ||
     adopting.some(record => nativeScore(latestScore(record)) === score)
-  // Unrated is supported while no adopting source gives a score.
+  // Unrated is supported while every adopting source is blank. A score on
+  // another scale is evidence, not an Unrated choice.
   const supported = (score: number | null) => score === null ?
-    !adopting.some(record => nativeScore(latestScore(record)) !== null) : current(score)
+    adopting.every(record => latestScore(record).rating === undefined) : current(score)
+  // The values that may have kept the display during a continuing dispute.
+  // In a revised record, the values up to the undone revision were already
+  // reflected in the score it replaced, so only its later revisions count.
+  const surviving = (record: ImportRecord) => {
+    const index = reversed.undone.get(record)
+    return index === undefined ? [record, ...record.ratingChanges ?? []] : record.ratingChanges?.slice(index) ?? []
+  }
+  // A genuine blank backs Unrated. A score on another scale backs nothing.
+  const backs = (score: number | null, value: Score) =>
+    score === null ? value.rating === undefined : nativeScore(value) === score
+  const upheld = (score: number | null) => remaining.some(record => surviving(record).some(value => backs(score, value)))
   // The score displayed before the undone revision, if any.
   const restored = latestChanged ? reversed.previousScore : reversed.middleChanged ? reversed.middleScore : undefined
   if (!override && (primary || removed.length || latestChanged || reversed.middleChanged)) {
@@ -132,11 +147,11 @@ function reverseRead(read: Read, editions: Edition[], batchId: string) {
     const before = oldScore ?? null
     const resolved = resolveRating({ ...state, current: before, override: false })
     // A preferred source or an undisputed adoptable score decides. Otherwise
-    // keep a display a surviving source still supports, restore the score
-    // displayed before the undone revision if it is still reported, keep a
-    // score that was reported earlier, or fall back to the primary source.
+    // keep a display a surviving source or revision still supports, restore
+    // the score displayed before the undone revision if it is still reported,
+    // keep a score that was reported earlier, or fall back to the primary source.
     read.rating = resolved.settled && (state.preferred || adoptable(resolved.score)) ? resolved.score
-      : supported(before) ? before
+      : supported(before) || upheld(before) ? before
       : restored === null || reported(restored) ? restored!
       : before !== null && reported(before) ? before
       : read.csv ? nativeScore(latestScore(read.csv)) : null

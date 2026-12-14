@@ -385,3 +385,74 @@ test('undoing a link update never adopts the link’s own earlier score on an un
   await plan.apply()
   expect((await displayed()).rating ?? null).toBeNull()
 })
+
+// Each step imports one source's score for the same read. Blank is unrated.
+// The undone step is identified by its position in the sequence.
+async function sequence(steps: string[]) {
+  const batches: string[] = []
+  for (const step of steps) {
+    const [source, score] = step.split('=')
+    const known = new Set(batches)
+    await importRows(source, first.replace(',4,a', ',' + score + ',' + source.toLowerCase()))
+    batches.push((await importStatus()).receipts.find(r => !known.has(r.batchId))!.batchId)
+  }
+  return batches
+}
+const text = (score: number | null) => score === null ? 'unrated' : score + ' / 5'
+
+test.each([
+  // The reported continuing disputes keep what is displayed.
+  { steps: ['A=', 'B=3', 'A=2', 'C='], undo: 3, before: null, after: null },
+  { steps: ['A=', 'B=3', 'A=2', 'C=5'], undo: 3, before: null, after: null },
+  { steps: ['A=4', 'A=3', 'A=2', 'B=5', 'A=1'], undo: 1, before: 2, after: 2 },
+  { steps: ['A=4', 'A=2', 'A=', 'B=3', 'A=1'], undo: 1, before: null, after: null },
+  // An unrelated source revision leaves a disputed display alone.
+  { steps: ['A=', 'B=3', 'A=2', 'B=5', 'C=4'], undo: 3, before: null, after: null },
+  { steps: ['A=4', 'A=3', 'B=5', 'C=1', 'A=2'], undo: 1, before: 3, after: 4 },
+  // The display has lost its only support, so the replaced score returns.
+  { steps: ['A=4', 'A=', 'B=3', 'A=1'], undo: 1, before: null, after: 4 },
+  { steps: ['A=4', 'A=', 'B=3', 'A=4.1'], undo: 1, before: null, after: 4 },
+  { steps: ['A=', 'A=4', 'A=', 'B=3', 'C=5'], undo: 2, before: null, after: 4 },
+  { steps: ['A=', 'A=4', 'B=3', 'A=2'], undo: 1, before: 4, after: null },
+  { steps: ['A=4', 'A=2', 'B=5', 'A=1'], undo: 1, before: 2, after: 4 },
+  // A score settled by the remaining sources still decides.
+  { steps: ['A=4', 'A=2', 'B=5', 'A=5', 'C=1'], undo: 1, before: 5, after: 5 },
+  { steps: ['A=4', 'B=3', 'A=3'], undo: 2, before: 3, after: 3 },
+])('undo step $undo of $steps keeps the display only while surviving evidence supports it', async ({ steps, undo, before, after }) => {
+  const batches = await sequence(steps)
+  expect((await displayed()).rating ?? null).toBe(before)
+  const plan = await previewImportUndo(batches[undo])
+  const detail = plan.items[0].details[0]
+  if (before === after) expect(detail).not.toContain('Rating from')
+  else expect(detail).toContain('from ' + text(before) + ' to ' + text(after))
+  await plan.apply()
+  expect((await displayed()).rating ?? null).toBe(after)
+})
+
+test('an explicit rating survives undoing a source or revision during a dispute', async () => {
+  const batches = await sequence(['A=', 'B=3', 'A=2', 'C=5'])
+  const { books: [book] } = await openLibrary()
+  const read = await displayed()
+  await saveRead(book.id, read, { ...read, rating: 1 }, [], { override: true })
+  for (const undo of [3, 2]) {
+    const plan = await previewImportUndo(batches[undo])
+    expect(plan.items[0].details[0]).not.toContain('Rating from')
+    await plan.apply()
+    expect((await displayed()).rating).toBe(1)
+  }
+})
+
+test('a never-rated manual read stays unrated while its links dispute and change', async () => {
+  await addCompletedBook({ title: 'Earthsea', author: 'Le Guin', completed: true })
+  await importRows('X', first, { 2: 0 })
+  await importRows('Y', first.replace(',4,a', ',3,b'), { 2: 0 })
+  await importRows('X', first.replace(',4,a', ',2,a'))
+  await importRows('Z', first.replace(',4,a', ',5,c'), { 2: 0 })
+  expect((await displayed()).rating ?? null).toBeNull()
+  for (const undo of [await batch('Z'), (await displayed()).links![0].ratingChanges![0].batchId]) {
+    const plan = await previewImportUndo(undo)
+    expect(plan.items[0].details[0]).not.toContain('Rating from')
+    await plan.apply()
+    expect((await displayed()).rating ?? null).toBeNull()
+  }
+})
