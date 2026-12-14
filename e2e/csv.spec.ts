@@ -136,7 +136,7 @@ test(`a retained source date that supports a match is labelled apart from the sh
   await expect(matched).toContainText('Linking keeps the shown finish date, 2000-02-29.')
   await expect(dialog.getByLabel('Save row 2 as')).toHaveValue('0')
   // Dates and scores stay whole, and nothing scrolls sideways.
-  const pieces = dialog.locator('.nowrap')
+  const pieces = dialog.locator('.together')
   expect(await pieces.count()).toBeGreaterThan(5)
   const broken = await pieces.evaluateAll(els => els.flatMap(el => {
     const lines = new Set([...el.getClientRects()].map(r => Math.round(r.top)))
@@ -151,3 +151,34 @@ test(`a retained source date that supports a match is labelled apart from the sh
   }
 })
 }
+
+test('long finish and rating text wraps inside the review at 320px while short dates and scores stay whole', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.goto('/')
+  const dialog = page.getByRole('dialog')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const unbroken = 'Finished-on-the-overnight-ferry-somewhere-past-the-lighthouse-0000'
+  const rows = [
+    'Title,Author,Finished,Format,Edition,Rating,Scale',
+    'Lighthouse,Woolf,Thursday 23 September at 10 in the morning local time,Print,Original,4.2,5',
+    'Ferry,Jansson,2025-08-03,Print,Original,Excellent review with long freeform text,10',
+    `Tides,Carson,${unbroken},Print,Original,${'9'.repeat(48)},${'1'.repeat(40)}`,
+    'Harbor,Ozeki,2024-01-15,Print,Original,4.25,5',
+  ]
+  await button('Import CSV').click()
+  const chooser = page.waitForEvent('filechooser')
+  await button('Choose CSV').click()
+  await (await chooser).setFiles({ name: 'logs.csv', mimeType: 'text/csv', buffer: Buffer.from(rows.join('\n')) })
+  await button('Review rows').click()
+  await expect(dialog.locator('.csv-row')).toHaveCount(4)
+  for (const text of ['Thursday 23 September at 10 in the morning local time', unbroken,
+    'Excellent review with long freeform text / 10', `${'9'.repeat(48)} / ${'1'.repeat(40)}`, '2025-08-03', '4.25 / 5'])
+    await expect(dialog.locator('.together', { hasText: text })).toHaveCount(1)
+  const lines = (text: string) => dialog.locator('.together', { hasText: text }).evaluate(el =>
+    new Set([...el.getClientRects()].map(r => Math.round(r.top))).size)
+  for (const short of ['2025-08-03', '2024-01-15', '4.25 / 5']) expect(await lines(short)).toBe(1)
+  expect(await dialog.evaluate(el => [el, el.querySelector('.csv-body')!, ...el.querySelectorAll('.csv-row')]
+    .every(box => box.scrollWidth <= box.clientWidth))).toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.screenshot({ path: test.info().outputPath('long-values-320.png'), fullPage: true })
+})

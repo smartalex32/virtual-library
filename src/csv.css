@@ -54,7 +54,8 @@
   .csv .csv-row.match .match-options { grid-area: 1 / 2 / 7; margin-top: 0; align-self: start; }
   .csv .csv-row.match .confirm-row { grid-area: 7 / 2; max-width: none; }
 }
-.csv .nowrap { white-space: nowrap; }
+/* Short dates and scores move to the next line as a unit; longer values wrap. */
+.csv .together { display: inline-block; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .csv .csv-row { overflow-wrap: anywhere; }
 .csv .saved-read + .saved-read { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .csv .saved-read > b { display: block; color: var(--pine); }
