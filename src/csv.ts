@@ -1,6 +1,7 @@
+import { latestScore, ratingState, resolveRating, sourceKey, type RatingState } from './importRatings'
 import { finishDate, recordKey, suggest, suggestInFile, workKey, type Candidate, type Choice } from './reconcile'
 import type { CompletedBook, GuestLibrary } from './catalog'
-import { checkDate, evidence, formats, historyOf, ReadingError } from './reading'
+import { checkDate, evidence, formats, historyOf, ReadingError, type Read } from './reading'
 
 export const maxCsvBytes = 256 * 1024
 export type Mapping = {
@@ -69,14 +70,22 @@ export function parseCsv(text: string): Csv {
 }
 
 export type ReviewedRow = Candidate & {
-  status: 'add' | 'skip' | 'error' | 'match'
+  status: 'add' | 'skip' | 'error' | 'match' | 'update'
+  update?: {
+    workId: string
+    readId: string
+    readNumber: number
+    finished: string | null
+    index: number
+    state: RatingState
+  }
   reason?: string
   choices?: Choice[]
   defaultChoice?: number
   imported?: boolean
 }
 
-export function reviewCsv({ headers, records }: Csv, mapping: Mapping, library: GuestLibrary): ReviewedRow[] {
+export function reviewCsv({ headers, records }: Csv, mapping: Mapping, library: GuestLibrary) {
   const { title, author, finished, source, ...extra } = mapping
   const columns = [title, author, ...(finished === null ? [] : [finished]), ...Object.values(extra).filter(i => i !== undefined)]
   if (columns.some(i => !Number.isInteger(i) || !headers[i]) || new Set(columns).size !== columns.length) {
@@ -86,7 +95,9 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping, library: 
   if (extra.scale !== undefined && extra.rating === undefined) throw new ReadingError('Map the rating for this scale.')
   const books = new Map<string, CompletedBook[]>()
   const blocked = new Map<string, string>()
-  const imported = new Set<string>()
+  const log = sourceKey(source?.trim() || undefined)
+  const imported = new Map<string, { book: CompletedBook; read: Read; readNumber: number; index: number }>()
+  const missing = new Map<string, Candidate>()
   for (const book of library.books) {
     const id = workKey(book)
     const group = books.get(id) ?? []
@@ -95,8 +106,13 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping, library: 
     for (const part of book.display?.omnibus?.works ?? []) {
       blocked.set(workKey({ title: part.title, author: book.author }), 'Already listed in a collection volume.')
     }
-    for (const read of historyOf(book).reads) {
-      for (const record of evidence(read)) imported.add(recordKey(record))
+    for (const [i, read] of historyOf(book).reads.entries()) {
+      for (const [index, record] of evidence(read).entries()) {
+        if (sourceKey(record.source) !== log) continue
+        const key = recordKey(record)
+        imported.set(key, { book, read, readNumber: i + 1, index })
+        missing.set(key, { ...record, ...latestScore(record) })
+      }
     }
   }
   for (const book of library.unfinished ?? []) blocked.set(workKey(book), 'Already on your reading list. Finish it there.')
@@ -128,14 +144,31 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping, library: 
       try { checkDate(finishDate(candidate)) }
       catch { error = 'Invalid finish date. Use YYYY‑MM‑DD, YYYY‑MM, YYYY or ~YYYY.' }
     }
+    const record = recordKey(candidate)
+    missing.delete(record)
     if (error) return { ...candidate, status: 'error', reason: error }
     const id = workKey(candidate)
-    const record = recordKey(candidate)
-    if (imported.has(record)) return { ...candidate, status: 'skip', imported: true,
-      reason: 'Already imported. Your saved details will stay unchanged.' }
     const duplicate = seen.get(record)
     if (duplicate) return { ...candidate, status: 'skip', reason: 'Same record as row ' + duplicate + '.' }
     seen.set(record, line)
+    const saved = imported.get(record)
+    if (saved) {
+      const { book, read, readNumber, index } = saved
+      const original = evidence(read)[index]
+      if (workKey(original) !== id) {
+        return { ...candidate, status: 'error', reason: 'This record ID belongs to another book. Check the source and ID.' }
+      }
+      const prior = latestScore(original)
+      if (extra.rating !== undefined && (prior.rating !== rating || prior.scale !== candidate.scale)) {
+        return { ...candidate, status: 'update', update: {
+          workId: book.id, readId: read.id, readNumber, finished: read.finished, index, state: ratingState(read),
+        } }
+      }
+      return { ...candidate, status: 'skip', imported: true,
+        reason: ratingState(read).override
+          ? 'Already imported. Your rating stays ' + (read.rating == null ? 'unrated.' : read.rating + ' / 5.')
+          : 'Already imported. Your saved details will stay unchanged.' }
+    }
     const reason = blocked.get(id)
     if (reason) return { ...candidate, status: 'skip', reason }
     const first = pending.get(id)
@@ -164,5 +197,21 @@ export function reviewCsv({ headers, records }: Csv, mapping: Mapping, library: 
       previous.reason = row.reason = 'Multiple rows match this read. Review each one separately.'
     } else automatic.set(id, row)
   }
-  return rows
+  return { rows, missing: [...missing.values()] }
+}
+
+// A file can revise several records for one read. Preview the same combined
+// result for each selected row, regardless of their order in the file.
+export function proposedRating(row: ReviewedRow, selected: ReviewedRow[], decisions: Record<number, number>) {
+  const { state, workId, readId } = row.update!
+  const scores = state.scores.slice()
+  for (const item of new Set([...selected, row])) {
+    const index = decisions[item.line] ?? item.defaultChoice
+    const target = item.update ?? (index === undefined ? undefined : item.choices?.[index])
+    if (target?.workId !== workId || target.readId !== readId) continue
+    const { rating, scale } = item
+    if (item.update) scores[item.update.index] = { ...scores[item.update.index], rating, scale }
+    else scores.push({ source: item.source ?? 'CSV', rating, scale })
+  }
+  return resolveRating({ ...state, scores })
 }

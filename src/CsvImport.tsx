@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { previewCsv, type GuestLibrary } from './catalog'
-import { maxCsvBytes, parseCsv, type ReviewedRow } from './csv'
+import { maxCsvBytes, parseCsv, proposedRating, type ReviewedRow } from './csv'
+import type { Score } from './importRatings'
 import type { SavedRead, SourceRecord } from './reconcile'
 import { ReadingError } from './reading'
 import './history.css'
@@ -81,10 +82,11 @@ export function CsvImport({ onSaved, close }: {
     setBusy('Importing…')
     setError('')
     try {
-      const { library, added } = await preview.apply(selected, decisions)
+      const { library, added, updated } = await preview.apply(selected, decisions)
       onSaved(library)
       const matched = preview.rows.some(row => selected.includes(row.line) && row.status === 'match')
-      close(added && matched ? 'Saved source records. Review or separate them in Reading history.' : added ? `Imported ${added} completed ${added === 1 ? 'book' : 'books'}.` :
+      close(updated ? 'Saved your selected changes. See past ratings in Reading history.' :
+        added && matched ? 'Saved source records. Review or separate them in Reading history.' : added ? `Imported ${added} completed ${added === 1 ? 'book' : 'books'}.` :
         'These books are already in your catalog. Nothing added.')
     } catch (cause) {
       setError(cause instanceof ReadingError ? cause.message : 'Nothing imported. Free up space and try again.')
@@ -93,8 +95,15 @@ export function CsvImport({ onSaved, close }: {
     }
   }
 
+  function toggleRow(line: number, checked: boolean) {
+    setError('')
+    setSelected(checked ? [...selected, line] : selected.filter(id => id !== line))
+  }
+
   const count = (status: ReviewedRow['status']) => preview?.rows.filter(row => row.status === status).length ?? 0
   const matches = count('match')
+  const updates = count('update')
+  const checkedRows = preview?.rows.filter(row => selected.includes(row.line)) ?? []
   return <dialog ref={dialog} className="history csv" aria-labelledby="csv-title"
     onCancel={event => { event.preventDefault(); if (!busy) close() }}>
     <button className="dismiss" aria-label="Close import" disabled={!!busy} onClick={() => close()}>
@@ -159,18 +168,29 @@ export function CsvImport({ onSaved, close }: {
         </form>}
       </fieldset>
       {preview && <fieldset disabled={!!busy}>
-        <legend>{count('add')} new · {matches ? matches + (matches === 1 ? ' match · ' : ' matches · ') : ''}{count('skip')} skipped · {count('error')} invalid</legend>
-        <p>Check only books you finished. {matches
-          ? 'The count includes linked rows. Linking keeps the first date and score. Separate records in Reading history.'
-          : 'Each new work adds one completion and one unshelved book.'}</p>
+        <legend>{updates > 0 && <>{updates} {updates === 1 ? 'update' : 'updates'} · </>}
+          {count('add')} new · {matches ? matches + (matches === 1 ? ' match · ' : ' matches · ') : ''}
+          {count('skip')} skipped · {count('error')} invalid</legend>
+        {updates > 0 && <p>Choose which source ratings to update. Your other details stay the same.</p>}
+        {(!!matches || !!count('add')) && <p>Check only books you finished. {matches
+          ? 'The count includes linked rows. Linking keeps the first date and score unless you select a rating update. Separate records in Reading history.'
+          : 'Each new work adds one completion and one unshelved book.'}</p>}
         <button className="secondary change-columns" onClick={() => { setError(''); setPreview(undefined) }}>Change columns</button>
-        {preview.rows.map(row => <ReviewRow key={row.line} row={row}
+        {!!preview.missing.length && <details className="absent">
+          <summary>Missing from this file ({preview.missing.length})</summary>
+          <p>These records stay in your library. Nothing will be removed.</p>
+          <ul>{preview.missing.map((item, i) => <li key={i}>
+            <bdi>{item.title}</bdi> by <bdi>{item.author}</bdi>
+            <p><bdi>{item.source ?? 'CSV'}</bdi> · <DateText date={item.finished} /> · <ScoreText value={item} /></p>
+            {item.recordId && <p>Record ID · <bdi>{item.recordId}</bdi></p>}
+          </li>)}</ul>
+        </details>}
+        {preview.rows.map(row => row.update ? <RatingUpdate key={row.line} row={row}
+          result={proposedRating(row, checkedRows, decisions)} checked={selected.includes(row.line)}
+          toggle={checked => toggleRow(row.line, checked)} /> : <ReviewRow key={row.line} row={row}
           choice={decisions[row.line] ?? row.defaultChoice}
           choose={index => { setError(''); decide({ ...decisions, [row.line]: index }) }}
-          checked={selected.includes(row.line)} toggle={checked => {
-            setError('')
-            setSelected(checked ? [...selected, row.line] : selected.filter(id => id !== row.line))
-          }} />)}
+          checked={selected.includes(row.line)} toggle={checked => toggleRow(row.line, checked)} />)}
       </fieldset>}
     </div>
     {error && <p role="alert">{error}</p>}
@@ -191,7 +211,7 @@ function ReviewRow({ row, choice, choose, checked, toggle }: {
   toggle: (checked: boolean) => void
 }) {
   const { line, title, author, status, reason, finished, choices } = row
-  const label = { add: 'New', match: 'Match', skip: 'Skipped', error: 'Invalid' }[status]
+  const label = { add: 'New', update: 'Update', match: 'Match', skip: 'Skipped', error: 'Invalid' }[status]
   const option = choice === undefined ? undefined : choices?.[choice]
   const reads = choices?.filter(item => item.readId) ?? []
   const confirm = (status === 'add' || choices) && <label className="confirm-row">
@@ -271,4 +291,43 @@ function SavedReadSummary({ label, read }: { label: string; read: SavedRead }) {
       {matched.finished !== finished && <><br />Linking keeps the shown finish date, <DateText date={finished} end="." /></>}
     </p>}
   </section>
+}
+
+function ScoreText({ value }: { value: Score }) {
+  return value.rating ? <span className="together"><bdi>{value.rating}</bdi> / <bdi>{value.scale}</bdi></span> : <>Unrated</>
+}
+
+function RatingUpdate({ row, result, checked, toggle }: {
+  row: ReviewedRow
+  result: ReturnType<typeof proposedRating>
+  checked: boolean
+  toggle: (value: boolean) => void
+}) {
+  const { state, index, readNumber, finished } = row.update!
+  const display = (score: number | null) => score === null ? 'Unrated' : score + ' / 5'
+  return <div className="csv-row match update">
+    <div className="incoming">
+      <strong>Row {row.line} · Update · <bdi>{row.source ?? 'CSV'}</bdi></strong>
+      <div><bdi>{row.title}</bdi> by <bdi>{row.author}</bdi></div>
+      <p>Read {readNumber} · <DateText date={finished} /></p>
+      {row.recordId && <p>Record ID · <bdi>{row.recordId}</bdi></p>}
+      <p>Saved source rating <ScoreText value={state.scores[index]} /></p>
+      <p>Incoming rating <ScoreText value={row} /></p>
+      {state.scores.map((source, i) => i !== index &&
+        <p key={i}><bdi>{source.source}</bdi> · <ScoreText value={source} /></p>)}
+    </div>
+    <div className="match-side">
+      <div className="match-options" aria-live="polite">
+        <strong>{result.score === state.current ? 'Keep' : 'Change to'} <span className="together">{display(result.score)}</span></strong>
+        {result.score !== state.current && <p>Currently <span className="together">{display(state.current)}</span></p>}
+        {state.preferred && <p>Preferred source · <bdi>{state.preferred}</bdi></p>}
+        <p>{result.reason}</p>
+      </div>
+      <label className="confirm-row">
+        <input type="checkbox" checked={checked} aria-label={`Update source rating · Row ${row.line} · ${row.title}`}
+          onChange={event => toggle(event.target.checked)} />
+        Update source rating
+      </label>
+    </div>
+  </div>
 }

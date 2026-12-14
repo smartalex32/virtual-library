@@ -189,3 +189,7 @@
   .separating .source-details { grid-row: span 2; margin: 0; }
   .separating .history-actions { grid-column: 2; margin-top: 10px; align-self: end; }
 }
+.history .protect-score { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.history .protect-score input { flex-shrink: 0; }
+.history .protect-score + label + p { margin: 6px 0 0; }
+.history .source-details .stars { display: inline-block; white-space: normal; max-width: 100%; }

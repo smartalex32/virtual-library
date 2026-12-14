@@ -18,6 +18,7 @@ export type ImportRecord = {
   edition?: string
   rating?: string
   scale?: string
+  ratingChanges?: { batchId: string; line: number; rating?: string; scale?: string }[]
 }
 
 export function evidence(read: Read) {
@@ -31,6 +32,8 @@ export type Read = {
   started: string | null
   finished: string | null
   rating?: number | null
+  ratingOverride?: boolean
+  preferredSource?: string
   csv?: ImportRecord
   links?: ImportRecord[]
   // Only editions introduced by linking may be removed on separation.
@@ -120,6 +123,10 @@ export function validateHistory(history: ReadingHistory) {
           read.linkedEditionIds.some(id => !read.editionIds.includes(id))))) {
       throw new ReadingError('Invalid import association.')
     }
+    if ((read.ratingOverride !== undefined && typeof read.ratingOverride !== 'boolean') ||
+        (read.preferredSource !== undefined && !evidence(read).some(r => (r.source ?? 'CSV') === read.preferredSource))) {
+      throw new ReadingError('Invalid rating preference.')
+    }
     for (const source of evidence(read)) {
       if (!source || !Number.isSafeInteger(source.line) || source.line < 2 ||
           [source.batchId, source.title, source.author].some(field => typeof field !== 'string' || !field.trim()) ||
@@ -129,6 +136,12 @@ export function validateHistory(history: ReadingHistory) {
           (source.format !== undefined && !formats.includes(source.format)) ||
           (source.edition && !source.format) || !!source.rating !== !!source.scale) {
         throw new ReadingError('Invalid CSV import record.')
+      }
+      if (source.ratingChanges !== undefined && (!Array.isArray(source.ratingChanges) ||
+          source.ratingChanges.some(item => !item || typeof item.batchId !== 'string' || !item.batchId.trim() ||
+            !Number.isSafeInteger(item.line) || item.line < 2 || !!item.rating !== !!item.scale ||
+            [item.rating, item.scale].some(value => value !== undefined && (typeof value !== 'string' || !value.trim()))))) {
+        throw new ReadingError('Invalid rating history.')
       }
     }
     checkDate(read.started)

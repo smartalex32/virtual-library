@@ -1,9 +1,10 @@
 import {
-  historyOf, ReadingError, updateAttempts, validateAttempts, validateHistory,
+  evidence, historyOf, ReadingError, updateAttempts, validateAttempts, validateHistory,
   type Attempt, type Edition, type Read, type ReadingAction, type ReadingHistory,
 } from './reading'
 import { importRead, separate, type Separation } from './reconcile'
-import { parseCsv, reviewCsv, type Mapping } from './csv'
+import { protectedRating, ratingState, resolveRating } from './importRatings'
+import { parseCsv, proposedRating, reviewCsv, type Mapping } from './csv'
 import { saveOmnibus, type OmnibusDraft } from './omnibus'
 import { encodeCatalog, verifyCatalog } from './backup'
 import { completedEditions, intendedVolumes, validateDisplay, volumes, type Display } from './display'
@@ -176,15 +177,15 @@ export async function addCompletedBook(input: BookInput) {
 export async function previewCsv(text: string, columns: Mapping) {
   const csv = parseCsv(text)
   const mapping = { ...columns }
-  const rows = reviewCsv(csv, mapping, await openLibrary())
-  const offered = new Map(rows.filter(row => row.status === 'add' || row.status === 'match').map(row => [row.line, row]))
+  const { rows, missing } = reviewCsv(csv, mapping, await openLibrary())
+  const offered = new Map(rows.filter(row => row.status === 'add' || row.status === 'match' || row.status === 'update').map(row => [row.line, row]))
   return {
-    rows: structuredClone(rows),
+    rows: structuredClone(rows), missing,
     async apply(lines: number[], decisions: Record<number, number> = {}) {
       const selected = new Set(lines)
       const choices = { ...decisions }
       if (!selected.size || lines.some(line => !offered.has(line))) {
-        throw new ReadingError('Select only reviewed additions or matches.')
+        throw new ReadingError('Select only reviewed additions, matches or updates.')
       }
       return transact('readwrite', async (books, placements) => {
         const [catalog, keys, arrangement] = await Promise.all([
@@ -192,7 +193,7 @@ export async function previewCsv(text: string, columns: Mapping) {
         ])
         const key = new Map(catalog.map((book, i) => [book.id, keys[i]]))
         const library = partition(catalog, arrangement)
-        const current = reviewCsv(csv, mapping, library).filter(row => selected.has(row.line))
+        const current = reviewCsv(csv, mapping, library).rows.filter(row => selected.has(row.line))
         if (current.every(row => row.imported)) return { library, added: 0 }
         if (current.some(row => JSON.stringify(row) !== JSON.stringify(offered.get(row.line)))) {
           throw new ReadingError('Your catalog changed. Review the file again before importing.')
@@ -202,7 +203,18 @@ export async function previewCsv(text: string, columns: Mapping) {
         const changed = new Set<CompletedBook>()
         const additions = new Map<number, CompletedBook>()
         for (const row of current) {
-          const { status, choices: options, defaultChoice, reason, imported, ...record } = row
+          const { status, choices: options, defaultChoice, reason, imported, update, ...record } = row
+          if (update) {
+            const book = existing.get(update.workId)!
+            const read = historyOf(book).reads.find(read => read.id === update.readId)!
+            const source = evidence(read)[update.index]
+            source.ratingChanges ??= []
+            source.ratingChanges.push({ batchId, line: row.line, rating: row.rating, scale: row.scale })
+            read.ratingOverride = update.state.override
+            read.rating = proposedRating(row, current, choices).score
+            changed.add(book)
+            continue
+          }
           const index = choices[row.line] ?? defaultChoice
           const choice = index !== undefined && Number.isInteger(index) ? options?.[index] : undefined
           if (status === 'match' && !choice) throw new ReadingError('Choose how to save row ' + row.line + '.')
@@ -232,7 +244,8 @@ export async function previewCsv(text: string, columns: Mapping) {
           await result(books.add(book))
           library.books.unshift(book)
         }
-        return { library, added: current.length }
+        const updated = current.filter(row => row.update).length
+        return { library, added: current.length - updated, updated }
       })
     },
   }
@@ -377,7 +390,8 @@ export function saveOverallRating(previous: CompletedBook, rating: number | null
 
 type ReadDetails = Pick<Read, 'started' | 'finished' | 'editionIds' | 'rating'>
 
-export function saveRead(bookId: string, previous: Read | null, details: ReadDetails, additions: Edition[]): Promise<GuestLibrary> {
+export function saveRead(bookId: string, previous: Read | null, details: ReadDetails, additions: Edition[],
+  policy?: { override: boolean; preferred?: string }): Promise<GuestLibrary> {
   return editBook(bookId, book => {
     if (!book.completed) throw new ReadingError('Confirm your first completion before editing reads.')
     const history = historyOf(book)
@@ -386,14 +400,26 @@ export function saveRead(bookId: string, previous: Read | null, details: ReadDet
     if (previous) {
       const saved = history.reads.find(read => read.id === previous.id)
       if (!saved || saved.started !== previous.started || saved.finished !== previous.finished ||
-          saved.rating !== previous.rating || saved.editionIds.length !== previous.editionIds.length ||
+          saved.rating !== previous.rating ||
+          (policy && JSON.stringify(ratingState(saved)) !== JSON.stringify(ratingState(previous))) ||
+          saved.editionIds.length !== previous.editionIds.length ||
           saved.editionIds.some((id, i) => id !== previous.editionIds[i])) {
         throw new ReadingError('This read changed in another tab. Reload to see the latest details.')
       }
       if (saved.linkedEditionIds) {
         saved.linkedEditionIds = saved.linkedEditionIds.filter(id => editionIds.includes(id))
       }
+      const changedRating = rating !== undefined && (saved.rating ?? null) !== rating
+      const wasProtected = protectedRating(saved)
       Object.assign(saved, changes)
+      if (policy) {
+        if (policy.preferred) saved.preferredSource = policy.preferred
+        else delete saved.preferredSource
+        saved.ratingOverride = policy.override
+        if (!policy.override) {
+          saved.rating = resolveRating({ ...ratingState(saved), current: previous.rating ?? null }).score
+        }
+      } else if (changedRating || wasProtected) saved.ratingOverride = true
     } else {
       history.reads.push({ ...changes, id: crypto.randomUUID() })
     }

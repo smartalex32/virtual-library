@@ -12,6 +12,10 @@ Review the rows before confirming completions. For matching titles and authors, 
 
 Open **Reading history** → **Source records** to compare original dates and scores or separate a mistaken match. Repeating the same import respects these choices. Keep the same source name and column mapping when re-importing.
 
+When a rating changes, compare the saved and incoming scores and check **Update source rating** to accept that revision. An empty cell in a mapped rating column means unrated. Leave the column unmapped to skip rating updates. Missing records stay in the library. **Source records** keeps the original score, scale and later revisions.
+
+In **Reading history**, edit a read to choose its **Preferred source**. Changing the rating yourself protects it, including a choice of **Unrated**. Clear **Keep my rating on re-import** to follow imported scores again. Conflicts without a preference keep the displayed rating. Only quarter-star ratings out of five can set it automatically.
+
 ## Track a book in progress
 
 Enter a title and author and choose **Plan to read**. In the reading list, open **Track reading** → **Start reading**. Save progress as a whole percentage. Even 100% leaves the book in the reading list until you choose **Mark finished** → **Confirm completion**.
