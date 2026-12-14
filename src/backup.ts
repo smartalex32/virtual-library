@@ -21,7 +21,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const data = JSON.parse(file)
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
-    (data.version === 2 && Array.isArray(library.unfinished) && library.unfinished.length > 0)
+    (data.version === 2 && Array.isArray(library.unfinished))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       data.sha256 !== await checksum(library)) {

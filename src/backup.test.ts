@@ -1,3 +1,4 @@
+import { encodeCatalog, verifyCatalog } from './backup'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { addCompletedBook, exportCatalog, openLibrary, planBook, restoreCatalog, ShelfHistory, type GuestLibrary } from './catalog'
@@ -120,4 +121,9 @@ test('even a checksummed file cannot place an unfinished work or invent progress
     await expect(restoreCatalog(await rewrite(file, edit))).rejects.toThrow()
     expect(await openLibrary()).toEqual({ books: [], placements: [] })
   }
+})
+
+test('the portable format accepts an explicitly empty reading list', async () => {
+  const library = { ...await example(), unfinished: [] }
+  expect(await verifyCatalog(await encodeCatalog(library))).toEqual(library)
 })
