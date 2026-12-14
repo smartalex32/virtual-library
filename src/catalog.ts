@@ -399,8 +399,10 @@ export class ShelfHistory {
       const { bookId } = action
       const source = library.placements.find(p => p.bookId === bookId)!
       const shelf = isShelved(source) ? source.shelf : 0
-      const before = shelf ? shelfRow(library.placements, shelf) : [source]
-      this.past.push(structuredClone({ shelf, bookId, before, after: before.filter(p => p !== source) }))
+      // Only the removed position was checked against the caller's snapshot.
+      // Keep any neighbors another tab placed before the transaction.
+      const after = shelf ? shelfRow(saved.placements, shelf) : []
+      this.past.push(structuredClone({ shelf, bookId, before: [...after, source], after }))
       this.future = []
     } else if (action.type === 'archive' || action.type === 'remove') {
       // A spatial undo must never reintroduce a volume taken out of circulation.

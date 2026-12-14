@@ -136,3 +136,15 @@ test('unshelving from either surface supports undo and redo, and archiving ends 
   expect(history.canRedo).toBe(false)
   expect(history.canUndo).toBe(false)
 })
+
+test('unshelve undo and redo keep a neighbor placed by another tab before removal', async () => {
+  const [book] = (await mixed()).books
+  const neighbor = await addCompletedBook({ title: 'Jazz', author: 'Toni Morrison', completed: true })
+  const seen = await placeBook(book.id, shelves[0][1])
+  const updated = await placeBook(neighbor.id, shelves[0][4])
+  const history = new ShelfHistory()
+  const freed = await history.display(seen, book.id, { type: 'unshelve', bookId: book.id })
+  expect(freed.placements).toEqual(updated.placements.filter(p => p.bookId === neighbor.id))
+  expect((await history.undo()).placements).toEqual(updated.placements)
+  expect(await history.redo()).toEqual(freed)
+})
