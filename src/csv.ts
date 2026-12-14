@@ -1,8 +1,19 @@
-import type { GuestLibrary } from './catalog'
-import { checkDate, historyOf, ReadingError } from './reading'
+import { finishDate, recordKey, suggest, workKey, type Candidate, type Choice } from './reconcile'
+import type { CompletedBook, GuestLibrary } from './catalog'
+import { checkDate, evidence, formats, historyOf, ReadingError } from './reading'
 
 export const maxCsvBytes = 256 * 1024
-export type Mapping = { title: number; author: number; finished: number | null }
+export type Mapping = {
+  title: number
+  author: number
+  finished: number | null
+  source?: string
+  format?: number
+  edition?: number
+  rating?: number
+  scale?: number
+  recordId?: number
+}
 type RecordRow = { line: number; cells: string[]; error?: string }
 type Csv = { headers: string[]; records: RecordRow[] }
 
@@ -57,54 +68,102 @@ export function parseCsv(text: string): Csv {
   return { headers: header.cells.map(cell => cell.trim()), records }
 }
 
-type Candidate = { line: number; title: string; author: string; finished: string | null; originalDate: string | null }
 export type ReviewedRow = Candidate & {
-  status: 'add' | 'skip' | 'error'
+  status: 'add' | 'skip' | 'error' | 'match'
   reason?: string
-}
-
-function key(title: string, author: string) {
-  const normalize = (s: string) => s.normalize('NFKC').trim().toUpperCase().replace(/\s+/g, ' ')
-  return JSON.stringify([normalize(title), normalize(author)])
+  choices?: Choice[]
+  defaultChoice?: number
+  imported?: boolean
 }
 
 export function reviewCsv({ headers, records }: Csv, mapping: Mapping, library: GuestLibrary): ReviewedRow[] {
-  const { title, author, finished } = mapping
-  const columns = finished === null ? [title, author] : [title, author, finished]
+  const { title, author, finished, source, ...extra } = mapping
+  const columns = [title, author, ...(finished === null ? [] : [finished]), ...Object.values(extra).filter(i => i !== undefined)]
   if (columns.some(i => !Number.isInteger(i) || !headers[i]) || new Set(columns).size !== columns.length) {
     throw new ReadingError('Choose a different column for each field.')
   }
-  const known = new Map<string, string>()
+  if (extra.edition !== undefined && extra.format === undefined) throw new ReadingError('Map the format for each edition.')
+  if (extra.scale !== undefined && extra.rating === undefined) throw new ReadingError('Map the rating for this scale.')
+  const books = new Map<string, CompletedBook[]>()
+  const blocked = new Map<string, string>()
+  const imported = new Set<string>()
   for (const book of library.books) {
-    known.set(key(book.title, book.author), 'Already in your catalog. Add rereads in Reading history.')
+    const id = workKey(book)
+    const group = books.get(id) ?? []
+    group.push(book)
+    books.set(id, group)
     for (const part of book.display?.omnibus?.works ?? []) {
-      known.set(key(part.title, book.author), 'Already listed in a collection volume.')
+      blocked.set(workKey({ title: part.title, author: book.author }), 'Already listed in a collection volume.')
     }
-    for (const { csv } of historyOf(book).reads) {
-      if (csv) known.set(key(csv.title, csv.author), 'Already imported. Your saved details will stay unchanged.')
+    for (const read of historyOf(book).reads) {
+      for (const record of evidence(read)) imported.add(recordKey(record))
     }
   }
-  for (const book of library.unfinished ?? []) {
-    known.set(key(book.title, book.author), 'Already on your reading list. Finish it there.')
-  }
-  return records.map(({ line, cells, error }) => {
-    const raw = finished === null ? null : cells[finished]
-    const candidate = {
-      line, originalDate: raw ?? null, title: cells[title] ?? '', author: cells[author] ?? '',
-      finished: raw?.trim() && !/^unknown$/i.test(raw.trim()) ? raw.trim() : null,
+  for (const book of library.unfinished ?? []) blocked.set(workKey(book), 'Already on your reading list. Finish it there.')
+  const seen = new Map<string, number>()
+  const pending = new Map<string, number>()
+  const rows = records.map<ReviewedRow>(({ line, cells, error }) => {
+    const field = (column?: number) => column !== undefined && cells[column]?.trim() ? cells[column] : undefined
+    const medium = field(extra.format)
+    const format = formats.find(f => f.toLowerCase() === medium?.trim().toLowerCase())
+    const rating = field(extra.rating)
+    const candidate: Candidate = {
+      line, title: cells[title] ?? '', author: cells[author] ?? '',
+      finished: finished === null ? null : cells[finished] ?? null,
+    }
+    if (source?.trim()) candidate.source = source.trim()
+    if (format) candidate.format = format
+    if (field(extra.edition)) candidate.edition = field(extra.edition)
+    if (field(extra.recordId)) candidate.recordId = field(extra.recordId)
+    if (rating) {
+      candidate.rating = rating
+      candidate.scale = extra.scale === undefined ? '5' : field(extra.scale)
     }
     if (!error && cells.length !== headers.length) error = `Expected ${headers.length} columns, found ${cells.length}.`
     if (!error && !candidate.title.trim()) error = 'Missing title.'
     if (!error && !candidate.author.trim()) error = 'Missing author.'
+    if (!error && (medium || candidate.edition) && !format) error = 'Use Print, Ebook or Audiobook for the format.'
+    if (!error && rating && !candidate.scale) error = 'Missing rating scale.'
     if (!error) {
-      try { checkDate(candidate.finished) }
+      try { checkDate(finishDate(candidate)) }
       catch { error = 'Invalid finish date. Use YYYY‑MM‑DD, YYYY‑MM, YYYY or ~YYYY.' }
     }
     if (error) return { ...candidate, status: 'error', reason: error }
-    const id = key(candidate.title, candidate.author)
-    const reason = known.get(id)
+    const id = workKey(candidate)
+    const record = recordKey(candidate)
+    if (imported.has(record)) return { ...candidate, status: 'skip', imported: true,
+      reason: 'Already imported. Your saved details will stay unchanged.' }
+    const duplicate = seen.get(record)
+    if (duplicate) return { ...candidate, status: 'skip', reason: 'Same record as row ' + duplicate + '.' }
+    seen.set(record, line)
+    const reason = blocked.get(id)
     if (reason) return { ...candidate, status: 'skip', reason }
-    known.set(id, `Same title and author as row ${line}. Import one copy and record rereads separately.`)
+    const first = pending.get(id)
+    const group = books.get(id)
+    // Keep the original mapper conservative for anonymous, imprecise repeats.
+    if ((first || group) && !candidate.source && !format && !candidate.recordId && !rating && finishDate(candidate)?.length !== 10) {
+      return { ...candidate, status: 'skip', reason: (first ? 'Same title and author as row ' + first + '.' : 'Already in your catalog.') +
+        ' Enter a source name to review matches.' }
+    }
+    if (group) return { ...candidate, status: 'match', ...suggest(candidate, group) }
+    if (first) return { ...candidate, status: 'match', reason: 'Same title and author as row ' + first + '.',
+      choices: [{ label: 'Reread of row ' + first, afterLine: first }, { label: 'Different work' }] }
+    pending.set(id, line)
     return { ...candidate, status: 'add' }
   })
+
+  // Two distinct records from the same log could be genuine same-day
+  // rereads. Don't automatically fold both into a single saved read.
+  const automatic = new Map<string, ReviewedRow>()
+  for (const row of rows) {
+    const choice = row.defaultChoice === undefined ? undefined : row.choices?.[row.defaultChoice]
+    if (!choice?.readId) continue
+    const id = JSON.stringify([choice.workId, choice.readId])
+    const previous = automatic.get(id)
+    if (previous) {
+      previous.defaultChoice = row.defaultChoice = undefined
+      previous.reason = row.reason = 'Multiple rows match this read. Review each one separately.'
+    } else automatic.set(id, row)
+  }
+  return rows
 }

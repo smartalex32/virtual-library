@@ -13,7 +13,7 @@
 body, h1, h2, h3, p, ul { margin: 0; }
 .wrap { width: min(1100px, 88%); margin-inline: auto; }
 header { border-bottom: 1px solid var(--line); }
-header .wrap, .brand, .guest, .storage, .storage p, .confirmation, button, li, .completed {
+header .wrap, .brand, .guest, .storage, .storage > p, .confirmation, button, li, .completed {
   display: flex;
   align-items: center;
   gap: 10px;

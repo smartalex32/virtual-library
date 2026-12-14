@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Plus, Star, X } from 'lucide-react'
-import { saveOverallRating, saveRead, trackReading, type CatalogBook, type CompletedBook, type GuestLibrary } from './catalog'
-import { editionLabel, formats, historyOf, latestRatedRead, overallRating, ReadingError, type Edition, type Read, type ReadingAction } from './reading'
+import { separateImport, saveOverallRating, saveRead, trackReading, type CatalogBook, type CompletedBook, type GuestLibrary } from './catalog'
+import { evidence, type ImportRecord, editionLabel, formats, historyOf, latestRatedRead, overallRating, ReadingError, type Edition, type Read, type ReadingAction } from './reading'
+import type { Separation } from './reconcile'
 import './history.css'
 
 function dateLabel(value: string | null) {
@@ -41,6 +42,7 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
   const last = book.attempts?.at(-1)
   const [error, setError] = useState('')
   const [confirm, setConfirm] = useState<'finish' | 'abandon'>()
+  const [split, setSplit] = useState<{ action: Separation; record: ImportRecord }>()
   const [progress, setProgress] = useState(String(last?.percent ?? 0))
   const [editing, edit] = useState<number | 'overall'>()
   const [busy, setBusy] = useState(false)
@@ -55,7 +57,7 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
   useLayoutEffect(() => {
     heading.current?.focus({ preventScroll: true })
     dialog.current!.scrollTop = 0
-  }, [editing, confirm, book])
+  }, [editing, confirm, book, split])
 
   useLayoutEffect(() => {
     if (error) dialog.current!.scrollTop = 0
@@ -87,7 +89,24 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
     }
   }
 
+  async function detach() {
+    if (!split || busy || !book.completed) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      onSaved(await separateImport(book, split.action))
+      setNotice(split.action.as === 'work' ? 'Moved to a separate work in your catalog.' : 'Saved as a separate reread.')
+      setSplit(undefined)
+    } catch (cause) {
+      setError(cause instanceof ReadingError ? cause.message : 'Nothing changed. Free up space and try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   function cancelConfirmation() {
+    setSplit(undefined)
     setConfirm(undefined)
     setError('')
   }
@@ -115,23 +134,33 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
     edit(index)
   }
 
-  return <dialog ref={dialog} className="history" aria-labelledby="history-heading"
+  return <dialog ref={dialog} className={split ? 'history separating' : 'history'} aria-labelledby="history-heading"
     onCancel={event => {
       event.preventDefault()
       if (busy) return
-      if (confirm) cancelConfirmation()
+      if (confirm || split) cancelConfirmation()
       else if (editing !== undefined) { setError(''); edit(undefined) }
       else exit()
     }}>
     <button className="dismiss" aria-label="Close reading history" disabled={busy} onClick={exit}><X size={20} /></button>
     <h2 id="history-heading" tabIndex={-1} ref={heading}>
-      {confirm === 'finish' ? 'Finished this book?' : confirm === 'abandon' ? 'Abandon this read?' :
+      {split ? (split.action.as === 'work' ? 'Separate work?' : 'Count a reread?') :
+        confirm === 'finish' ? 'Finished this book?' : confirm === 'abandon' ? 'Abandon this read?' :
         editing === 'overall' ? 'Edit overall rating' :
         editing === undefined ? (book.completed ? 'Reading history' : 'Track reading') : editing === reads.length ? 'Add a reread' : 'Edit read ' + (editing + 1)}
     </h2>
     <p className="work"><bdi>{book.title}</bdi> · <bdi>{book.author}</bdi></p>
     {error && <p role="alert">{error}</p>}
-    {confirm ? <>
+    {split ? <>
+      <SourceDetails record={split.record} />
+      <p>{split.action.as === 'reread' ? 'This source will count as another completion of the same work.'
+        : split.action.link === undefined ? 'This read and all its sources will move to a new, unshelved work.'
+        : 'This source will become a completed work of its own, ready to shelve.'} Existing placements stay put.</p>
+      <div className="history-actions">
+        <button className="secondary" disabled={busy} onClick={cancelConfirmation}>Cancel</button>
+        <button disabled={busy} onClick={detach}>Confirm separation</button>
+      </div>
+    </> : confirm ? <>
       <p>{confirm === 'finish'
         ? 'This will add one completed read to your history.'
         : `Your history will show that you stopped at ${Number(progress)}%. You can start again later.`}</p>
@@ -181,18 +210,37 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
       </>}
       {book.attempts?.map(attempt => attempt.state === 'abandoned' &&
         <p key={attempt.id} className="abandoned">Abandoned at {attempt.percent}%</p>)}
-      {reads.map((read, i) => <article key={read.id}>
-        <div>
-          <h3>Read {i + 1}</h3>
-          <p className="score">{scoreLabel(read.rating)}</p>
-          {read.originalRatings?.map((original, index) =>
-            <p key={index}>Original · <bdi>{original.source}</bdi> · <bdi>{original.value}</bdi> / <bdi>{original.scale}</bdi></p>)}
-          <strong>{editions.filter(e => read.editionIds.includes(e.id)).map(editionLabel).join(' + ') || 'Unknown edition'}</strong>
-          <p>Started · {dateLabel(read.started)}</p>
-          <p>Finished · {dateLabel(read.finished)}</p>
-        </div>
-        <button className="secondary" disabled={busy} aria-label={'Edit read ' + (i + 1)} onClick={() => openEditor(i)}>Edit</button>
-      </article>)}
+      {reads.map((read, i) => <div key={read.id}>
+        <article>
+          <div>
+            <h3>Read {i + 1}</h3>
+            <p className="score">{scoreLabel(read.rating)}</p>
+            {read.originalRatings?.map((original, index) =>
+              <p key={index}>Original · <bdi>{original.source}</bdi> · <bdi>{original.value}</bdi> / <bdi>{original.scale}</bdi></p>)}
+            <strong>{editions.filter(e => read.editionIds.includes(e.id)).map(editionLabel).join(' + ') || 'Unknown edition'}</strong>
+            <p>Started · {dateLabel(read.started)}</p>
+            <p>Finished · {dateLabel(read.finished)}</p>
+          </div>
+          <button className="secondary" disabled={busy} aria-label={'Edit read ' + (i + 1)} onClick={() => openEditor(i)}>Edit</button>
+        </article>
+        {!!evidence(read).length && <details className="sources">
+          <summary>Source records ({evidence(read).length})</summary>
+          {read.csv && <SourceDetails record={read.csv} />}
+          {i > 0 && read.csv && <button className="secondary" disabled={busy}
+            onClick={() => setSplit({ record: read.csv!, action: { readId: read.id, as: 'work' } })}>
+            Move read {i + 1} to a separate work
+          </button>}
+          {read.links?.map((record, link) => <div key={record.batchId + ':' + record.line}>
+            <SourceDetails record={record} />
+            <div className="source-actions">
+              {(['reread', 'work'] as const).map(as => <button key={as} className="secondary" disabled={busy}
+                onClick={() => setSplit({ record, action: { readId: read.id, link, as } })}>
+                {as === 'reread' ? 'Separate reread' : 'Separate work'}
+              </button>)}
+            </div>
+          </div>)}
+        </details>}
+      </div>)}
       {book.completed && last?.state !== 'reading' && <>
         <p className="planned">Already finished another read?</p>
         <button disabled={busy} onClick={() => openEditor(reads.length)}><Plus size={18} aria-hidden />Add a reread</button>
@@ -214,6 +262,17 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
         edit(undefined)
       }} />}
   </dialog>
+}
+
+function SourceDetails({ record }: { record: ImportRecord }) {
+  return <div className="source-details">
+    <strong><bdi>{record.source ?? 'CSV'}</bdi> · Row {record.line}</strong>
+    {record.recordId && <p>Record ID · <bdi>{record.recordId}</bdi></p>}
+    <p><bdi>{record.title}</bdi> · <bdi>{record.author}</bdi></p>
+    <p>{record.format ?? 'Unknown edition'}{record.edition && <> · <bdi>{record.edition}</bdi></>}</p>
+    <p>Finished · <bdi>{record.finished?.trim() || 'Unknown'}</bdi></p>
+    {record.rating && <p>Original rating · <bdi>{record.rating}</bdi> / <bdi>{record.scale}</bdi></p>}
+  </div>
 }
 
 function ReadEditor({ book, previous, busy, setBusy, cancel, saved }: {

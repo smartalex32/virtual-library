@@ -1,0 +1,154 @@
+import type { CompletedBook } from './catalog'
+import {
+  editionLabel, evidence, historyOf, ReadingError,
+  type Edition, type ImportRecord, type Read, type ReadingHistory,
+} from './reading'
+
+export type Candidate = Omit<ImportRecord, 'batchId'>
+
+function normalize(value = '') {
+  return value.normalize('NFKC').trim().toUpperCase().replace(/\s+/g, ' ')
+}
+
+export function workKey({ title, author }: { title: string; author: string }) {
+  return JSON.stringify([normalize(title), normalize(author)])
+}
+
+export function finishDate(record: Candidate) {
+  const date = record.finished?.trim()
+  return !date || /^unknown$/i.test(date) ? null : date
+}
+
+// A source ID survives reordering. Without one, use bibliographic and
+// completion evidence, never the line number or a mutable score.
+export function recordKey(row: Candidate) {
+  const source = normalize(row.source ?? 'CSV')
+  return JSON.stringify(row.recordId ? [source, row.recordId.trim()] :
+    [source, workKey(row), row.format, normalize(row.edition), finishDate(row)])
+}
+
+function sameEdition(record: Candidate, edition: Edition) {
+  return record.format === edition.format && normalize(record.edition) === normalize(edition.name)
+}
+
+export type Choice = {
+  label: string
+  details?: string
+  workId?: string
+  readId?: string
+  afterLine?: number
+}
+
+function compare(row: Candidate, read: Read, editions: Edition[]) {
+  const date = finishDate(row)
+  if (date?.length !== 10 || read.finished?.length !== 10) return 'uncertain'
+  const days = Math.abs(Date.parse(date) - Date.parse(read.finished)) / 86400000
+  if (days > 3) return 'reread'
+  // Format alone cannot identify an edition. An exact match also needs
+  // independent sources, never two records from the same log.
+  if (row.edition && editions.some(e => sameEdition(row, e))) {
+    if (days) return 'near'
+    if (!evidence(read).some(r => normalize(r.source ?? 'CSV') === normalize(row.source ?? 'CSV'))) return 'exact'
+  }
+  if (!days && row.format && editions.length && !editions.some(e => e.format === row.format)) return 'mixed'
+  return 'uncertain'
+}
+
+export function suggest(row: Candidate, books: CompletedBook[]) {
+  const choices: Choice[] = []
+  const matches = []
+  for (const [index, book] of books.entries()) {
+    const history = historyOf(book)
+    const prefix = books.length > 1 ? 'Book ' + (index + 1) + ' · ' : ''
+    for (const [i, read] of history.reads.entries()) {
+      const used = history.editions.filter(e => read.editionIds.includes(e.id))
+      const sources = evidence(read).map(r => r.source ?? 'CSV').join(', ')
+      const label = prefix + 'Read ' + (i + 1)
+      const details = [read.finished ?? 'Unknown date',
+        used.map(editionLabel).join(' + ') || 'Unknown edition', sources,
+        read.rating != null ? read.rating + ' / 5' : 'Unrated'].filter(Boolean).join(' · ')
+      const choice = choices.push({ label, details, workId: book.id, readId: read.id }) - 1
+      matches.push({ choice, kind: compare(row, read, used) })
+    }
+    choices.push({ label: prefix + 'Separate reread', workId: book.id })
+  }
+  choices.push({ label: 'Different work' })
+  const exact = matches.filter(m => m.kind === 'exact')
+  if (books.length === 1 && exact.length === 1) {
+    return { choices, defaultChoice: exact[0].choice, reason: 'Same edition and date. Link without adding a completion.' }
+  }
+  if (books.length === 1 && matches.every(m => m.kind === 'reread')) {
+    return { choices, defaultChoice: choices.length - 2, reason: 'Dates are more than three days apart. Count a separate reread.' }
+  }
+  const suggestion = matches.find(m => m.kind === 'near' || m.kind === 'mixed')
+  const reason = exact.length || books.length > 1 ? 'Several possible matches. Choose a read or keep this separate.'
+    : suggestion?.kind === 'near' ? 'Same edition within three days. Link to read ' + (suggestion.choice + 1) + '?'
+    : suggestion?.kind === 'mixed' ? 'Same day, different formats. Was read ' + (suggestion.choice + 1) + ' a mixed-format read?'
+    : 'The details are inconclusive. Choose a read or keep this separate.'
+  return { choices, reason, defaultChoice: undefined }
+}
+
+function useEdition(history: ReadingHistory, row: Candidate) {
+  if (!row.format) return
+  const existing = history.editions.find(e => sameEdition(row, e))
+  if (existing) return existing.id
+  const edition = { id: crypto.randomUUID(), format: row.format, name: row.edition?.trim() ?? '' }
+  history.editions.push(edition)
+  return edition.id
+}
+
+export function importRead(history: ReadingHistory, record: ImportRecord, readId?: string) {
+  const editionId = useEdition(history, record)
+  if (readId !== undefined) {
+    const read = history.reads.find(r => r.id === readId)!
+    read.links ??= []
+    read.links.push(record)
+    if (editionId && !read.editionIds.includes(editionId)) {
+      read.editionIds.push(editionId)
+      read.linkedEditionIds ??= []
+      read.linkedEditionIds.push(editionId)
+    }
+    return
+  }
+  const read: Read = {
+    id: crypto.randomUUID(), started: null, finished: finishDate(record),
+    editionIds: editionId ? [editionId] : [], csv: record,
+  }
+  if (record.scale?.trim() === '5' && record.rating && /^\d+(\.\d+)?$/.test(record.rating.trim())) {
+    const score = Number(record.rating)
+    if (score <= 5 && Number.isInteger(score * 4)) read.rating = score
+  }
+  history.reads.push(read)
+}
+
+export type Separation = { readId: string; link?: number; as: 'reread' | 'work' }
+
+// Detach a single association, or move a whole imported reread (including
+// reader corrections and any later associations) to its own work.
+export function separate(history: ReadingHistory, action: Separation) {
+  const index = history.reads.findIndex(read => read.id === action.readId)
+  const read = history.reads[index]
+  const target: ReadingHistory = { reads: [], editions: [] }
+  if (action.link === undefined) {
+    if (index < 1 || !read.csv || action.as !== 'work') throw new ReadingError('Choose an imported reread.')
+    history.reads.splice(index, 1)
+    target.reads.push(read)
+    target.editions = history.editions.filter(e => read.editionIds.includes(e.id))
+    return { record: read.csv, history: target }
+  }
+  const links = read?.links
+  const record = links?.[action.link]
+  if (!links || !record || !Number.isInteger(action.link)) throw new ReadingError('Choose a linked source.')
+  links.splice(action.link, 1)
+  const edition = history.editions.find(e => sameEdition(record, e))
+  if (edition && read.linkedEditionIds?.includes(edition.id) && !links.some(r => sameEdition(r, edition))) {
+    read.editionIds = read.editionIds.filter(id => id !== edition.id)
+    read.linkedEditionIds = read.linkedEditionIds.filter(id => id !== edition.id)
+  }
+  if (action.as === 'reread') {
+    importRead(history, record)
+    return
+  }
+  importRead(target, record)
+  return { record, history: target }
+}

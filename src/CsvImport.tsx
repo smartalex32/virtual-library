@@ -1,10 +1,14 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { previewCsv, type GuestLibrary } from './catalog'
-import { maxCsvBytes, parseCsv } from './csv'
+import { maxCsvBytes, parseCsv, type ReviewedRow } from './csv'
 import { ReadingError } from './reading'
 import './history.css'
 import './csv.css'
+
+const extraColumns = [
+  ['format', 'Format'], ['edition', 'Edition'], ['rating', 'Rating'], ['scale', 'Rating scale'], ['recordId', 'Record ID'],
+] as const
 
 type Preview = Awaited<ReturnType<typeof previewCsv>>
 type Source = { name: string; text: string; headers: string[] }
@@ -20,6 +24,7 @@ export function CsvImport({ onSaved, close }: {
   const [source, setSource] = useState<Source>()
   const [preview, setPreview] = useState<Preview>()
   const [selected, setSelected] = useState<number[]>([])
+  const [decisions, decide] = useState<Record<number, number>>({})
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
 
@@ -55,9 +60,13 @@ export function CsvImport({ onSaved, close }: {
     setError('')
     try {
       setPreview(await previewCsv(source.text, {
+        source: String(fields.get('source') ?? '').trim(),
+        ...Object.fromEntries(extraColumns.flatMap(([key]) =>
+          fields.get(key) ? [[key, Number(fields.get(key))]] : [])),
         title: Number(fields.get('title')), author: Number(fields.get('author')),
         finished: fields.get('finished') === 'none' ? null : Number(fields.get('finished')),
       }))
+      decide({})
       setSelected([])
     } catch (cause) {
       setError(cause instanceof ReadingError ? cause.message : 'Couldn’t check your catalog. Try again.')
@@ -71,9 +80,10 @@ export function CsvImport({ onSaved, close }: {
     setBusy('Importing…')
     setError('')
     try {
-      const { library, added } = await preview.apply(selected)
+      const { library, added } = await preview.apply(selected, decisions)
       onSaved(library)
-      close(added ? `Imported ${added} completed ${added === 1 ? 'book' : 'books'}.` :
+      const matched = preview.rows.some(row => selected.includes(row.line) && row.status === 'match')
+      close(added && matched ? 'Saved source records. Review or separate them in Reading history.' : added ? `Imported ${added} completed ${added === 1 ? 'book' : 'books'}.` :
         'These books are already in your catalog. Nothing added.')
     } catch (cause) {
       setError(cause instanceof ReadingError ? cause.message : 'Nothing imported. Free up space and try again.')
@@ -82,7 +92,8 @@ export function CsvImport({ onSaved, close }: {
     }
   }
 
-  const count = (status: Preview['rows'][number]['status']) => preview?.rows.filter(row => row.status === status).length
+  const count = (status: ReviewedRow['status']) => preview?.rows.filter(row => row.status === status).length ?? 0
+  const matches = count('match')
   return <dialog ref={dialog} className="history csv" aria-labelledby="csv-title"
     onCancel={event => { event.preventDefault(); if (!busy) close() }}>
     <button className="dismiss" aria-label="Close import" disabled={!!busy} onClick={() => close()}>
@@ -110,6 +121,10 @@ export function CsvImport({ onSaved, close }: {
           event.preventDefault()
           void review(event.currentTarget)
         }}>
+          <label className="source-name">Source name
+            <input name="source" placeholder="CSV" />
+          </label>
+          <p>Use a different name for each log. Reuse it for later exports.</p>
           <h3>Match columns</h3>
           {(['title', 'author', 'finished'] as const).map((field, i) => {
             const match = source.headers.findIndex(name => name.toLowerCase() === field)
@@ -123,25 +138,38 @@ export function CsvImport({ onSaved, close }: {
             </label>
           })}
           <p>Use YYYY‑MM‑DD, YYYY‑MM, YYYY or ~YYYY. Leave unknown dates blank or write “unknown”.</p>
+          <details open={source.headers.some(name => ['format', 'edition', 'rating'].includes(name.toLowerCase()))}>
+            <summary>Editions, ratings and record IDs</summary>
+            <p>Use Print, Ebook or Audiobook. Include an edition name or ISBN to match exact editions.</p>
+            <div className="optional-columns">
+              {extraColumns.map(([key, label]) => {
+                const match = source.headers.findIndex(name => name.toLowerCase() === key.toLowerCase())
+                return <label key={key}>{label}
+                  <select name={key} defaultValue={match === -1 ? '' : match}>
+                    <option value="">{key === 'scale' ? 'Out of 5' : 'Not mapped'}</option>
+                    {source.headers.map((name, index) =>
+                      <option key={index} value={index}>{index + 1} · {name}</option>)}
+                  </select>
+                </label>
+              })}
+            </div>
+            <p>Map a record ID only if it identifies one read across exports.</p>
+          </details>
         </form>}
       </fieldset>
       {preview && <fieldset disabled={!!busy}>
-        <legend>{count('add')} new · {count('skip')} skipped · {count('error')} invalid</legend>
-        <p>Check only books you finished. Each adds one completion and one unshelved book.</p>
+        <legend>{count('add')} new · {matches ? matches + (matches === 1 ? ' match · ' : ' matches · ') : ''}{count('skip')} skipped · {count('error')} invalid</legend>
+        <p>Check only books you finished. {matches
+          ? 'Linking keeps the saved date and score. You can separate records in Reading history.'
+          : 'Each new work adds one completion and one unshelved book.'}</p>
         <button className="secondary change-columns" onClick={() => { setError(''); setPreview(undefined) }}>Change columns</button>
-        {preview.rows.map(({ line, title, author, status, reason, finished }) =>
-          <div key={line} className={'csv-row ' + status}>
-            <strong>Row {line} · {status === 'add' ? 'New' : status === 'skip' ? 'Skipped' : 'Invalid'}</strong>
-            <div><bdi>{title || '—'}</bdi> · <bdi>{author || '—'}</bdi></div>
-            <p>{finished ? <>Finished · <bdi>{finished}</bdi></> : 'Unknown finish date'}</p>
-            {reason ? <p>{reason}</p> : <label>
-              <input type="checkbox" checked={selected.includes(line)}
-                aria-label={`I finished this book · Row ${line} · ${title}`}
-                onChange={event => setSelected(event.target.checked
-                  ? [...selected, line] : selected.filter(id => id !== line))} />
-              I finished this book
-            </label>}
-          </div>)}
+        {preview.rows.map(row => <ReviewRow key={row.line} row={row}
+          choice={decisions[row.line] ?? row.defaultChoice}
+          choose={index => { setError(''); decide({ ...decisions, [row.line]: index }) }}
+          checked={selected.includes(row.line)} toggle={checked => {
+            setError('')
+            setSelected(checked ? [...selected, row.line] : selected.filter(id => id !== row.line))
+          }} />)}
       </fieldset>}
     </div>
     {error && <p role="alert">{error}</p>}
@@ -152,4 +180,48 @@ export function CsvImport({ onSaved, close }: {
         : source && <button form="csv-map">Review rows</button>}
     </div>
   </dialog>
+}
+
+function ReviewRow({ row, choice, choose, checked, toggle }: {
+  row: ReviewedRow
+  choice?: number
+  choose: (index: number) => void
+  checked: boolean
+  toggle: (checked: boolean) => void
+}) {
+  const { line, title, author, status, reason, finished, choices } = row
+  const label = { add: 'New', match: 'Match', skip: 'Skipped', error: 'Invalid' }[status]
+  const option = choice === undefined ? undefined : choices?.[choice]
+  const reads = choices?.filter(item => item.readId) ?? []
+  return <div className={'csv-row ' + status}>
+    <strong>Row {line} · {label}{row.source && <> · <bdi>{row.source}</bdi></>}</strong>
+    <div><bdi>{title || '—'}</bdi> · <bdi>{author || '—'}</bdi></div>
+    <p>{finished?.trim() ? <>Finished · <bdi>{finished}</bdi></> : 'Unknown finish date'}</p>
+    {row.recordId && <p>Record ID · <bdi>{row.recordId}</bdi></p>}
+    {row.format && <p>{row.format}{row.edition && <> · <bdi>{row.edition}</bdi></>}</p>}
+    {row.rating && <p>Original rating · {row.rating} / {row.scale}</p>}
+    {reason && <p className="match-reason">{reason}</p>}
+    {choices && <div className="match-options">
+      {reads.length === 1 && <p><b>Saved read 1</b> · {reads[0].details}</p>}
+      {reads.length > 1 && <details>
+        <summary>Compare saved reads ({reads.length})</summary>
+        {reads.map(item => <p key={item.label}><b>{item.label}</b> · {item.details}</p>)}
+      </details>}
+      <label>Save row {line} as
+        <select value={choice ?? ''} onChange={e => choose(Number(e.target.value))}>
+          <option disabled value="">Choose how to save</option>
+          {choices.map(({ label, readId }, i) => <option key={i} value={i}>{readId ? 'Link to ' + label : label}</option>)}
+        </select>
+      </label>
+      {option?.readId && reads.length > 1 && <p>{option.details}</p>}
+      {option && !option.readId && <p>{option.workId || option.afterLine
+        ? 'Add a completion to the same work.' : 'Add a new work and one completion.'}</p>}
+    </div>}
+    {(status === 'add' || choices) && <label className="confirm-row">
+      <input type="checkbox" checked={checked} disabled={!!choices && !option}
+        aria-label={`I finished this book · Row ${line} · ${title}`}
+        onChange={event => toggle(event.target.checked)} />
+      I finished this book
+    </label>}
+  </div>
 }
