@@ -16,6 +16,12 @@ When a rating changes, compare the saved and incoming scores and check **Update 
 
 In **Reading history**, edit a read to choose its **Preferred source**. Changing the rating yourself protects it, including a choice of **Unrated**. Clear **Keep my rating on re-import** to follow imported scores again. Conflicts without a preference keep the displayed rating. Only quarter-star ratings out of five can set it automatically.
 
+### Resume an import
+
+**Review rows** saves one CSV, including unmapped columns, in this browser. **Pause review** keeps the last group of checked rows. Once you see the books, choose **Save & close** to keep your selections too. **Cancel** or **Discard file** removes the pending file without changing the catalog.
+
+After an interruption, choose **Import CSV** → **Resume review**. Check your selection and confirm again. If the catalog changed in a way that affects your choices, select the rows again. A successful import removes the temporary file and adds one entry to **Import history** in **Import CSV**. This log and pending files stay in the browser and are excluded from catalog exports.
+
 ### Audible library exports
 
 Choose **Import CSV** for a comma-separated [audible-cli library export](https://github.com/mkb79/audible-cli/blob/274539eba80a63ddccb79a9ec4f59b2fe911e232/src/audible_cli/cmds/cmd_library.py) (choose CSV instead of the default TSV) or the [Audible Library Extractor](https://joonaspaakko.gitbook.io/audible-library-extractor/gallery/csv-export) default CSV. Keep **ASIN**, **Title**, **Authors** and either **is_finished** or **Progress**. These two library formats are supported. Amazon account archives and listening event logs are outside this importer.

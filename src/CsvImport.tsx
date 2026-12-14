@@ -5,8 +5,10 @@ import { isGoodreads } from './goodreads'
 import { GoodreadsDetails } from './GoodreadsDetails'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { previewCsv, type GuestLibrary } from './catalog'
-import { maxCsvBytes, parseCsv, proposedRating, type ReviewedRow } from './csv'
+import {
+  applyStagedCsv, discardCsv, importStatus, saveCsvSelection, stageCsv, type resumeCsv, type GuestLibrary,
+} from './catalog'
+import { maxCsvBytes, type Csv, type Mapping, proposedRating, type ReviewedRow } from './csv'
 import type { Score } from './importRatings'
 import type { SavedRead, SourceRecord } from './reconcile'
 import { ReadingError, listState } from './reading'
@@ -17,8 +19,9 @@ const extraColumns = [
   ['format', 'Format'], ['edition', 'Edition'], ['rating', 'Rating'], ['scale', 'Rating scale'], ['recordId', 'Record ID'],
 ] as const
 
-type Preview = Awaited<ReturnType<typeof previewCsv>>
-type Source = { name: string; text: string; headers: string[]; provider?: 'StoryGraph' | 'Goodreads' | 'Audible' }
+type Preview = Awaited<ReturnType<typeof resumeCsv>>
+type Ticket = Preview['ticket']
+type Source = { name: string; csv: Csv; mapping?: Mapping; headers: string[]; provider?: 'StoryGraph' | 'Goodreads' | 'Audible' }
 
 export function CsvImport({ onSaved, close }: {
   onSaved: (library: GuestLibrary) => void
@@ -38,57 +41,138 @@ export function CsvImport({ onSaved, close }: {
   const [preview, setPreview] = useState<Preview>()
   const [selected, setSelected] = useState<number[]>([])
   const [decisions, decide] = useState<Record<number, number>>({})
-  const [busy, setBusy] = useState('')
+  const [busy, setBusy] = useState('Opening imports…')
   const [error, setError] = useState('')
+  const [status, setStatus] = useState<Awaited<ReturnType<typeof importStatus>>>()
+  const [ticket, setTicket] = useState<Ticket>()
+  const [progress, setProgress] = useState<{ done: number; total: number }>()
+  const worker = useRef<Worker | null>(null)
 
   useLayoutEffect(() => {
     const modal = dialog.current!
     modal.showModal()
-    return () => modal.close()
+    importStatus().then(setStatus, () => setError('Couldn’t open your imports. Close and try again.'))
+      .finally(() => setBusy(''))
+    return () => {
+      worker.current?.terminate()
+      modal.close()
+    }
   }, [])
   useLayoutEffect(() => {
     heading.current?.focus()
     body.current!.scrollTop = 0
-  }, [preview, source])
+  }, [preview, source, !!progress])
 
-  async function choose(file: File) {
-    setBusy('Reading file…')
-    setSource(undefined)
+  function stopWorker() {
+    worker.current?.terminate()
+    worker.current = null
+    setProgress(undefined)
+    setBusy('')
+  }
+
+  function start(request: { file: File } | { ticket: Ticket }) {
+    const fail = (message: string) => {
+      stopWorker()
+      setError(message)
+    }
     setError('')
     try {
-      if (file.size > maxCsvBytes) throw new ReadingError('Choose a CSV up to 256 KB.')
-      const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
-      const { headers } = parseCsv(text)
-      const provider = isStoryGraph(headers) ? 'StoryGraph' : isGoodreads(headers) ? 'Goodreads'
-        : isAudible(headers) ? 'Audible' : undefined
-      setSource({ name: file.name, text, headers, provider })
-    } catch (cause) {
-      setError(cause instanceof ReadingError ? cause.message : 'Couldn’t read this file. Choose a UTF‑8 CSV.')
-    } finally {
-      setBusy('')
+      const job = new Worker(new URL('./csv.worker.ts', import.meta.url), { type: 'module' })
+      worker.current = job
+      job.onerror = () => fail('Couldn’t start the CSV reader. Reopen Import CSV to try again.')
+      job.onmessage = ({ data }) => {
+        if (worker.current !== job) return
+        if (data.error) return fail(data.error)
+        if (data.total) return setProgress({ done: data.done, total: data.total })
+        stopWorker()
+        if ('file' in request) {
+          const csv: Csv = data.csv
+          const { headers } = csv
+          const provider = isStoryGraph(headers) ? 'StoryGraph' : isGoodreads(headers) ? 'Goodreads'
+            : isAudible(headers) ? 'Audible' : undefined
+          setSource({ name: request.file.name, csv, headers, provider })
+        } else {
+          const review: Preview = data.preview
+          const { name, csv, mapping } = review
+          const provider = typeof mapping === 'string'
+            ? ({ audible: 'Audible', goodreads: 'Goodreads', storygraph: 'StoryGraph' } as const)[mapping] : undefined
+          setSource({ name, csv, headers: csv.headers, provider, mapping: typeof mapping === 'string' ? undefined : mapping })
+          setPreview(review)
+          decide(review.decisions)
+          setSelected(review.selected)
+          if (review.changed) setError('Your catalog changed. Review the matches and select your rows again.')
+          setSearch('')
+          setFilter('all')
+        }
+      }
+      job.postMessage(request)
+    } catch {
+      fail('Couldn’t open the CSV reader. Try again.')
     }
+  }
+
+  function choose(file: File) {
+    setSource(undefined)
+    if (file.size > maxCsvBytes) return setError('Choose a CSV up to 256 KB.')
+    setBusy('Reading file…')
+    start({ file })
+  }
+
+  function resume(id: Ticket, done: number, total: number) {
+    setTicket(id)
+    setBusy('Checking rows…')
+    setProgress({ done, total })
+    start({ ticket: id })
   }
 
   async function review(form: HTMLFormElement) {
     if (!source || busy) return
     const fields = new FormData(form)
-    setBusy('Checking rows…')
+    setBusy('Saving file…')
     setError('')
     try {
-      setPreview(await previewCsv(source.text, audible ? 'audible' : storygraph ? 'storygraph' : provider ? 'goodreads' : {
+      const id = await stageCsv(source.name, source.csv, audible ? 'audible' : storygraph ? 'storygraph' : provider ? 'goodreads' : {
         source: String(fields.get('source') ?? '').trim(),
         ...Object.fromEntries(extraColumns.flatMap(([key]) =>
           fields.get(key) ? [[key, Number(fields.get(key))]] : [])),
         title: Number(fields.get('title')), author: Number(fields.get('author')),
         finished: fields.get('finished') === 'none' ? null : Number(fields.get('finished')),
-      }))
-      decide({})
-      setSelected([])
-      setSearch('')
-      setFilter('all')
+      })
+      resume(id, 0, source.csv.records.length)
     } catch (cause) {
-      setError(cause instanceof ReadingError ? cause.message : 'Couldn’t check your catalog. Try again.')
+      setError(cause instanceof ReadingError ? cause.message : 'Couldn’t save this file. Free up space and try again.')
+      setBusy('')
+    }
+  }
+
+  async function discard(action: 'close' | 'remap' | 'discard') {
+    stopWorker()
+    const draft = ticket ?? (action === 'discard' ? status?.pending : undefined)
+    if (!draft) return close()
+    setBusy('Removing file…')
+    setError('')
+    try {
+      await discardCsv(draft)
+      if (action === 'close') return close()
+      setTicket(undefined)
+      setPreview(undefined)
+      setStatus(previous => previous && { ...previous, pending: undefined })
+    } catch (cause) {
+      setError(cause instanceof ReadingError ? cause.message : 'Couldn’t remove the file. Try again.')
     } finally {
+      setBusy('')
+    }
+  }
+
+  async function pause() {
+    stopWorker()
+    if (!preview) return close('Review paused. Open Import CSV to resume.')
+    setBusy('Saving selections…')
+    try {
+      await saveCsvSelection(preview, selected, decisions, false)
+      close('Review saved. Open Import CSV to resume.')
+    } catch (cause) {
+      setError(cause instanceof ReadingError ? cause.message : 'Couldn’t save your selections. Free up space and try again.')
       setBusy('')
     }
   }
@@ -98,7 +182,10 @@ export function CsvImport({ onSaved, close }: {
     setBusy('Importing…')
     setError('')
     try {
-      const { library, added, updated } = await preview.apply(selected, decisions)
+      const confirmed = await saveCsvSelection(preview, selected, decisions, true)
+      setTicket(confirmed)
+      setPreview({ ...preview, ticket: confirmed })
+      const { library, added, updated } = await applyStagedCsv(confirmed)
       onSaved(library)
       const matched = preview.rows.some(row => selected.includes(row.selectionId) && row.status === 'match')
       if (provider && (added || updated)) {
@@ -138,16 +225,39 @@ export function CsvImport({ onSaved, close }: {
   const hiddenCount = selected.length - visible.filter(row => selected.includes(row.selectionId)).length
   const allNew = additions.every(line => selected.includes(line))
   const checkedRows = preview?.rows.filter(row => selected.includes(row.selectionId)) ?? []
+  const pending = !source && !preview && status?.pending
+  const locked = !!busy && !progress && busy !== 'Reading file…'
+  function dismiss() {
+    if (locked) return
+    if (preview && !error) void pause()
+    else close()
+  }
   return <dialog ref={dialog} className="history csv" aria-labelledby="csv-title"
-    onCancel={event => { event.preventDefault(); if (!busy) close() }}>
-    <button className="dismiss" aria-label="Close import" disabled={!!busy} onClick={() => close()}>
+    onCancel={event => { event.preventDefault(); dismiss() }}>
+    <button className="dismiss" aria-label="Close import" disabled={locked} onClick={dismiss}>
       <X size={20} aria-hidden />
     </button>
-    <h2 ref={heading} tabIndex={-1} id="csv-title">{preview ? 'Review books' : 'Import CSV'}</h2>
+    <h2 ref={heading} tabIndex={-1} id="csv-title">{preview ? 'Review books' : progress ? 'Checking rows' : 'Import CSV'}</h2>
     <div className="csv-body" ref={body}>
-      <fieldset disabled={!!busy} hidden={!!preview}>
+      {progress && <div className="csv-progress">
+        <strong><bdi>{source?.name ?? status?.pending?.name}</bdi></strong>
+        <progress aria-label="Rows checked" value={progress.done} max={progress.total} />
+        <p role="status">{progress.done} of {progress.total} rows checked</p>
+        <p>Pause to keep this file on your device, or cancel to remove it. Your library hasn’t changed.</p>
+      </div>}
+      {pending && !progress && <section className="pending-file">
+        <h3>{pending.confirmed ? 'Import interrupted' : 'Review in progress'}</h3>
+        <strong><bdi>{pending.name}</bdi></strong>
+        <p>{pending.processed} of {pending.total} rows checked{pending.count ? ' · ' + pending.count + ' selected' : ''}</p>
+        <p>{pending.confirmed ? 'Review your saved selection and retry the import.' : 'Your file is saved on this device. Nothing has been imported.'}</p>
+        <div>
+          <button disabled={!!busy} onClick={() => resume(pending, pending.processed, pending.total)}>Resume review</button>
+          <button className="secondary" disabled={!!busy} onClick={() => discard('discard')}>Discard file</button>
+        </div>
+      </section>}
+      <fieldset disabled={!!busy || !status} hidden={!!preview || !!pending || !!progress || !!ticket}>
         {!source && <>
-          <p>Choose a StoryGraph, Goodreads or Audible library CSV, or a list of completed books with column headers. Your file stays on this device.</p>
+          <p>Choose a StoryGraph, Goodreads or Audible CSV, or your own log with column headers. This device keeps the full file during review until you import or cancel.</p>
           <p>Up to 500 books · 64 columns · <span className="together">256 KB</span> · UTF‑8</p>
         </>}
         <input type="file" hidden ref={picker} accept=".csv,text/csv" onChange={event => {
@@ -161,6 +271,17 @@ export function CsvImport({ onSaved, close }: {
           </button>
           <bdi>{source?.name}</bdi>
         </div>
+        {!source && !!status?.receipts.length && <details className="import-log" onToggle={event => {
+          if (event.currentTarget.open) event.currentTarget.scrollIntoView({ block: 'start' })
+        }}>
+          <summary>Import history ({status.receipts.length})</summary>
+          {status.receipts.map(item => <div key={item.batchId}>
+            <strong><bdi>{item.source}</bdi></strong>
+            <p>{new Date(item.date).toLocaleString()}</p>
+            <p><span className="together">{item.added} added · {item.updated} updated</span>{' '}
+              <span className="together">({item.total} {item.total === 1 ? 'row' : 'rows'} in file)</span></p>
+          </div>)}
+        </details>}
         {source && <form id="csv-map" onSubmit={event => {
           event.preventDefault()
           void review(event.currentTarget)
@@ -187,14 +308,14 @@ export function CsvImport({ onSaved, close }: {
             <p>Dates keep their original precision. Reviews and private notes stay out of your catalog.</p>
           </> : <>
           <label className="source-name">Source name
-            <input name="source" placeholder="CSV" />
+            <input name="source" defaultValue={source.mapping?.source} placeholder="CSV" />
           </label>
           <p>Use a different name for each log. Reuse it for later exports.</p>
           <h3>Match columns</h3>
           {(['title', 'author', 'finished'] as const).map((field, i) => {
             const match = source.headers.findIndex(name => name.toLowerCase() === field)
             return <label key={field}>{['Title', 'Author', 'Finish date'][i]}
-              <select name={field} required defaultValue={match < 0 ? '' : match}>
+              <select name={field} required defaultValue={source.mapping ? source.mapping[field] ?? 'none' : match < 0 ? '' : match}>
                 <option disabled value="">Choose a column</option>
                 {field === 'finished' && <option value="none">No date column</option>}
                 {source.headers.map((name, index) =>
@@ -210,7 +331,7 @@ export function CsvImport({ onSaved, close }: {
               {extraColumns.map(([key, label]) => {
                 const match = source.headers.findIndex(name => name.toLowerCase() === key.toLowerCase())
                 return <label key={key}>{label}
-                  <select name={key} defaultValue={match === -1 ? '' : match}>
+                  <select name={key} defaultValue={source.mapping ? source.mapping[key] ?? '' : match === -1 ? '' : match}>
                     <option value="">{key === 'scale' ? 'Out of 5' : 'Not mapped'}</option>
                     {source.headers.map((name, index) =>
                       <option key={index} value={index}>{index + 1} · {name}</option>)}
@@ -228,6 +349,7 @@ export function CsvImport({ onSaved, close }: {
           {!!count('list') && <><span className="together">{count('list')} for reading list ·</span> </>}
           <span className="together">{count('add')} {provider && !audible ? 'finished' : 'new'} ·</span> {matches ? matches + (matches === 1 ? ' match · ' : ' matches · ') : ''}
           <span className="together">{count('skip')} skipped ·</span> <span className="together">{count('error')} invalid</span></legend>
+        {preview.csv.records.length >= 50 && <p>{preview.csv.records.length} rows checked</p>}
         {updates > 0 && <p>Choose which source ratings to update. Your other details stay the same.</p>}
         {provider && !!count('list') && <p>Reading list entries start at 0% and stay off shelves.</p>}
         {audible && <>
@@ -261,7 +383,8 @@ export function CsvImport({ onSaved, close }: {
         }}>{audible
           ? allNew ? 'Clear these selections' : filter === 'unconfirmed' ? 'Mark as finished' : 'Select marked finished'
           : (allNew ? 'Clear new ' : 'Select all new ') + (storygraph ? 'entries' : 'books')} ({additions.length})</button>}
-        <button className="secondary change-columns" onClick={() => { setError(''); setPreview(undefined) }}>{provider ? 'Back to file' : 'Change columns'}</button>
+        <button className="secondary change-columns" onClick={() => discard('remap')}>{provider ? 'Back to file' : 'Change columns'}</button>
+        <button className="secondary change-columns" onClick={pause}>Save &amp; close</button>
         {!!preview.missing.length && <details className="absent">
           <summary>Missing from this file ({preview.missing.length})</summary>
           <p>These records stay in your library. Nothing will be removed.</p>
@@ -281,9 +404,10 @@ export function CsvImport({ onSaved, close }: {
     </div>
     {error && <p role="alert">{error}</p>}
     <div className="history-actions">
-      <button className="secondary" disabled={!!busy} onClick={() => close()}>Cancel</button>
-      {busy ? <p role="status">{busy}</p> : preview
+      <button className="secondary" disabled={locked} onClick={() => discard('close')}>{pending && !ticket ? 'Close' : 'Cancel'}</button>
+      {progress ? <button onClick={pause}>Pause review</button> : busy ? <p role="status">{busy}</p> : preview
         ? <button disabled={!selected.length} onClick={apply}>Import selected ({selected.length})</button>
+        : ticket && !pending ? <button onClick={() => discard('remap')}>Back to file</button>
         : source && !unsupported && <button form="csv-map">Review rows</button>}
     </div>
   </dialog>
