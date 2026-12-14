@@ -124,9 +124,9 @@ function Collection({ library, onSelect }: {
                   <div className="book-actions">
                     <button aria-label={`Inspect ${book.title} by ${book.author} · ${location}`}
                       onClick={() => inspect(book)}>Inspect</button>
-                    {!copy && (full ? <span>Bookcase full</span> :
-                      <button className="secondary" aria-label={`Place on shelf · ${book.title}`}
-                        onClick={event => onSelect(book, event.currentTarget)}>Place on shelf</button>)}
+                    {!copy && full ? <span>Bookcase full</span> :
+                      <button className="secondary" aria-label={`${copy ? 'Move' : 'Place on shelf'} · ${book.title}`}
+                        onClick={event => onSelect(book, event.currentTarget)}>{copy ? 'Move' : 'Place on shelf'}</button>}
                   </div>
                 </li>
               )

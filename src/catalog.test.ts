@@ -1,6 +1,6 @@
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { addCompletedBook, listCompletedBooks, openLibrary, placeBook, searchCompletedBooks } from './catalog'
+import { addCompletedBook, listCompletedBooks, openLibrary, placeBook, searchCompletedBooks, ShelfHistory } from './catalog'
 import { shelves } from './nook'
 
 const book = { title: 'The Dispossessed', author: 'Ursula K. Le Guin', completed: true }
@@ -112,4 +112,48 @@ test('catalog search preserves original text and order across equivalent spellin
   expect(searchCompletedBooks(books, '  BRONTE\u0308 ')).toEqual([next, first])
   expect(searchCompletedBooks(books, 'ｊａｎｅ   ey')).toEqual([first])
   expect(searchCompletedBooks(books, '  ')).toEqual(books)
+})
+
+test('undo and redo restore the exact accepted row, including a new copy and displaced neighbors', async () => {
+  const a = await addCompletedBook(book)
+  const b = await addCompletedBook({ ...book, title: 'Tehanu' })
+  const original = await placeBook(a.id, shelves[0][0])
+  const history = new ShelfHistory()
+  const inserted = await history.confirm(original.placements, b.id, { shelf: 1, offset: 4 })
+  expect(inserted.placements.find(p => p.bookId === a.id)?.offset).toBe(34)
+  const moved = await history.confirm(inserted.placements, a.id, { shelf: 1, offset: 123 })
+  expect(await history.undo()).toEqual(inserted)
+  expect(await history.undo()).toEqual(original)
+  expect(await history.redo()).toEqual(inserted)
+  expect(await history.redo()).toEqual(moved)
+  expect(await openLibrary()).toEqual(moved)
+  await history.undo()
+  await history.confirm(inserted.placements, b.id, { shelf: 1, offset: 200 })
+  expect(history.canRedo).toBe(false)
+})
+
+test('another tab cannot invalidate a preview or undo and silently displace a book', async () => {
+  const a = await addCompletedBook(book)
+  const b = await addCompletedBook(book)
+  const start = await placeBook(a.id, shelves[0][0])
+  const history = new ShelfHistory()
+  const moved = await history.confirm(start.placements, a.id, shelves[0][1])
+  await placeBook(b.id, shelves[0][0])
+  const concurrent = await openLibrary()
+  await expect(history.confirm(moved.placements, a.id, shelves[0][0])).rejects.toThrow(/changed/)
+  await expect(history.undo()).rejects.toThrow(/changed/)
+  expect(await openLibrary()).toEqual(concurrent)
+})
+
+test('a failed multi-book save rolls back earlier writes and preserves redo', async () => {
+  const a = await addCompletedBook(book)
+  const b = await addCompletedBook(book)
+  const original = await placeBook(a.id, shelves[0][0])
+  const history = new ShelfHistory()
+  const accepted = await history.confirm(original.placements, b.id, shelves[0][0])
+  await history.undo()
+  vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => { throw new Error('Full') })
+  await expect(history.redo()).rejects.toThrow('Full')
+  expect(await openLibrary()).toEqual(original)
+  expect(await history.redo()).toEqual(accepted)
 })

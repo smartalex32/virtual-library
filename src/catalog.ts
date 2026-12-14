@@ -1,4 +1,4 @@
-import { PlacementConflict, planPlacement, type Placement, type Position } from './nook'
+import { PlacementConflict, planPlacement, previewMove, shelfRow, type Destination, type Placement, type Position } from './nook'
 
 export type CompletedBook = {
   id: string
@@ -53,7 +53,11 @@ async function transact<T>(
     })
     // A successful request can still be rolled back before the transaction commits.
     const [value] = await Promise.all([
-      run(tx.objectStore(storeName), tx.objectStore(placementStore)),
+      run(tx.objectStore(storeName), tx.objectStore(placementStore)).catch(error => {
+        // A later write can throw synchronously after an earlier one succeeded.
+        try { tx.abort() } catch { /* already aborted */ }
+        throw error
+      }),
       committed,
     ])
     return value
@@ -125,4 +129,66 @@ export function searchCompletedBooks(books: CompletedBook[], query: string) {
   const term = normalize(query)
   if (!term) return books
   return books.filter(book => normalize(book.title).includes(term) || normalize(book.author).includes(term))
+}
+
+type ShelfChange = { shelf: number, bookId: string, before: Placement[], after: Placement[] }
+
+function saveShelf({ shelf, bookId, before, after }: ShelfChange) {
+  return transact('readwrite', async (books, placements) => {
+    const library = await snapshot(books, placements)
+    const actual = shelfRow(library.placements, shelf)
+    // A second tab may have moved a neighbor or shelved the new book elsewhere.
+    if (!library.books.some(book => book.id === bookId) ||
+        library.placements.some(p => p.bookId === bookId && p.shelf !== shelf) ||
+        actual.length !== before.length || actual.some((p, i) =>
+          p.copyId !== before[i].copyId || p.bookId !== before[i].bookId ||
+          p.offset !== before[i].offset || p.dimensions.thickness !== before[i].dimensions.thickness)) {
+      throw new PlacementConflict('The arrangement changed. Reload to see the latest positions.')
+    }
+
+    if (!after.some(p => p.bookId === bookId)) await result(placements.delete(bookId))
+    for (const copy of after) {
+      const saved = actual.find(p => p.copyId === copy.copyId)
+      if (!saved) await result(placements.add(copy))
+      else if (saved.offset !== copy.offset) await result(placements.put({ ...saved, offset: copy.offset }))
+    }
+    return snapshot(books, placements)
+  })
+}
+
+// The arrangement is durable. Only this session's accepted edits are reversible.
+export class ShelfHistory {
+  private past: ShelfChange[] = []
+  private future: ShelfChange[] = []
+
+  get canUndo() { return this.past.length > 0 }
+  get canRedo() { return this.future.length > 0 }
+
+  async confirm(placements: Placement[], bookId: string, target: Destination) {
+    const before = structuredClone(shelfRow(placements, target.shelf))
+    const after = previewMove(placements, bookId, target, crypto.randomUUID())
+    const change = { shelf: target.shelf, bookId, before, after }
+    const library = await saveShelf(change)
+    this.past.push(change)
+    this.future = []
+    return library
+  }
+
+  async undo() {
+    const change = this.past.at(-1)
+    if (!change) throw new PlacementConflict('Nothing to undo.')
+    const library = await saveShelf({ ...change, before: change.after, after: change.before })
+    this.past.pop()
+    this.future.push(change)
+    return library
+  }
+
+  async redo() {
+    const change = this.future.at(-1)
+    if (!change) throw new PlacementConflict('Nothing to redo.')
+    const library = await saveShelf(change)
+    this.future.pop()
+    this.past.push(change)
+    return library
+  }
 }

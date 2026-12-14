@@ -1,7 +1,7 @@
 // Dimensions and offsets in millimetres. With no edition data yet, each
-// upright copy uses the same fallback size, snapped to its spine thickness.
+// upright copy uses the same fallback size, with ten quick placement guides per shelf.
 const size = { thickness: 30, height: 220, depth: 150 }
-const shelfWidth = 300
+export const shelfWidth = 300
 
 export type Position = { shelf: number; offset: number }
 export type Placement = Position & {
@@ -18,7 +18,10 @@ export const shelves = [1, 2, 3].map(shelf =>
 )
 
 export function locationName(position: Position) {
-  return `Shelf ${position.shelf}, position ${position.offset / size.thickness + 1}`
+  const label = position.offset % size.thickness
+    ? `${position.offset} mm from left`
+    : `position ${position.offset / size.thickness + 1}`
+  return `Shelf ${position.shelf}, ${label}`
 }
 
 export function occupant(placements: Placement[], position: Position) {
@@ -46,5 +49,83 @@ export function planPlacement(
   return {
     shelf, offset, bookId, copyId: copyId ?? crypto.randomUUID(),
     dimensions: { ...size }, orientation: 'upright',
+  }
+}
+
+export function shelfRow(placements: Placement[], shelf: number) {
+  return placements.filter(copy => copy.shelf === shelf).sort((a, b) => a.offset - b.offset)
+}
+
+export type Destination = Position | { shelf: number, neighbor: string, side: 'before' | 'after' }
+
+// Try every insertion preserving the order of the other copies. For a given
+// split, pushing outwards only as far as contact minimizes each displacement.
+export function previewMove(
+  placements: Placement[], bookId: string, target: Destination, newCopyId = `preview-${bookId}`,
+) {
+  const { shelf } = target
+  const current = placements.find(p => p.bookId === bookId)
+  if (!shelves.some(row => row[0].shelf === shelf) || (current && current.shelf !== shelf)) {
+    throw new PlacementConflict('Choose a position on the same shelf.')
+  }
+  const row = shelfRow(placements, shelf).filter(p => p !== current)
+  const moving = current ?? planPlacement([], bookId, shelves[shelf - 1][0], newCopyId)
+  const width = moving.dimensions.thickness
+  const total = row.reduce((sum, p) => sum + p.dimensions.thickness, width)
+  if (total > shelfWidth) throw new PlacementConflict('This shelf is full. Choose another shelf.')
+
+  let best: Placement[] | undefined
+  let least = Infinity
+  let leftWidth = 0
+  for (let i = 0; i <= row.length; i++) {
+    const min = leftWidth
+    const max = min + shelfWidth - total
+    leftWidth += row[i]?.dimensions.thickness ?? 0
+    if ('neighbor' in target) {
+      const before = target.side === 'before'
+      const anchor = row[before ? i : i - 1]
+      if (anchor?.copyId !== target.neighbor) continue
+      // Start flush. Moving the anchor can cost less than pushing a long
+      // chain on the other side. Try each millimetre until the pair separates
+      // from the rest of that chain. Prefer a stationary anchor on ties.
+      const flush = before ? anchor.offset - width : anchor.offset + anchor.dimensions.thickness
+      for (let shift = 0; shift <= width; shift++) {
+        const offset = flush + (before ? shift : -shift)
+        if (offset >= min && offset <= max) consider(i, offset)
+      }
+    } else {
+      const { offset } = target
+      if (!Number.isInteger(offset) || offset < 0 || offset > shelfWidth - width) {
+        throw new PlacementConflict(`Enter a whole number from 0 to ${shelfWidth - width} mm.`)
+      }
+      if (offset >= min && offset <= max) consider(i, offset)
+    }
+  }
+  if (!best) throw new PlacementConflict('No room at this offset. Snap beside a book or try another position.')
+  return best
+
+  function consider(i: number, offset: number) {
+    const next = row.slice()
+    let cost = 0
+    let edge = offset
+    for (let j = i - 1; j >= 0; j--) {
+      const p = row[j]
+      edge = Math.min(p.offset, edge - p.dimensions.thickness)
+      cost += p.offset - edge
+      next[j] = { ...p, offset: edge }
+    }
+    edge = offset + width
+    for (let j = i; j < row.length; j++) {
+      const p = row[j]
+      const start = Math.max(p.offset, edge)
+      cost += start - p.offset
+      next[j] = { ...p, offset: start }
+      edge = start + p.dimensions.thickness
+    }
+    if (cost < least) {
+      least = cost
+      next.splice(i, 0, { ...moving, offset })
+      best = next
+    }
   }
 }
