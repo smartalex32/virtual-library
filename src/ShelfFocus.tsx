@@ -4,7 +4,7 @@ import {
   ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Library, RotateCcw, RotateCw, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import type { CompletedBook, GuestLibrary } from './catalog'
-import { locationName, occupant, shelves, type Placement } from './nook'
+import { locationName, shelfRow, shelves, shelfWidth, type Placement } from './nook'
 import './focus.css'
 
 type Props = { library: GuestLibrary, selected?: Placement, onPause?: (paused: boolean) => void }
@@ -48,8 +48,7 @@ function ShelfFocus({ library, selected, exit }: Props & { exit: () => void }) {
   const [shelf, setShelf] = useState(selected?.shelf ?? library.placements[0]?.shelf ?? 1)
   const [zoom, setZoom] = useState(0)
   const [inspecting, inspect] = useState(false)
-  const copies = shelves[shelf - 1].map(position => occupant(library.placements, position))
-  const filled = copies.filter((copy): copy is Placement => !!copy)
+  const filled = shelfRow(library.placements, shelf)
   const [index, setIndex] = useState(() => selected ? filled.indexOf(selected) : 0)
   const active = filled[index]
   const book = library.books.find(b => b.id === active?.bookId)
@@ -89,10 +88,17 @@ function ShelfFocus({ library, selected, exit }: Props & { exit: () => void }) {
     <div hidden={inspecting}>
       <div className="shelf-window" key={shelf} role="group" aria-label={'Shelf ' + shelf}>
         <div className="walnut" data-zoom={zoom}>
-          {copies.map((copy, slot) => {
-            const volume = library.books.find(b => b.id === copy?.bookId)
-            if (!copy || !volume) return <span key={slot} />
+          {!filled.length && <span aria-hidden />}
+          {filled.map((copy, slot) => {
+            const volume = library.books.find(b => b.id === copy.bookId)!
+            const previous = filled[slot - 1]
+            const gap = copy.offset - (previous ? previous.offset + previous.dimensions.thickness : 0)
+            const trailing = slot === filled.length - 1 ? shelfWidth - copy.offset - copy.dimensions.thickness : 0
             return <button className="binding" key={copy.copyId}
+              style={{
+                marginLeft: `calc(var(--run) * ${gap / shelfWidth})`,
+                marginRight: `calc(var(--run) * ${trailing / shelfWidth})`,
+              }}
               aria-label={`Inspect ${volume.title} by ${volume.author} · ${locationName(copy)}`}
               aria-current={active === copy || undefined}
               ref={active === copy ? spine : null}

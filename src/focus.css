@@ -81,6 +81,7 @@ dialog.shelf-focus button {
 }
 .walnut {
   --scale: 1;
+  --run: calc(var(--scale) * clamp(440px, 60vw, 600px));
   --grain: repeating-linear-gradient(3deg, #ffbf6410 0 1px, #17070620 3px, transparent 6px 10px);
   width: max-content;
   min-width: 100%;
@@ -118,9 +119,9 @@ dialog.shelf-focus button {
   box-shadow: inset 0 2px 2px #ffefb34d, -4px 0 8px #13080380;
   padding: 6% 0;
 }
-.walnut > span, .walnut button.binding {
+.walnut button.binding {
   grid-template-columns: minmax(0, 1fr);
-  width: calc(var(--scale) * clamp(44px, 6vw, 60px));
+  width: calc(var(--run) / 10);
   padding: 14px 0;
   font-size: min(calc(var(--scale) * clamp(16px, 1.65vw, 21px)), 3.6dvh, 29px);
 }
