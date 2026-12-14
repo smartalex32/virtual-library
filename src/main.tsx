@@ -3,14 +3,15 @@ import { createRoot } from 'react-dom/client'
 import { ArrowLeft, Compass, BookOpen, BookPlus, Check, HardDrive, Search, UserRound, X } from 'lucide-react'
 import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/lora'
-import { ShelfHistory, addCompletedBook, openLibrary, planBook, searchCompletedBooks, type BookInput, type CatalogBook, type CompletedBook, type GuestLibrary } from './catalog'
+import { ShelfHistory, addCompletedBook, matchingVolume, openLibrary, planBook, searchCompletedBooks, type BookInput, type CatalogBook, type CompletedBook, type GuestLibrary } from './catalog'
 import { CatalogBackup, ExportButton } from './CatalogBackup'
 import { Demonstration } from './Demonstration'
 import { CatalogInspection } from './ShelfFocus'
 import { ReadingHistoryDialog } from './ReadingHistoryDialog'
 import { DisplayOptions } from './DisplayOptions'
 import { displayCounts, volumes } from './display'
-import { editionLabel, historyOf, overallRating } from './reading'
+import { Credit } from './OmnibusEditor'
+import { historyOf, overallRating } from './reading'
 import { ReadingNook } from './ReadingNook'
 import type { Carrying } from './Carry'
 import { isShelved, locationName, shelves } from './nook'
@@ -146,7 +147,7 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
                 if (event.nativeEvent.isComposing) return
                 if (event.key === 'Enter' && results.length) {
                   event.preventDefault()
-                  inspect(results[0])
+                  inspect(matchingVolume(results[0], query))
                 }
                 if (event.key === 'Escape') setQuery('')
               }} />
@@ -166,6 +167,7 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
               const rating = overallRating(historyOf(book))
               const copy = placements.find(p => p.bookId === book.id)
               const location = book.display?.archived ? 'Archived' : copy ? locationName(copy) : 'Unshelved'
+              const omnibus = book.display?.omnibus
               const [primary, ...extras] = volumes(book)
               return (
                 <li key={book.id} data-binding={parseInt(book.id[0], 16) % 3}>
@@ -173,25 +175,26 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
                     <h3><bdi>{book.title}</bdi></h3>
                     <p><bdi>{book.author}</bdi></p>
                     <span className="completed"><Check size={16} aria-hidden /> Finished · {location}</span>
-                    {extras.length > 0 && !book.display?.archived && <p><bdi>{editionLabel(primary.edition!)}</bdi></p>}
+                    {omnibus && <p><Credit volume={omnibus} /></p>}
+                    {extras.length > 0 && !book.display?.archived && <p><bdi>{primary.label}</bdi></p>}
                     {rating !== null && <strong className="reading-state">Overall · {rating} / 5</strong>}
                     {book.attempts?.at(-1)?.state === 'reading' &&
                       <strong className="reading-state">Rereading · {book.attempts.at(-1)!.percent}%</strong>}
                   </div>
                   <div className="book-actions">
-                    <button aria-label={`Inspect ${book.title} by ${book.author} · ${location}`}
-                      onClick={() => inspect(book)}>Inspect</button>
+                    <button aria-label={`Inspect ${primary.book.title} by ${book.author} · ${location}`}
+                      onClick={() => inspect(primary.book)}>Inspect</button>
                     <button ref={historyId === book.id ? historyTrigger : undefined} className="secondary" aria-haspopup="dialog" aria-label={`Reading history · ${book.title}`}
                       onClick={() => setHistoryId(book.id)}>Reading history</button>
-                    {placementButton(book, !!copy)}
+                    {placementButton(primary.book, !!copy)}
                     <button className="secondary" aria-haspopup="dialog" aria-label={`Display options · ${book.title}`}
                       onClick={() => setDisplayId(book.id)}>Display options</button>
                   </div>
-                  {!book.display?.archived && extras.map(({ book: volume, edition }) => {
+                  {!book.display?.archived && extras.map(({ book: volume, label }) => {
                     const position = placements.find(p => p.bookId === volume.id)
                     const place = position ? locationName(position) : 'Unshelved'
                     return <div key={volume.id} className="extra-copy">
-                      <div><strong><bdi>{editionLabel(edition!)}</bdi></strong><p>{place}</p></div>
+                      <div><strong><bdi>{label}</bdi></strong><p>{place}</p></div>
                       <div className="book-actions">
                         <button aria-label={`Inspect ${volume.title} · ${place}`} onClick={() => inspect(volume)}>Inspect</button>
                         {placementButton(volume, !!position)}

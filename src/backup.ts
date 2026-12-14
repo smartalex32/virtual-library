@@ -14,7 +14,8 @@ async function checksum(library: GuestLibrary) {
 export async function encodeCatalog(library: GuestLibrary) {
   // Older readers ignore unknown top-level fields, so require a newer
   // reader for a separate reading list or independent display choices.
-  const version = library.books.some(book => book.display !== undefined) ? 3 : library.unfinished ? 2 : 1
+  const version = library.books.some(book => book.display?.omnibus !== undefined) ? 4
+    : library.books.some(book => book.display !== undefined) ? 3 : library.unfinished ? 2 : 1
   return JSON.stringify({ format, version, library, sha256: await checksum(library) }, null, 2)
 }
 
@@ -23,7 +24,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    (data.version === 3 && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ((data.version === 3 || data.version === 4) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       data.sha256 !== await checksum(library)) {
@@ -45,13 +46,17 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
     if (book.completed) {
       if (book.readingHistory !== undefined) validateHistory(book.readingHistory)
       if (book.attempts !== undefined) validateAttempts(book.attempts, true, historyOf(book).reads)
-      if (book.display !== undefined && data.version !== 3) throw new Error('Unsupported display choices.')
+      if (book.display !== undefined && data.version < (book.display?.omnibus !== undefined ? 4 : 3)) {
+        throw new Error('Unsupported display choices.')
+      }
       validateDisplay(book)
-      for (const volume of volumes(book)) {
-        if (!book.display?.archived) intended.add(volume.book.id)
-        if (volume.copyId) {
-          if (bindings.has(volume.copyId)) throw new Error('Duplicate copy.')
-          bindings.set(volume.copyId, volume.book.id)
+      if (!book.display?.archived) for (const volume of volumes(book)) intended.add(volume.book.id)
+      // Reserve bindings even while constituent titles are folded away.
+      if (book.display) {
+        const { primaryCopyId, extras, omnibus } = book.display
+        for (const { copyId } of [{ copyId: primaryCopyId }, ...extras, ...(omnibus?.works.slice(1) ?? [])]) {
+          if (bindings.has(copyId)) throw new Error('Duplicate copy.')
+          bindings.set(copyId, copyId === primaryCopyId ? book.id : book.id + ':' + copyId)
         }
       }
     } else {
