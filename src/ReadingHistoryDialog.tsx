@@ -1,12 +1,8 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Plus, Star, X } from 'lucide-react'
 import { saveOverallRating, saveRead, trackReading, type CatalogBook, type CompletedBook, type GuestLibrary } from './catalog'
-import { formats, historyOf, latestRatedRead, overallRating, ReadingError, type Edition, type Read, type ReadingAction } from './reading'
+import { editionLabel, formats, historyOf, latestRatedRead, overallRating, ReadingError, type Edition, type Read, type ReadingAction } from './reading'
 import './history.css'
-
-function editionLabel(edition: Edition) {
-  return edition.name ? edition.format + ' · ' + edition.name : edition.format
-}
 
 function dateLabel(value: string | null) {
   return value?.replace(/^~/, 'Around ') ?? 'Unknown'

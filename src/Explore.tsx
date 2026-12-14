@@ -15,6 +15,7 @@ const names = Object.keys(stops) as ZoneName[]
 
 type ExploreProps = {
   library: GuestLibrary
+  completed: number
   demo?: boolean
   onCarry?: (book: CompletedBook) => void
   panel?: ReactNode
@@ -38,7 +39,7 @@ export function Explore(props: ExploreProps) {
   </>
 }
 
-function Room({ library, demo, close, onCarry, panel, saving, cancelCarry }: ExploreProps & { close: (failed: boolean) => void }) {
+function Room({ library, completed, demo, close, onCarry, panel, saving, cancelCarry }: ExploreProps & { close: (failed: boolean) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const engine = useRef<ReturnType<typeof explore> | null>(null)
@@ -158,7 +159,7 @@ function Room({ library, demo, close, onCarry, panel, saving, cancelCarry }: Exp
       {panel}
       {!demo && <div className="totals" aria-live="polite">
         {deskBook && <strong>Reading desk · <bdi>{deskBook.title}</bdi></strong>}
-        {library.books.length} completed · {library.placements.length} on display
+        {completed} completed · {library.placements.length} on display
       </div>}
     </div>}
     {!ready && <p className="message" role="status">Opening the nook…</p>}

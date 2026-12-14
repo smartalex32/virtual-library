@@ -121,3 +121,15 @@
   .history .progress-input { grid-area: 2 / 2; }
   .history .tracking .history-actions { grid-area: 3 / 2; margin-top: 0; }
 }
+
+.display-options article { flex-wrap: wrap; }
+.display-options article > button { width: auto; padding-inline: 16px; }
+.display-options > button:last-child { margin-top: 16px; }
+.display-options > button.secondary:last-child { width: 100%; }
+.display-options .book-actions { margin-left: 0; }
+@media (min-width: 620px) and (max-height: 520px) {
+  .history.display-options { width: min(620px, 94vw); padding: 14px 24px; }
+  .display-options .work, .display-options [role=status]:not(:empty) { margin-bottom: 6px; }
+  .display-options article { padding-block: 8px; }
+  .display-options > button:last-child { margin-top: 8px; }
+}

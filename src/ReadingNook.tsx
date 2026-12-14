@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { intendedVolumes } from './display'
 import { FocusButton } from './ShelfFocus'
 import { Carry, type Carrying } from './Carry'
 import { Explore } from './Explore'
@@ -11,6 +12,7 @@ import table from './table.svg'
 import './nook.css'
 
 type Props = {
+  history?: never
   demo: true
   library: GuestLibrary
   carrying?: never
@@ -19,6 +21,7 @@ type Props = {
   onCancel?: never
   onSaved?: never
 } | {
+  history: ShelfHistory
   demo?: false
   library: GuestLibrary
   carrying?: Carrying
@@ -28,10 +31,13 @@ type Props = {
   onSaved: (library: GuestLibrary) => void
 }
 
-export function ReadingNook({ library, selected, carrying, carry, onCancel, onSaved, demo }: Props) {
+export function ReadingNook({ library: catalog, history = new ShelfHistory(), selected, carrying, carry, onCancel, onSaved, demo }: Props) {
   const titleId = useId()
+  // Both views use the same volume keys. Keep work totals independent of this projection.
+  const library = useMemo(() => ({
+    books: intendedVolumes(catalog.books).map(volume => volume.book), placements: catalog.placements,
+  }), [catalog])
   const { books, placements } = library
-  const [history] = useState(() => new ShelfHistory())
   const [precise, setPrecise] = useState(false)
   const current = placements.find(p => p.bookId === selected?.id)
   const desk = placements.find(p => !isShelved(p))
@@ -42,12 +48,12 @@ export function ReadingNook({ library, selected, carrying, carry, onCancel, onSa
   const [preview, setPreview] = useState<Position>()
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState<{ library: GuestLibrary; text: string }>()
   const room = useRef<HTMLElement>(null)
 
   useEffect(() => {
     if (!selected) return
-    setNotice('')
+    setNotice(undefined)
     setError('')
     const control = room.current?.querySelector<HTMLElement>('select:enabled, input:enabled, .placement button:enabled')
     const panel = room.current?.querySelector('.editor') ?? room.current
@@ -64,14 +70,14 @@ export function ReadingNook({ library, selected, carrying, carry, onCancel, onSa
   useEffect(() => {
     if (carrying) {
       setError('')
-      setNotice('')
+      setNotice(undefined)
     }
   }, [carrying])
 
   function cancelCarry() {
     if (saving) return
     setError('')
-    setNotice('')
+    setNotice(undefined)
     carry?.()
     if (!carrying?.inExplore) room.current?.focus()
   }
@@ -85,21 +91,23 @@ export function ReadingNook({ library, selected, carrying, carry, onCancel, onSa
     if (!onSaved || saving) return
     setSaving(true)
     setError('')
-    setNotice('')
+    setNotice(undefined)
     try {
       let saved: GuestLibrary
+      let text: string
       if (action === 'desk') {
         saved = await history.toDesk(placements, carrying!.book.id)
-        setNotice(`Moved “${carrying!.book.title}” to the reading desk.`)
+        text = `Moved “${carrying!.book.title}” to the reading desk.`
       } else if (typeof action === 'string') {
         saved = await history[action]()
-        setNotice(action === 'undo' ? 'Shelf change undone.' : 'Shelf change redone.')
+        text = action === 'undo' ? 'Shelf change undone.' : 'Shelf change redone.'
       } else {
         saved = await history.confirm(placements, selected!.id, action)
         const copy = saved.placements.find(p => p.bookId === selected!.id)!
-        setNotice(`${current ? 'Moved' : 'Placed'} “${selected!.title}” on ${locationName(copy)}.`)
+        text = `${current ? 'Moved' : 'Placed'} “${selected!.title}” on ${locationName(copy)}.`
       }
       reset()
+      setNotice({ library: saved, text })
       onSaved(saved)
       if (!carrying?.inExplore) room.current?.focus()
     } catch (cause) {
@@ -125,7 +133,7 @@ export function ReadingNook({ library, selected, carrying, carry, onCancel, onSa
         <span>{placements.length} on display</span>
         {!selected && <div className="nook-actions">
           {!carrying && <FocusButton library={library} onCarry={carry && (book => carry({ book, inExplore: false }))} />}
-          {(!carrying || carrying.inExplore) && <Explore library={library} demo={demo}
+          {(!carrying || carrying.inExplore) && <Explore library={library} completed={catalog.books.length} demo={demo}
             onCarry={carry && (book => carry({ book, inExplore: true }))}
             panel={panel} saving={saving} cancelCarry={cancelCarry} />}
         </div>}
@@ -178,7 +186,7 @@ export function ReadingNook({ library, selected, carrying, carry, onCancel, onSa
         ) : <div className="placement">
           <div className="notice" aria-live="polite">
             {deskBook && <strong>Reading desk · <bdi>{deskBook.title}</bdi></strong>}
-            {notice && <p>{notice}</p>}
+            {notice?.library === catalog && <p>{notice.text}</p>}
           </div>
           {(history.canUndo || history.canRedo) && <>
             <button className="secondary" disabled={saving || !history.canUndo} onClick={() => save('undo')}>

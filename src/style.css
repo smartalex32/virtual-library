@@ -218,3 +218,15 @@ button.secondary:hover { background: #e4ece4; }
 .collection section + section { margin-top: 32px; }
 .layout button.plan { width: 100%; margin-top: 10px; }
 .reading-state { display: block; margin-top: 5px; font-size: 14px; color: #844022; }
+
+.display-counts { margin-top: 14px; font-size: 14px; }
+.layout .extra-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  flex-basis: 100%;
+  border-top: 1px dashed var(--line);
+  padding-top: 14px;
+}
+.extra-copy p { margin: 0; }

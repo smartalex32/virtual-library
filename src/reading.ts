@@ -1,6 +1,10 @@
 export const formats = ['Print', 'Ebook', 'Audiobook'] as const
 export type Edition = { id: string; format: typeof formats[number]; name: string }
 
+export function editionLabel(edition: Edition) {
+  return edition.name ? edition.format + ' · ' + edition.name : edition.format
+}
+
 // Keep the reader's precision in the value. A tilde denotes an approximate year.
 export type Read = {
   id: string

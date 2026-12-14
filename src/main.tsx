@@ -3,12 +3,14 @@ import { createRoot } from 'react-dom/client'
 import { ArrowLeft, Compass, BookOpen, BookPlus, Check, HardDrive, Search, UserRound, X } from 'lucide-react'
 import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/lora'
-import { addCompletedBook, openLibrary, planBook, searchCompletedBooks, type BookInput, type CatalogBook, type CompletedBook, type GuestLibrary } from './catalog'
+import { ShelfHistory, addCompletedBook, openLibrary, planBook, searchCompletedBooks, type BookInput, type CatalogBook, type CompletedBook, type GuestLibrary } from './catalog'
 import { CatalogBackup, ExportButton } from './CatalogBackup'
 import { Demonstration } from './Demonstration'
 import { CatalogInspection } from './ShelfFocus'
 import { ReadingHistoryDialog } from './ReadingHistoryDialog'
-import { historyOf, overallRating } from './reading'
+import { DisplayOptions } from './DisplayOptions'
+import { displayCounts, volumes } from './display'
+import { editionLabel, historyOf, overallRating } from './reading'
 import { ReadingNook } from './ReadingNook'
 import type { Carrying } from './Carry'
 import { isShelved, locationName, shelves } from './nook'
@@ -76,7 +78,8 @@ function BookForm({ onAdded }: { onAdded: (book: CatalogBook) => void }) {
   )
 }
 
-function Collection({ library, onSelect, onCarry, onSaved }: {
+function Collection({ library, history, onSelect, onCarry, onSaved }: {
+  history: ShelfHistory
   onSaved: (library: GuestLibrary) => void
   onCarry: (book: CompletedBook) => void
   library: GuestLibrary
@@ -85,12 +88,22 @@ function Collection({ library, onSelect, onCarry, onSaved }: {
   const { books, placements, unfinished = [] } = library
   const [query, setQuery] = useState('')
   const [inspecting, inspect] = useState<CompletedBook>()
+  const [displayId, setDisplayId] = useState<string>()
+  const displayBook = books.find(book => book.id === displayId)
+  const counts = displayCounts(library)
   const [historyId, setHistoryId] = useState<string>()
   const historyBook = books.find(book => book.id === historyId) ?? unfinished.find(book => book.id === historyId)
   const historyTrigger = useRef<HTMLButtonElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const results = searchCompletedBooks(books, query)
   const full = placements.filter(isShelved).length === shelves.flat().length
+  function placementButton(book: CompletedBook, placed: boolean) {
+    if (book.display?.archived) return null
+    if (!placed && full) return <span>Bookcase full</span>
+    return <button className="secondary" aria-label={`${placed ? 'Move' : 'Place on shelf'} · ${book.title}`}
+      onClick={event => onSelect(book, event.currentTarget)}>{placed ? 'Move' : 'Place on shelf'}</button>
+  }
+
   return (
     <div className="collection">
       {unfinished.length > 0 && <section aria-labelledby="reading-list">
@@ -120,6 +133,10 @@ function Collection({ library, onSelect, onCarry, onSaved }: {
         </div>
       ) : (
         <>
+          <p className="display-counts" aria-live="polite">
+            {counts.placed} placed + {counts.waiting} waiting · <strong>{counts.intended} intended</strong>
+            <br />{counts.archived} archived · {counts.completions} {counts.completions === 1 ? 'completion' : 'completions'}
+          </p>
           <div className="catalog-search">
             <Search size={19} aria-hidden />
             <input ref={search} type="search" dir="auto" aria-label="Search completed books" aria-description="Search by title or author"
@@ -148,13 +165,15 @@ function Collection({ library, onSelect, onCarry, onSaved }: {
             {results.map(book => {
               const rating = overallRating(historyOf(book))
               const copy = placements.find(p => p.bookId === book.id)
-              const location = copy ? locationName(copy) : 'Unshelved'
+              const location = book.display?.archived ? 'Archived' : copy ? locationName(copy) : 'Unshelved'
+              const [primary, ...extras] = volumes(book)
               return (
                 <li key={book.id} data-binding={parseInt(book.id[0], 16) % 3}>
                   <div>
                     <h3><bdi>{book.title}</bdi></h3>
                     <p><bdi>{book.author}</bdi></p>
                     <span className="completed"><Check size={16} aria-hidden /> Finished · {location}</span>
+                    {extras.length > 0 && !book.display?.archived && <p><bdi>{editionLabel(primary.edition!)}</bdi></p>}
                     {rating !== null && <strong className="reading-state">Overall · {rating} / 5</strong>}
                     {book.attempts?.at(-1)?.state === 'reading' &&
                       <strong className="reading-state">Rereading · {book.attempts.at(-1)!.percent}%</strong>}
@@ -164,10 +183,21 @@ function Collection({ library, onSelect, onCarry, onSaved }: {
                       onClick={() => inspect(book)}>Inspect</button>
                     <button ref={historyId === book.id ? historyTrigger : undefined} className="secondary" aria-haspopup="dialog" aria-label={`Reading history · ${book.title}`}
                       onClick={() => setHistoryId(book.id)}>Reading history</button>
-                    {!copy && full ? <span>Bookcase full</span> :
-                      <button className="secondary" aria-label={`${copy ? 'Move' : 'Place on shelf'} · ${book.title}`}
-                        onClick={event => onSelect(book, event.currentTarget)}>{copy ? 'Move' : 'Place on shelf'}</button>}
+                    {placementButton(book, !!copy)}
+                    <button className="secondary" aria-haspopup="dialog" aria-label={`Display options · ${book.title}`}
+                      onClick={() => setDisplayId(book.id)}>Display options</button>
                   </div>
+                  {!book.display?.archived && extras.map(({ book: volume, edition }) => {
+                    const position = placements.find(p => p.bookId === volume.id)
+                    const place = position ? locationName(position) : 'Unshelved'
+                    return <div key={volume.id} className="extra-copy">
+                      <div><strong><bdi>{editionLabel(edition!)}</bdi></strong><p>{place}</p></div>
+                      <div className="book-actions">
+                        <button aria-label={`Inspect ${volume.title} · ${place}`} onClick={() => inspect(volume)}>Inspect</button>
+                        {placementButton(volume, !!position)}
+                      </div>
+                    </div>
+                  })}
                 </li>
               )
             })}
@@ -178,6 +208,7 @@ function Collection({ library, onSelect, onCarry, onSaved }: {
         </>
       )}
       </section>
+      {displayBook && <DisplayOptions history={history} book={displayBook} library={library} onSaved={onSaved} exit={() => setDisplayId(undefined)} />}
       {historyBook && <ReadingHistoryDialog book={historyBook} onSaved={saved => {
         if (!historyBook.completed && saved.books.some(b => b.id === historyId)) setQuery('')
         onSaved(saved)
@@ -191,6 +222,7 @@ function Collection({ library, onSelect, onCarry, onSaved }: {
 }
 
 function Library() {
+  const [history] = useState(() => new ShelfHistory())
   const [demo, setDemo] = useState(false)
   const [library, setLibrary] = useState<GuestLibrary>()
   const [selected, setSelected] = useState<CompletedBook>()
@@ -234,7 +266,7 @@ function Library() {
             </div>
           ) : library ? (
             <>
-              <ReadingNook library={library} selected={selected} carrying={carrying} carry={carry}
+              <ReadingNook history={history} library={library} selected={selected} carrying={carrying} carry={carry}
                 onCancel={() => {
                   setSelected(undefined)
                   requestAnimationFrame(() => trigger.current?.focus())
@@ -250,7 +282,7 @@ function Library() {
                     ? { books: [book, ...current!.books] }
                     : { unfinished: [book, ...(current!.unfinished ?? [])] }),
                 }))} />
-                <Collection library={library} onSaved={setLibrary} onCarry={book => carry({ book, inExplore: false })} onSelect={(book, button) => {
+                <Collection history={history} library={library} onSaved={setLibrary} onCarry={book => carry({ book, inExplore: false })} onSelect={(book, button) => {
                   trigger.current = button
                   setSelected(book)
                 }} />
