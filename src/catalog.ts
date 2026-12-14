@@ -427,9 +427,10 @@ export class ShelfHistory {
       this.future = []
     } else {
       // A spatial undo must never reintroduce a volume taken out of circulation.
-      const before = volumes(library.books.find(b => b.id === workId)!)
-      const retained = new Set(intendedVolumes(saved.books.filter(b => b.id === workId)).map(v => v.book.id))
-      if (before.some(copy => !retained.has(copy.book.id))) {
+      const intendedIds = (state: GuestLibrary) =>
+        intendedVolumes(state.books.filter(book => book.id === workId)).map(copy => copy.book.id)
+      const retained = new Set(intendedIds(saved))
+      if (intendedIds(library).some(id => !retained.has(id))) {
         this.past = []
         this.future = []
       }

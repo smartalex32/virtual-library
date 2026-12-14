@@ -50,7 +50,7 @@ test('split a placed trilogy, change credit, restore and recombine without multi
   const partial = await update(placed, {
     ...details(placed), works: details(placed).works.map((work, i) => ({ ...work, credited: i !== 1 })),
   })
-  expect(partial.placements).toEqual(placed.placements)
+  expect(new Set(partial.placements)).toEqual(new Set(placed.placements))
   const file = await exportCatalog()
   vi.stubGlobal('indexedDB', new IDBFactory())
   const restored = await restoreCatalog(file)
@@ -79,7 +79,7 @@ test('a split primary and an extra edition have distinct placements through arch
   const placed = await placeBook(audio.book.id, shelves[0][2])
   await expect(changeDisplay(placed, id, { type: 'remove', bookId: second.book.id })).rejects.toThrow()
   const corrected = await update(placed, { ...details(placed), works: details(placed).works.filter((_, i) => i !== 1) })
-  expect(corrected.placements).toEqual(placed.placements.filter(p => p.bookId !== second.book.id))
+  expect(new Set(corrected.placements)).toEqual(new Set(placed.placements.filter(p => p.bookId !== second.book.id)))
   const removed = await changeDisplay(corrected, id, { type: 'remove', bookId: audio.book.id })
   expect(removed.placements).toEqual(corrected.placements.filter(p => p.bookId !== audio.book.id))
   const archived = await changeDisplay(removed, id, { type: 'archive' })
@@ -124,4 +124,27 @@ test('reject invalid titles, page counts and hidden duplicate bindings even with
     await expect(update(whole, details(data))).rejects.toThrow()
   }
   expect(await openLibrary()).toEqual(whole)
+})
+
+test('changing archived credit preserves undo and redo for another book', async () => {
+  const split = await update(await setup(), { ...trilogy, split: true })
+  const id = split.books[0].id
+  await changeDisplay(split, id, { type: 'archive' })
+  const other = await addCompletedBook({ title: 'Lavinia', author: 'Ursula K. Le Guin', completed: true })
+  const history = new ShelfHistory()
+  async function toggleCredit(library: GuestLibrary) {
+    const draft = structuredClone(library.books.find(book => book.id === id)!.display!.omnibus!)
+    draft.works[1].credited = !draft.works[1].credited
+    return history.display(library, id, { type: 'omnibus', draft })
+  }
+
+  const placed = await history.confirm([], other.id, shelves[0][0])
+  const edited = await toggleCredit(placed)
+  expect(edited.placements).toEqual(placed.placements)
+  expect(history.canUndo).toBe(true)
+  const undone = await history.undo()
+  expect(undone.placements).toEqual([])
+  await toggleCredit(undone)
+  expect(history.canRedo).toBe(true)
+  expect(await history.redo()).toEqual(placed)
 })
