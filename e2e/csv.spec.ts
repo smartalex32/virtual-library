@@ -1,0 +1,55 @@
+import { expect, test } from '@playwright/test'
+
+test('map, cancel, confirm selected completions and review the same CSV offline', async ({ page, context }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.goto('/')
+  await page.evaluate(async () => { await navigator.serviceWorker.ready })
+  await context.setOffline(true)
+  const dialog = page.getByRole('dialog')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const preview = async () => {
+    await button('Import CSV').click()
+    const chooser = page.waitForEvent('filechooser')
+    await button('Choose CSV').click()
+    await (await chooser).setFiles({
+      name: 'books.csv', mimeType: 'text/csv',
+      buffer: Buffer.from('Writer,Name,Date\n"Le Guin, Ursula",Tehanu,2000-02-29\n小川,雪,\n,Lost,1999\nA,Owned,unknown'),
+    })
+    await dialog.getByRole('combobox', { name: 'Title' }).selectOption('1')
+    await dialog.getByRole('combobox', { name: 'Author' }).selectOption('0')
+    await dialog.getByRole('combobox', { name: 'Finish date' }).selectOption('2')
+    await button('Review rows').click()
+    await expect(dialog).toContainText('Row 4 · Invalid')
+    await expect(dialog).toContainText('Missing author.')
+    await expect(dialog.getByRole('button', { name: /Import selected/ })).toBeDisabled()
+  }
+  await preview()
+  await expect(dialog).toContainText('3 new · 0 skipped · 1 invalid')
+  await dialog.getByRole('checkbox').first().check()
+  await button('Cancel').click()
+  await expect(button('Import CSV')).toBeFocused()
+  await page.reload()
+  await expect(page.getByText('Your shelf is waiting')).toBeVisible()
+  await preview()
+  await dialog.getByRole('checkbox').first().check()
+  await button('Change columns').click()
+  await button('Review rows').click()
+  await expect(button('Import selected (0)')).toBeDisabled()
+  await dialog.getByRole('checkbox', { name: /Tehanu/ }).check()
+  await dialog.getByRole('checkbox', { name: /雪/ }).check()
+  await button('Import selected (2)').click()
+  await expect(page.getByText('Imported 2 completed books.')).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('listitem')).toHaveCount(2)
+  await expect(page.getByText(/2 completions/)).toBeVisible()
+  for (const [title, date] of [['Tehanu', '2000-02-29'], ['雪', 'Unknown']]) {
+    await button('Reading history · ' + title).click()
+    await expect(dialog).toContainText('Finished · ' + date)
+    await page.keyboard.press('Escape')
+  }
+  await preview()
+  await expect(dialog).toContainText('1 new · 2 skipped · 1 invalid')
+  await expect(dialog.getByRole('checkbox')).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(page.getByText(/2 completions/)).toBeVisible()
+})
