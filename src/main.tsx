@@ -8,6 +8,7 @@ import { CatalogBackup, ExportButton } from './CatalogBackup'
 import { Demonstration } from './Demonstration'
 import { CatalogInspection } from './ShelfFocus'
 import { ReadingHistoryDialog } from './ReadingHistoryDialog'
+import { historyOf, overallRating } from './reading'
 import { ReadingNook } from './ReadingNook'
 import type { Carrying } from './Carry'
 import { isShelved, locationName, shelves } from './nook'
@@ -145,6 +146,7 @@ function Collection({ library, onSelect, onCarry, onSaved }: {
           </p>
           <ul>
             {results.map(book => {
+              const rating = overallRating(historyOf(book))
               const copy = placements.find(p => p.bookId === book.id)
               const location = copy ? locationName(copy) : 'Unshelved'
               return (
@@ -153,6 +155,7 @@ function Collection({ library, onSelect, onCarry, onSaved }: {
                     <h3><bdi>{book.title}</bdi></h3>
                     <p><bdi>{book.author}</bdi></p>
                     <span className="completed"><Check size={16} aria-hidden /> Finished · {location}</span>
+                    {rating !== null && <strong className="reading-state">Overall · {rating} / 5</strong>}
                     {book.attempts?.at(-1)?.state === 'reading' &&
                       <strong className="reading-state">Rereading · {book.attempts.at(-1)!.percent}%</strong>}
                   </div>

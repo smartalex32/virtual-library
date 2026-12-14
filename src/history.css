@@ -21,7 +21,7 @@
 .history h2 { padding-right: 36px; outline: none; }
 .history p { font-size: 15px; }
 .history .work { margin: 4px 0 20px; }
-.history article {
+.history article, .history .overall {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -29,9 +29,26 @@
   padding: 16px 0;
   border-top: 1px solid var(--line);
 }
-.history article h3 { font-size: 19px; }
+.history article h3, .history .overall h3 { font-size: 19px; }
+.history .overall {
+  padding: 14px;
+  border: 0;
+  border-radius: 8px;
+  margin-bottom: 16px;
+  background: #f4efdf;
+}
+.history .overall h3 { display: flex; align-items: center; gap: 6px; }
+.history .overall svg { color: #88551d; flex-shrink: 0; }
+.history .stars { white-space: nowrap; }
+@media (max-width: 365px) {
+  .history .overall { padding: 10px; gap: 6px; }
+  .history .overall h3 { font-size: 17px; }
+  .history .overall svg { display: none; }
+}
+.history .overall p { margin-top: 3px; }
+.history .score { color: var(--pine); font-weight: 600; }
 .history article strong { display: block; margin: 4px 0; font-weight: 600; }
-.history article button { flex-shrink: 0; }
+.history article button, .history .overall button { flex-shrink: 0; }
 .history [role=status]:not(:empty) { margin-bottom: 12px; }
 .history fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .history legend { font-weight: 600; font-size: 17px; padding: 0 0 4px; }

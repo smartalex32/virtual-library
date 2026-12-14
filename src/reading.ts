@@ -2,8 +2,34 @@ export const formats = ['Print', 'Ebook', 'Audiobook'] as const
 export type Edition = { id: string; format: typeof formats[number]; name: string }
 
 // Keep the reader's precision in the value. A tilde denotes an approximate year.
-export type Read = { id: string; editionIds: string[]; started: string | null; finished: string | null }
-export type ReadingHistory = { editions: Edition[]; reads: Read[] }
+export type Read = {
+  id: string
+  editionIds: string[]
+  started: string | null
+  finished: string | null
+  rating?: number | null
+  // Source text and scale stay verbatim, independent of the editable score.
+  originalRatings?: { source: string; value: string; scale: string }[]
+}
+export type ReadingHistory = { editions: Edition[]; reads: Read[]; overallOverride?: number }
+
+export function latestRatedRead(reads: Read[]) {
+  // A partial date can overlap a more precise one. Rule out only reads
+  // known to be earlier, then prefer the last recorded read among ties.
+  const finish = (read: Read) => read.finished?.replace(/^~/, '') ?? ''
+  let latest = ''
+  for (const read of reads) {
+    if (read.rating != null && finish(read) > latest) latest = finish(read)
+  }
+  for (let i = reads.length - 1; i >= 0; i--) {
+    const read = reads[i]
+    if (read.rating != null && latest.startsWith(finish(read))) return read
+  }
+}
+
+export function overallRating(history: ReadingHistory) {
+  return history.overallOverride ?? latestRatedRead(history.reads)?.rating ?? null
+}
 
 export function historyOf(book: { id: string; completed: true; readingHistory?: ReadingHistory }): ReadingHistory {
   // A quick entry (including an older save) already represents one completion.
@@ -15,6 +41,12 @@ export function historyOf(book: { id: string; completed: true; readingHistory?: 
 
 export class ReadingError extends Error {}
 
+function checkRating(score: number) {
+  if (typeof score !== 'number' || score < 0 || score > 5 || !Number.isInteger(score * 4)) {
+    throw new ReadingError('Choose a rating from 0 to 5 in quarter stars.')
+  }
+}
+
 function checkDate(value: string | null) {
   if (value === null) return
   if (typeof value === 'string' && /^(?:~\d{4}|\d{4}(?:-(?:0[1-9]|1[0-2])(?:-\d{2})?)?)$/.test(value) &&
@@ -24,6 +56,7 @@ function checkDate(value: string | null) {
 }
 
 export function validateHistory(history: ReadingHistory) {
+  if (history.overallOverride !== undefined) checkRating(history.overallOverride)
   if (!Array.isArray(history.editions) || !Array.isArray(history.reads) || !history.reads.length) {
     throw new ReadingError('Invalid reading history.')
   }
@@ -48,6 +81,12 @@ export function validateHistory(history: ReadingHistory) {
       throw new ReadingError('Invalid reading experience.')
     }
     reads.add(read.id)
+    if (read.rating != null) checkRating(read.rating)
+    if (read.originalRatings !== undefined && (!Array.isArray(read.originalRatings) ||
+        read.originalRatings.some(item => !item || [item.source, item.value, item.scale].some(
+          field => typeof field !== 'string' || !field.trim())))) {
+      throw new ReadingError('Invalid original rating.')
+    }
     checkDate(read.started)
     checkDate(read.finished)
     if (read.started && read.finished && !read.started.startsWith('~') && !read.finished.startsWith('~')) {

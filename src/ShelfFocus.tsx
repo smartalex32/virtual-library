@@ -4,6 +4,7 @@ import {
   ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Library, RotateCcw, RotateCw, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import type { CompletedBook, GuestLibrary } from './catalog'
+import { historyOf, overallRating } from './reading'
 import { isShelved, locationName, shelfRow, shelves, shelfWidth, type DisplayPlacement, type Placement } from './nook'
 import './focus.css'
 
@@ -146,6 +147,7 @@ export function CatalogInspection({ book, copy, exit, onCarry }: Inspection & { 
 }
 
 function Inspect({ book, copy, onCarry }: Inspection) {
+  const rating = overallRating(historyOf(book))
   const [yaw, turn] = useState(20)
   const [pitch, tilt] = useState(-8)
   const [zoom, setZoom] = useState(0)
@@ -187,6 +189,7 @@ function Inspect({ book, copy, onCarry }: Inspection) {
         <p>{copy ? locationName(copy) : 'Unshelved'}</p>
         <h2 dir="auto">{book.title}</h2>
         <p dir="auto">{book.author}</p>
+        {rating !== null && <p>Overall · {rating} / 5</p>}
       </div>
       <div className="rotate">
         <button aria-label="Rotate left" onClick={() => rotate(-45, 0)}><RotateCcw /></button>
