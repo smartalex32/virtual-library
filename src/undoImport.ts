@@ -29,7 +29,9 @@ function editionOf(record: ImportRecord, editions: Edition[]) {
 
 function reverseRatings(retained: ImportRecord[], batchId: string) {
   let latestChanged = false
+  let middleChanged = false
   let previousScore: number | null | undefined
+  let middleScore: number | null | undefined
   for (const record of retained) {
     if (!record.ratingChanges) continue
     const index = record.ratingChanges.findIndex(change => change.batchId === batchId)
@@ -37,14 +39,17 @@ function reverseRatings(retained: ImportRecord[], batchId: string) {
     const [revision] = record.ratingChanges.splice(index, 1)
     const successor = record.ratingChanges[index]
     // Skipping a middle revision also moves the next undo point back.
-    if (successor) successor.previousScore = revision.previousScore
-    else {
+    if (successor) {
+      successor.previousScore = revision.previousScore
+      middleChanged = true
+      middleScore = revision.previousScore
+    } else {
       latestChanged = true
       previousScore = revision.previousScore
     }
     if (!record.ratingChanges.length) delete record.ratingChanges
   }
-  return { latestChanged, previousScore }
+  return { latestChanged, previousScore, middleChanged, middleScore }
 }
 
 // Plan on a private copy. A conflict keeps the work intact, including the
@@ -63,7 +68,8 @@ function reverseRead(read: Read, editions: Edition[], batchId: string) {
     throw new ReadingError('This is your preferred source for a rating.')
   }
 
-  const { latestChanged, previousScore } = reverseRatings(retained, batchId)
+  const reversed = reverseRatings(retained, batchId)
+  const { latestChanged } = reversed
 
   if (removed.length) {
     const linked = new Set(read.linkedEditionIds)
@@ -112,7 +118,12 @@ function reverseRead(read: Read, editions: Edition[], batchId: string) {
   // Attaching a link alone never sets a score, so removing one never adopts
   // a score on a read that displays none.
   const leaving = removed.length > 0 && oldScore != null
-  if (!override && (primary || latestChanged || leaving)) {
+  // A later disputed revision can keep a score that only an undone middle
+  // revision reported. The score displayed before that revision stands in,
+  // unless a surviving source still reports the displayed score.
+  const unsupported = !latestChanged && reversed.middleChanged && oldScore != null && !reported(oldScore)
+  const previousScore = unsupported ? reversed.middleScore : reversed.previousScore
+  if (!override && (primary || latestChanged || leaving || unsupported)) {
     const state = ratingState(read)
     const fallback = read.csv ? nativeScore(latestScore(read.csv)) : null
     // Conflicting sources can legitimately retain a score that neither

@@ -5,7 +5,7 @@ import {
   previewImportUndo, saveRead, trackReading,
 } from './catalog'
 import { shelves } from './nook'
-import { evidence, historyOf } from './reading'
+import { evidence, historyOf, overallRating } from './reading'
 
 beforeEach(() => { vi.stubGlobal('indexedDB', new IDBFactory()) })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -233,4 +233,35 @@ test('removing a link never adopts a score the reader of a manual read never dis
   const read = historyOf(books[0]).reads[0]
   expect(read.rating ?? null).toBeNull()
   expect(read.links).toMatchObject([{ rating: '4' }])
+})
+
+test('undoing a middle revision restores the earlier score when it was the only support for the display', async () => {
+  await importRows('A', first)
+  const original = await batch('A')
+  await importRows('A', first.replace(',4,a', ',2,a'))
+  const revision = (await importStatus()).receipts.find(r => r.batchId !== original)!.batchId
+  await importRows('B', first.replace(',4,a', ',3,b'))
+  const latest = await importRows('A', first.replace(',4,a', ',1,a'))
+  expect(overallRating(historyOf(latest.books[0]))).toBe(2)
+  const plan = await previewImportUndo(revision)
+  expect(plan.items[0].details[0]).toContain('from 2 / 5 to 4 / 5')
+  const saved = (await plan.apply()).books[0]
+  const read = historyOf(saved).reads[0]
+  expect(read.rating).toBe(4)
+  expect(read.csv?.ratingChanges).toMatchObject([{ rating: '1', previousScore: 4 }])
+  expect(overallRating(historyOf((await openLibrary()).books[0]))).toBe(4)
+})
+
+test('undoing a middle revision keeps a displayed score that a later independent source still reports', async () => {
+  await importRows('A', first)
+  const original = await batch('A')
+  await importRows('A', first.replace(',4,a', ',2,a'))
+  const revision = (await importStatus()).receipts.find(r => r.batchId !== original)!.batchId
+  await importRows('B', first.replace(',4,a', ',2,b'))
+  await importRows('A', first.replace(',4,a', ',1,a'))
+  const plan = await previewImportUndo(revision)
+  expect(plan.items[0].details[0]).not.toContain('Rating from')
+  const read = historyOf((await plan.apply()).books[0]).reads[0]
+  expect(read.rating).toBe(2)
+  expect(read.csv?.ratingChanges).toMatchObject([{ rating: '1', previousScore: 4 }])
 })
