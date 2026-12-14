@@ -5,6 +5,25 @@ export function editionLabel(edition: Edition) {
   return edition.name ? edition.format + ' · ' + edition.name : edition.format
 }
 
+// A missing source denotes an import from the original three-column mapper.
+export type ImportRecord = {
+  batchId: string
+  line: number
+  title: string
+  author: string
+  finished: string | null
+  source?: string
+  recordId?: string
+  format?: Edition['format']
+  edition?: string
+  rating?: string
+  scale?: string
+}
+
+export function evidence(read: Read) {
+  return [...(read.csv ? [read.csv] : []), ...(read.links ?? [])]
+}
+
 // Keep the reader's precision in the value. A tilde denotes an approximate year.
 export type Read = {
   id: string
@@ -12,7 +31,10 @@ export type Read = {
   started: string | null
   finished: string | null
   rating?: number | null
-  csv?: { batchId: string; line: number; title: string; author: string; finished: string | null }
+  csv?: ImportRecord
+  links?: ImportRecord[]
+  // Only editions introduced by linking may be removed on separation.
+  linkedEditionIds?: string[]
   // Source text and scale stay verbatim, independent of the editable score.
   originalRatings?: { source: string; value: string; scale: string }[]
 }
@@ -92,11 +114,20 @@ export function validateHistory(history: ReadingHistory) {
           field => typeof field !== 'string' || !field.trim())))) {
       throw new ReadingError('Invalid original rating.')
     }
-    if (read.csv !== undefined) {
-      const source = read.csv
+    if ((read.links !== undefined && !Array.isArray(read.links)) ||
+        (read.csv !== undefined && !read.csv) ||
+        (read.linkedEditionIds !== undefined && (!Array.isArray(read.linkedEditionIds) ||
+          read.linkedEditionIds.some(id => !read.editionIds.includes(id))))) {
+      throw new ReadingError('Invalid import association.')
+    }
+    for (const source of evidence(read)) {
       if (!source || !Number.isSafeInteger(source.line) || source.line < 2 ||
           [source.batchId, source.title, source.author].some(field => typeof field !== 'string' || !field.trim()) ||
-          (source.finished !== null && typeof source.finished !== 'string')) {
+          (source.finished !== null && typeof source.finished !== 'string') ||
+          [source.source, source.recordId, source.edition, source.rating, source.scale].some(
+            value => value !== undefined && (typeof value !== 'string' || !value.trim())) ||
+          (source.format !== undefined && !formats.includes(source.format)) ||
+          (source.edition && !source.format) || !!source.rating !== !!source.scale) {
         throw new ReadingError('Invalid CSV import record.')
       }
     }

@@ -4,6 +4,14 @@ Choose **Tour the demo** to browse sample books by shelf or walk through the fur
 
 Start a guest catalog of finished books. Choose **Place on shelf** beside a completed book, select an open position in the Reading Nook by touch, click or arrow keys, then confirm or cancel. Data stays in this browser profile on this origin. Clearing site data erases the catalog and arrangement. The [PRD](PRD.md) describes the planned library experience.
 
+## Combine reading logs
+
+Choose **Import CSV** and give each log a consistent source name. Map the title, author and finish date, then expand **Editions, ratings and record IDs** for optional columns. Use Print, Ebook or Audiobook with an edition name or ISBN. Map a rating scale for scores outside the default five-star scale. A record ID should identify one read in that log. Without an ID, repeat detection uses the source, title, author, format, edition and finish date.
+
+Review the rows before confirming completions. For matching titles and authors, the same named edition and exact day across sources can link to a saved read. Check nearby dates or different formats before linking. Choose **Separate reread** for another completion of the same work, or **Different work** for a separate book.
+
+Open **Reading history** → **Source records** to compare original dates and scores or separate a mistaken match. Repeating the same import respects these choices. Keep the same source name and column mapping when re-importing.
+
 ## Track a book in progress
 
 Enter a title and author and choose **Plan to read**. In the reading list, open **Track reading** → **Start reading**. Save progress as a whole percentage. Even 100% leaves the book in the reading list until you choose **Mark finished** → **Confirm completion**.

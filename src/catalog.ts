@@ -2,6 +2,7 @@ import {
   historyOf, ReadingError, updateAttempts, validateAttempts, validateHistory,
   type Attempt, type Edition, type Read, type ReadingAction, type ReadingHistory,
 } from './reading'
+import { importRead, separate, type Separation } from './reconcile'
 import { parseCsv, reviewCsv, type Mapping } from './csv'
 import { saveOmnibus, type OmnibusDraft } from './omnibus'
 import { encodeCatalog, verifyCatalog } from './backup'
@@ -176,29 +177,58 @@ export async function previewCsv(text: string, columns: Mapping) {
   const csv = parseCsv(text)
   const mapping = { ...columns }
   const rows = reviewCsv(csv, mapping, await openLibrary())
-  const offered = new Set(rows.filter(row => row.status === 'add').map(row => row.line))
+  const offered = new Map(rows.filter(row => row.status === 'add' || row.status === 'match').map(row => [row.line, row]))
   return {
-    rows,
-    async apply(lines: number[]) {
+    rows: structuredClone(rows),
+    async apply(lines: number[], decisions: Record<number, number> = {}) {
       const selected = new Set(lines)
+      const choices = { ...decisions }
       if (!selected.size || lines.some(line => !offered.has(line))) {
-        throw new ReadingError('Select only reviewed additions.')
+        throw new ReadingError('Select only reviewed additions or matches.')
       }
       return transact('readwrite', async (books, placements) => {
-        const library = await snapshot(books, placements)
+        const [catalog, keys, arrangement] = await Promise.all([
+          result(books.getAll()), result(books.getAllKeys()), result(placements.getAll()),
+        ])
+        const key = new Map(catalog.map((book, i) => [book.id, keys[i]]))
+        const library = partition(catalog, arrangement)
         const current = reviewCsv(csv, mapping, library).filter(row => selected.has(row.line))
-        if (current.every(row => row.status === 'skip')) return { library, added: 0 }
-        if (current.some(row => row.status !== 'add')) {
+        if (current.every(row => row.imported)) return { library, added: 0 }
+        if (current.some(row => JSON.stringify(row) !== JSON.stringify(offered.get(row.line)))) {
           throw new ReadingError('Your catalog changed. Review the file again before importing.')
         }
         const batchId = crypto.randomUUID()
-        for (const { title, author, line, finished, originalDate } of current) {
-          const book = completedBook({ title, author, completed: true })
-          const history = historyOf(book)
-          history.reads[0].finished = finished
-          history.reads[0].csv = { batchId, line, title, author, finished: originalDate }
-          validateHistory(history)
-          book.readingHistory = history
+        const existing = new Map(library.books.map(book => [book.id, book]))
+        const changed = new Set<CompletedBook>()
+        const additions = new Map<number, CompletedBook>()
+        for (const row of current) {
+          const { status, choices: options, defaultChoice, reason, imported, ...record } = row
+          const index = choices[row.line] ?? defaultChoice
+          const choice = index !== undefined && Number.isInteger(index) ? options?.[index] : undefined
+          if (status === 'match' && !choice) throw new ReadingError('Choose how to save row ' + row.line + '.')
+          let book: CompletedBook
+          if (choice?.afterLine) {
+            const earlier = additions.get(choice.afterLine)
+            if (!earlier) throw new ReadingError('Select row ' + choice.afterLine + ' before adding its reread.')
+            book = earlier
+          } else if (choice?.workId) {
+            book = existing.get(choice.workId)!
+            changed.add(book)
+          } else {
+            book = completedBook({ ...record, completed: true })
+            book.readingHistory = { editions: [], reads: [] }
+            additions.set(row.line, book)
+          }
+          book.readingHistory ??= historyOf(book)
+          const readId = choice?.linkToFirst ? book.readingHistory.reads[0].id : choice?.readId
+          importRead(book.readingHistory, { ...record, batchId }, readId)
+        }
+        for (const book of [...changed, ...additions.values()]) {
+          validateHistory(book.readingHistory!)
+          validateDisplay(book)
+        }
+        for (const book of changed) await result(books.put(book, key.get(book.id)))
+        for (const book of additions.values()) {
           await result(books.add(book))
           library.books.unshift(book)
         }
@@ -206,6 +236,27 @@ export async function previewCsv(text: string, columns: Mapping) {
       })
     },
   }
+}
+
+export function separateImport(previous: CompletedBook, action: Separation) {
+  return transact('readwrite', async (books, placements) => {
+    const [catalog, keys] = await Promise.all([result(books.getAll()), result(books.getAllKeys())])
+    const index = catalog.findIndex(book => book.id === previous.id)
+    const book: CompletedBook = catalog[index]
+    if (!book?.readingHistory || JSON.stringify(book) !== JSON.stringify(previous)) {
+      throw new ReadingError('This book changed in another tab. Reload to see the latest details.')
+    }
+    const split = separate(book.readingHistory, action)
+    validateHistory(book.readingHistory)
+    validateDisplay(book)
+    if (split) {
+      const other = completedBook({ ...split.record, completed: true })
+      validateHistory(split.history)
+      await result(books.add({ ...other, readingHistory: split.history }))
+    }
+    await result(books.put(book, keys[index]))
+    return snapshot(books, placements)
+  })
 }
 
 function editBook(bookId: string, edit: (
@@ -338,6 +389,9 @@ export function saveRead(bookId: string, previous: Read | null, details: ReadDet
           saved.rating !== previous.rating || saved.editionIds.length !== previous.editionIds.length ||
           saved.editionIds.some((id, i) => id !== previous.editionIds[i])) {
         throw new ReadingError('This read changed in another tab. Reload to see the latest details.')
+      }
+      if (saved.linkedEditionIds) {
+        saved.linkedEditionIds = saved.linkedEditionIds.filter(id => editionIds.includes(id))
       }
       Object.assign(saved, changes)
     } else {
