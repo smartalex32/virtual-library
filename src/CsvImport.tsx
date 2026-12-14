@@ -1,4 +1,4 @@
-import { audibleColumns, isAudible } from './audible'
+import { audibleHeaderError, isAudible } from './audible'
 import { isStoryGraph } from './storygraph'
 import { StoryGraphDetails } from './StoryGraphDetails'
 import { isGoodreads } from './goodreads'
@@ -31,6 +31,7 @@ export function CsvImport({ onSaved, close }: {
   const [source, setSource] = useState<Source>()
   const provider = source?.provider
   const audible = provider === 'Audible'
+  const unsupported = audible && source && audibleHeaderError(source.headers)
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
   const storygraph = provider === 'StoryGraph'
@@ -60,7 +61,6 @@ export function CsvImport({ onSaved, close }: {
       const { headers } = parseCsv(text)
       const provider = isStoryGraph(headers) ? 'StoryGraph' : isGoodreads(headers) ? 'Goodreads'
         : isAudible(headers) ? 'Audible' : undefined
-      if (provider === 'Audible') audibleColumns(headers)
       setSource({ name: file.name, text, headers, provider })
     } catch (cause) {
       setError(cause instanceof ReadingError ? cause.message : 'Couldn’t read this file. Choose a UTF‑8 CSV.')
@@ -167,8 +167,16 @@ export function CsvImport({ onSaved, close }: {
         }}>
           {audible ? <>
             <h3>Audible library</h3>
-            <p>Check which audiobooks you finished. A purchase or 100% progress alone leaves a title unconfirmed.</p>
-            <p>Finish dates stay unknown. Purchase dates are kept separately.</p>
+            {unsupported ? <p role="alert">{unsupported}</p> : <>
+              <p>Check which audiobooks you finished. A purchase or 100% progress alone leaves a title unconfirmed.</p>
+              <p>Finish dates stay unknown. Purchase dates are kept separately.</p>
+            </>}
+            <button type="button" className="secondary" onClick={() => {
+              setError('')
+              setSource({ ...source, provider: undefined })
+            }}>
+              Map as a generic CSV
+            </button>
           </> : storygraph ? <>
             <h3>StoryGraph library</h3>
             <p>Review each read separately. The star rating goes to the latest read. Unfinished books stay on your reading list.</p>
@@ -251,7 +259,7 @@ export function CsvImport({ onSaved, close }: {
           setError('')
           setSelected(allNew ? selected.filter(line => !additions.includes(line)) : [...new Set([...selected, ...additions])])
         }}>{audible
-          ? allNew ? 'Clear these selections' : filter === 'unconfirmed' ? 'Confirm I finished these' : 'Select marked finished'
+          ? allNew ? 'Clear these selections' : filter === 'unconfirmed' ? 'Mark as finished' : 'Select marked finished'
           : (allNew ? 'Clear new ' : 'Select all new ') + (storygraph ? 'entries' : 'books')} ({additions.length})</button>}
         <button className="secondary change-columns" onClick={() => { setError(''); setPreview(undefined) }}>{provider ? 'Back to file' : 'Change columns'}</button>
         {!!preview.missing.length && <details className="absent">
@@ -276,7 +284,7 @@ export function CsvImport({ onSaved, close }: {
       <button className="secondary" disabled={!!busy} onClick={() => close()}>Cancel</button>
       {busy ? <p role="status">{busy}</p> : preview
         ? <button disabled={!selected.length} onClick={apply}>Import selected ({selected.length})</button>
-        : source && <button form="csv-map">Review rows</button>}
+        : source && !unsupported && <button form="csv-map">Review rows</button>}
     </div>
   </dialog>
 }

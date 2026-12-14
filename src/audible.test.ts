@@ -62,3 +62,16 @@ test('reject unsupported headers, malformed flags, missing IDs and conflicting s
   expect(draft.rows.every(row => row.status === 'error')).toBe(true)
   await expect(draft.apply([2])).rejects.toThrow(/reviewed/)
 })
+
+test('conflicting purchase dates for one ASIN never depend on file order', async () => {
+  const header = 'asin,title,authors,is_finished,purchase_date'
+  const a = 'B000000001,Book,Writer,False,2020-01-01'
+  const b = 'B000000001,Book,Writer,False,2023-01-01'
+  for (const rows of [[a, b], [b, a]]) {
+    const draft = await previewCsv([header, ...rows].join('\n'), 'audible')
+    expect(draft.rows.map(row => row.status)).toEqual(['error', 'error'])
+    await expect(draft.apply([2])).rejects.toThrow(/reviewed/)
+  }
+  const repeat = await previewCsv([header, a, a].join('\n'), 'audible')
+  expect(repeat.rows.map(row => row.status)).toEqual(['add', 'skip'])
+})

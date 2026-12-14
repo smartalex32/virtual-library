@@ -194,7 +194,7 @@ export function reviewCsv({ headers, records }: Csv, mapping: CsvMapping, librar
       const first = seen.get(record)
       if (!first) seen.set(record, candidate)
       else if (first.rating !== candidate.rating || first.scale !== candidate.scale || workKey(first) !== workKey(candidate) ||
-          first.audible?.marked !== candidate.audible?.marked ||
+          first.audible?.marked !== candidate.audible?.marked || first.audible?.purchased !== candidate.audible?.purchased ||
           (candidate.storygraph && (first.storygraph?.status !== candidate.storygraph.status ||
             first.storygraph.started !== candidate.storygraph.started || first.storygraph.binding !== candidate.storygraph.binding)) ||
           (mapping === 'goodreads' && (first.finished !== candidate.finished || first.goodreads?.shelf !== candidate.goodreads?.shelf ||
