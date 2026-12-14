@@ -13,7 +13,7 @@
 body, h1, h2, h3, p, ul { margin: 0; }
 .wrap { width: min(1100px, 88%); margin-inline: auto; }
 header { border-bottom: 1px solid var(--line); }
-header .wrap, .brand, .guest, .storage, .confirmation, button, li, .completed {
+header .wrap, .brand, .guest, .storage, .storage p, .confirmation, button, li, .completed {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -27,7 +27,47 @@ h1 { font-size: clamp(40px, 5vw, 58px); line-height: 1.1; letter-spacing: -.045e
 h2 { font-size: 25px; letter-spacing: -.03em; }
 h3 { font-size: 22px; line-height: 1.35; }
 p { color: var(--muted); }
-.storage { margin: 16px 0 42px; font-size: 15px; gap: 8px; }
+.storage { margin: 16px 0 42px; font-size: 15px; flex-wrap: wrap; gap: 12px; }
+.storage > p { gap: 8px; }
+.storage > span:empty { display: none; }
+.storage > span { color: var(--pine); }
+.backup {
+  position: fixed;
+  width: min(430px, 92vw);
+  padding: clamp(22px, 5vw, 32px);
+  background: #fffef9;
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.backup::backdrop { background: #172d28a6; }
+.backup h2 { padding-right: 32px; }
+.backup h3 { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 20px; }
+.backup p, .backup [aria-live]:not(:empty) { margin-top: 10px; }
+.backup button, form button[type=button] { margin-top: 16px; }
+.backup .close-backup {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  margin: 0;
+  width: 44px;
+  min-height: 44px;
+  color: var(--pine);
+  background: transparent;
+}
+.backup .close-backup:hover { background: #e4ece4; }
+@media (min-width: 620px) and (max-height: 520px) {
+  .backup[open] {
+    display: grid;
+    width: min(740px, 94vw);
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 24px;
+    padding: 16px 24px;
+  }
+  .backup h2 { grid-column: 1 / -1; }
+  .backup h3 { margin: 0; padding: 0; border: none; font-size: 19px; }
+  .backup button:not(.close-backup), .backup p { margin-top: 8px; }
+}
 .storage svg { flex-shrink: 0; }
 .layout {
   display: grid;
@@ -149,6 +189,7 @@ li p { margin-top: 4px; }
   .wrap { width: min(90%, 520px); }
   header .wrap { height: 66px; }
   .brand { font-size: 19px; }
+  .storage > p { align-items: flex-start; }
   .storage { align-items: flex-start; font-size: 14px; margin: 12px 0 26px; }
   .storage svg { margin-top: 2px; }
   .layout { display: flex; flex-direction: column; gap: 28px; align-items: stretch; }

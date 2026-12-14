@@ -1,0 +1,92 @@
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { addCompletedBook, exportCatalog, openLibrary, restoreCatalog, ShelfHistory, type GuestLibrary } from './catalog'
+
+const input = { title: '雪国', author: '川端 康成', completed: true }
+
+beforeEach(() => { vi.stubGlobal('indexedDB', new IDBFactory()) })
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+async function example() {
+  const a = await addCompletedBook(input)
+  const b = await addCompletedBook({ ...input, title: '古都' })
+  const history = new ShelfHistory()
+  const shelf = await history.confirm([], a.id, { shelf: 1, offset: 37 })
+  const both = await history.confirm(shelf.placements, b.id, { shelf: 2, offset: 0 })
+  return history.toDesk(both.placements, b.id)
+}
+
+// Model a different writer of the same file format, including a valid digest.
+async function rewrite(file: string, edit: (library: GuestLibrary) => void) {
+  const data = JSON.parse(file)
+  edit(data.library)
+  const bytes = new TextEncoder().encode(JSON.stringify(data.library))
+  data.sha256 = Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex')
+  return JSON.stringify(data)
+}
+
+test('a portable catalog retains order, identities, unknown details and the exact arrangement', async () => {
+  const library = await example()
+  const extra = { annotation: { language: '日本語', date: null } }
+  const file = await rewrite(await exportCatalog(), data => Object.assign(data.books[0], extra))
+  Object.assign(library.books[0], extra)
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  expect(await restoreCatalog(file)).toEqual(library)
+  expect(await openLibrary()).toEqual(library)
+  expect(JSON.parse(await exportCatalog()).library).toEqual(library)
+})
+
+test('invalid files fail before any book or placement is saved', async () => {
+  await example()
+  const file = await exportCatalog()
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  const edits: ((data: GuestLibrary) => void)[] = [
+    data => { data.books[0].title = ' ' },
+    data => { data.books.push(data.books[0]) },
+    data => { data.books.pop() },
+    data => { data.placements[0].dimensions.height = 0 },
+    data => { data.placements[1].copyId = data.placements[0].copyId },
+    data => { Object.assign(data.placements.find(p => p.orientation === 'upright')!, { offset: 271 }) },
+    data => { Object.assign(data.placements.find(p => p.orientation === 'upright')!, { surface: 'desk' }) },
+    data => {
+      const shelf = data.placements.find(p => p.orientation === 'upright')!
+      const desk = data.placements.find(p => p.orientation === 'flat')!
+      data.placements = [shelf, { ...shelf, bookId: desk.bookId, copyId: desk.copyId, offset: 38 }]
+    },
+  ]
+  for (const invalid of ['{', 'null', file.replace('古都', '雪国'),
+    JSON.stringify({ ...JSON.parse(file), version: 2 }), ...await Promise.all(edits.map(edit => rewrite(file, edit)))]) {
+    await expect(restoreCatalog(invalid)).rejects.toThrow()
+    expect(await openLibrary()).toEqual({ books: [], placements: [] })
+  }
+})
+
+test('a failed restore rolls back every write and a retry cannot replace concurrent work', async () => {
+  const original = await example()
+  const file = await exportCatalog()
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  const add = IDBObjectStore.prototype.add
+  vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementationOnce(add).mockImplementationOnce(() => {
+    throw new DOMException('Full', 'QuotaExceededError')
+  })
+  await expect(restoreCatalog(file)).rejects.toThrow()
+  expect(await openLibrary()).toEqual({ books: [], placements: [] })
+  const results = await Promise.allSettled([restoreCatalog(file), restoreCatalog(file)])
+  expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+  await expect(restoreCatalog(file.replace('古都', '雪国'))).rejects.toThrow()
+  expect(await openLibrary()).toEqual(original)
+})
+
+test('a rescue includes the unsaved book and the current library without changing the original', async () => {
+  const saved = await example()
+  const draft = { ...input, title: '伊豆の踊子' }
+  const rescue = await exportCatalog(draft)
+  expect(await openLibrary()).toEqual(saved)
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  const restored = await restoreCatalog(rescue)
+  expect(restored.books).toEqual([expect.objectContaining(draft), ...saved.books])
+  expect(restored.placements).toEqual(saved.placements)
+})

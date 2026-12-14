@@ -4,6 +4,14 @@ Choose **Tour the demo** to browse sample books by shelf or walk through the fur
 
 Start a guest catalog of finished books. Choose **Place on shelf** beside a completed book, select an open position in the Reading Nook by touch, click or arrow keys, then confirm or cancel. Data stays in this browser profile on this origin. Clearing site data erases the catalog and arrangement. The [PRD](PRD.md) describes the planned library experience.
 
+## Back up a guest library
+
+After the production app has loaded and installed its offline files, reopen the same address in the same browser to work offline. Choose **Export & restore** → **Export catalog** to download a private JSON file with your saved books and shelf and desk positions. Keep it outside browser storage. The file is unencrypted.
+
+In an empty guest library, choose **Export & restore** → **Choose file**. Check the book and display counts, then choose **Restore catalog**. The app checks the version, checksum, records and arrangement before saving them together. Restore never merges with or replaces an existing catalog.
+
+If saving a book fails, leave the form open and free up device space without clearing site data. Retry or choose **Export with unsaved book** in the form. That download includes the pending book alongside your saved catalog. A regular export includes only saved books.
+
 ## Explore the Reading Nook
 
 Choose **Explore** to enter the furnished room. Its three shelves show the same saved copies as the organizer. Select a spine to read the title, author and position. **Organizer** returns to the 2D library, which also works without WebGL 2.
