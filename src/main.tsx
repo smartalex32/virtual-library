@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowLeft, Compass, BookOpen, BookPlus, Check, HardDrive, UserRound } from 'lucide-react'
+import { ArrowLeft, Compass, BookOpen, BookPlus, Check, HardDrive, Search, UserRound, X } from 'lucide-react'
 import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/lora'
-import { addCompletedBook, openLibrary, type CompletedBook, type GuestLibrary } from './catalog'
+import { addCompletedBook, openLibrary, searchCompletedBooks, type CompletedBook, type GuestLibrary } from './catalog'
 import { Demonstration } from './Demonstration'
+import { CatalogInspection } from './ShelfFocus'
 import { ReadingNook } from './ReadingNook'
 import { locationName, shelves } from './nook'
 import './style.css'
@@ -70,6 +71,10 @@ function Collection({ library, onSelect }: {
   onSelect: (book: CompletedBook, button: HTMLButtonElement) => void
 }) {
   const { books, placements } = library
+  const [query, setQuery] = useState('')
+  const [inspecting, inspect] = useState<CompletedBook>()
+  const search = useRef<HTMLInputElement>(null)
+  const results = searchCompletedBooks(books, query)
   const full = placements.length === shelves.flat().length
   return (
     <section aria-labelledby="collection-title">
@@ -80,24 +85,56 @@ function Collection({ library, onSelect }: {
           <p>Add the first book you’ve finished to start your collection.</p>
         </div>
       ) : (
-        <ul>
-          {books.map(book => {
-            const copy = placements.find(p => p.bookId === book.id)
-            return (
-              <li key={book.id}>
-                <div>
-                  <h3>{book.title}</h3>
-                  <p>{book.author}</p>
-                  <span className="completed"><Check size={16} aria-hidden="true" /> Finished</span>
-                </div>
-                {copy ? <span>{locationName(copy)}</span> : full ? <span>Bookcase full</span> : (
-                  <button className="secondary" aria-label={`Place on shelf · ${book.title}`}
-                    onClick={event => onSelect(book, event.currentTarget)}>Place on shelf</button>
-                )}
-              </li>
-            )
-          })}
-        </ul>
+        <>
+          <div className="catalog-search">
+            <Search size={19} aria-hidden />
+            <input ref={search} type="search" dir="auto" aria-label="Search completed books" aria-description="Search by title or author"
+              placeholder="Search by title or author" value={query}
+              onChange={event => setQuery(event.target.value)}
+              onKeyDown={event => {
+                if (event.nativeEvent.isComposing) return
+                if (event.key === 'Enter' && results.length) {
+                  event.preventDefault()
+                  inspect(results[0])
+                }
+                if (event.key === 'Escape') setQuery('')
+              }} />
+            {query && <button aria-label="Clear search" onClick={() => {
+              setQuery('')
+              search.current?.focus()
+            }}><X size={19} aria-hidden /></button>}
+          </div>
+          <p className="search-summary" aria-live="polite">
+            {query.trim() && (results.length
+              ? <>{results.length} of {books.length} {books.length === 1 ? 'book' : 'books'}
+                <span className="keyboard-hint"> · Press Enter to inspect the first result</span></>
+              : 'No matches. Try another title or author.')}
+          </p>
+          <ul>
+            {results.map(book => {
+              const copy = placements.find(p => p.bookId === book.id)
+              const location = copy ? locationName(copy) : 'Unshelved'
+              return (
+                <li key={book.id} data-binding={parseInt(book.id[0], 16) % 3}>
+                  <div>
+                    <h3><bdi>{book.title}</bdi></h3>
+                    <p><bdi>{book.author}</bdi></p>
+                    <span className="completed"><Check size={16} aria-hidden /> Finished · {location}</span>
+                  </div>
+                  <div className="book-actions">
+                    <button aria-label={`Inspect ${book.title} by ${book.author} · ${location}`}
+                      onClick={() => inspect(book)}>Inspect</button>
+                    {!copy && (full ? <span>Bookcase full</span> :
+                      <button className="secondary" aria-label={`Place on shelf · ${book.title}`}
+                        onClick={event => onSelect(book, event.currentTarget)}>Place on shelf</button>)}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+          {inspecting && <CatalogInspection book={inspecting}
+            copy={placements.find(p => p.bookId === inspecting.id)} exit={() => inspect(undefined)} />}
+        </>
       )}
     </section>
   )

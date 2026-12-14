@@ -104,7 +104,8 @@ test.describe('touch browsing without 3D', () => {
     for (const exit of ['close', 'reload']) {
       await expect(saved).toBeVisible()
       await page.getByRole('button', { name: 'Focus shelf' }).tap()
-      await page.getByRole('button', { name: /^Inspect Lavinia/ }).tap()
+      await page.getByRole('dialog', { name: 'Shelf Focus' })
+        .getByRole('button', { name: /^Inspect Lavinia/ }).tap()
       await expect(page.getByRole('dialog', { name: 'Inspect book' })).toContainText('Shelf 3, position 10')
       if (exit === 'close') await page.getByRole('button', { name: 'Exit Shelf Focus' }).tap()
       else await page.reload()

@@ -119,3 +119,10 @@ export async function addCompletedBook(input: {
   await transact('readwrite', store => result(store.add(book)))
   return book
 }
+
+export function searchCompletedBooks(books: CompletedBook[], query: string) {
+  const normalize = (text: string) => text.normalize('NFKC').toUpperCase().trim().replace(/\s+/g, ' ')
+  const term = normalize(query)
+  if (!term) return books
+  return books.filter(book => normalize(book.title).includes(term) || normalize(book.author).includes(term))
+}

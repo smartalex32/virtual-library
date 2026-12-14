@@ -169,7 +169,8 @@ dialog.shelf-focus button {
   text-align: center;
 }
 .book-details { display: grid; justify-items: center; gap: 14px; }
-.metadata { max-height: 26dvh; overflow: auto; }
+.metadata { max-height: clamp(100px, 96dvh - 180px, 45dvh); overflow: auto; }
+.metadata:focus-visible { outline-color: #ffdfa0; }
 .metadata h2 { font-size: clamp(24px, 3vw, 38px); line-height: 1.15; margin: 8px 0; }
 .metadata p:first-child { color: #e4bb7d; font-size: 14px; }
 .turntable {
@@ -210,8 +211,16 @@ dialog.shelf-focus button {
   text-shadow: 0 .06em .04em #190c05;
 }
 .cover::before { content: ''; position: absolute; inset: .8em; border: .26em double #dfb573; }
-.cover bdi { font: 500 1.05em var(--serif); overflow: hidden; max-height: 3.9em; }
-.cover bdi:first-child { font-size: 1.6em; max-height: 6.4em; }
+.cover bdi {
+  font: 500 1.05em/1.25 var(--serif);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  flex: none;
+}
+.cover bdi:first-child { font-size: 1.6em; -webkit-line-clamp: 4; }
+.cover bdi.long-title { font-size: 1.2em; -webkit-line-clamp: 5; }
 .cover span { font: 3em/1 Georgia, serif; }
 .front { transform: translateZ(1.5em); }
 .back { transform: rotateY(180deg) translateZ(1.5em); }
@@ -233,12 +242,17 @@ dialog.shelf-focus button {
 }
 @media (max-width: 610px) and (orientation: portrait) {
   .inspect { grid-template-columns: 1fr; }
-  .turntable { height: 44dvh; }
+  .turntable { height: clamp(160px, 96dvh - 370px, 44dvh); }
+  .metadata { max-height: min(30dvh, 160px); }
+  .book-details { gap: 8px; }
   .shelf-nav .book-zoom { margin: auto; }
   .walnut > * { height: min(calc(39dvh * var(--scale)), 100dvh - 340px, 420px); }
   .browse-caption { font-size: 14px; }
   .walnut button.binding { font-size: clamp(15px, calc(var(--scale) * 2.5dvh), 24px); }
   .shelf-nav { margin-block: 0 10px; }
+}
+@media (max-height: 660px) {
+  .metadata h2 { font-size: 21px; margin-block: 3px; }
 }
 @media (max-height: 530px) {
   .shelf-focus { padding-block: 8px; }
@@ -248,7 +262,6 @@ dialog.shelf-focus button {
   .walnut > * { height: calc(100dvh - 224px); min-height: 106px; }
   .browse-caption { margin-top: 4px; font-size: 14px; }
   .book-details { gap: 6px; }
-  .metadata h2 { font-size: 21px; margin-block: 3px; }
 }
 
 /* Keep the shelf tools on one line when height is scarce. Reserve enough

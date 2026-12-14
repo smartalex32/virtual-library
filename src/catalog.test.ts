@@ -1,6 +1,6 @@
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { addCompletedBook, listCompletedBooks, openLibrary, placeBook } from './catalog'
+import { addCompletedBook, listCompletedBooks, openLibrary, placeBook, searchCompletedBooks } from './catalog'
 import { shelves } from './nook'
 
 const book = { title: 'The Dispossessed', author: 'Ursula K. Le Guin', completed: true }
@@ -102,4 +102,14 @@ test('a placement needs a real completed book and a valid shelf position', async
   await expect(placeBook(saved.id, { shelf: 1, offset: -1 })).rejects.toThrow()
   await expect(placeBook(saved.id, { shelf: 4, offset: 0 })).rejects.toThrow()
   expect(await openLibrary()).toEqual({ books: [saved], placements: [] })
+})
+
+test('catalog search preserves original text and order across equivalent spellings', async () => {
+  const first = await addCompletedBook({ ...book, author: 'Charlotte Brontë', title: 'Jane Eyre' })
+  const next = await addCompletedBook({ ...book, author: 'Anne Brontë', title: 'Agnes Grey' })
+  const books = await listCompletedBooks()
+
+  expect(searchCompletedBooks(books, '  BRONTE\u0308 ')).toEqual([next, first])
+  expect(searchCompletedBooks(books, 'ｊａｎｅ   ey')).toEqual([first])
+  expect(searchCompletedBooks(books, '  ')).toEqual(books)
 })
