@@ -1,19 +1,43 @@
 import { useState } from 'react'
-import { Minus, Plus } from 'lucide-react'
+import { Lock, Minus, Plus } from 'lucide-react'
 import type { CompletedBook, GuestLibrary } from './catalog'
 import {
-  isShelved, locationName, PlacementConflict, previewMove, shelfRow, shelves, shelfWidth,
-  type Destination, type Placement, type Position,
+  gapLabel, isShelved, isShelfLocked, locationName, PlacementConflict, previewMove,
+  shelfGaps, shelfRow, shelves, shelfWidth, suggestAlternatives,
+  type Destination, type Placement, type Position, type ReservedGap,
 } from './nook'
 
-export function Spines({ books, placements, highlight }: { books: CompletedBook[], placements: Placement[], highlight?: string }) {
+export function Spines({
+  books, placements, highlight, highlights,
+}: {
+  books: CompletedBook[]
+  placements: Placement[]
+  highlight?: string
+  highlights?: Set<string>
+}) {
   return placements.map(copy => {
     const book = books.find(b => b.id === copy.bookId)!
-    const label = `${locationName(copy)} · ${book.title} by ${book.author}`
+    const label = `${locationName(copy)} · ${book.title} by ${book.author}${copy.locked ? ' · Locked' : ''}`
     return <span className="spine" key={copy.copyId} role="img" aria-label={label}
       style={{ left: `${copy.offset / shelfWidth * 100}%`, width: `${copy.dimensions.thickness / shelfWidth * 100}%` }}
-      title={label} data-binding={parseInt(copy.bookId[0], 16) % 3} data-moving={highlight === copy.bookId || undefined}>
+      title={label} data-binding={parseInt(copy.bookId[0], 16) % 3}
+      data-moving={highlight === copy.bookId || highlights?.has(copy.bookId) || undefined}
+      data-locked={copy.locked || undefined}>
       <bdi>{book.title}</bdi>
+      {copy.locked && <Lock className="spine-lock" size={11} aria-hidden />}
+    </span>
+  })
+}
+
+export function ReservedGaps({ gaps }: { gaps: ReservedGap[] }) {
+  return gaps.map(gap => {
+    const range = gapLabel(gap)
+    const label = gap.label
+      ? `Reserved gap, ${range} · ${gap.label}`
+      : `Reserved gap, ${range}`
+    return <span className="reserved-gap" key={gap.id} role="img" aria-label={label} title={label}
+      style={{ left: `${gap.offset / shelfWidth * 100}%`, width: `${gap.width / shelfWidth * 100}%` }}>
+      <bdi>{gap.label ?? 'Reserved'}</bdi>
     </span>
   })
 }
@@ -23,17 +47,22 @@ type EditorProps = GuestLibrary & {
   start?: Position
   saving: boolean
   confirm: (target: Destination) => void
+  onDesk?: () => void
   cancel: () => void
   clearError: () => void
 }
 
-export function ShelfEditor({ books, placements, selected, start, saving, confirm, cancel, clearError }: EditorProps) {
+export function ShelfEditor({
+  books, placements, protection, selected, start, saving, confirm, onDesk, cancel, clearError,
+}: EditorProps) {
   const displayed = placements.find(p => p.bookId === selected.id)
   const current = displayed && isShelved(displayed) ? displayed : undefined
-  const [shelf, setShelf] = useState(start?.shelf ?? 1)
+  const [shelf, setShelf] = useState(start?.shelf ?? (current?.shelf ?? 1))
   const [value, setValue] = useState(String(start?.offset ?? 0))
   const [snap, setSnap] = useState('')
   const before = shelfRow(placements, shelf)
+  const gaps = shelfGaps(protection, shelf)
+  const shelfLocked = isShelfLocked(protection, shelf)
   const neighbors = before.filter(p => p !== current)
   const title = (copy: Placement) => books.find(b => b.id === copy.bookId)!.title
   const options = neighbors.flatMap(copy => (['before', 'after'] as const).map(side => ({
@@ -45,20 +74,31 @@ export function ShelfEditor({ books, placements, selected, start, saving, confir
   let row = before
   let problem = ''
   try {
-    row = previewMove(placements, selected.id, target)
+    row = previewMove(placements, selected.id, target, undefined, protection)
   } catch (error) {
     if (!(error instanceof PlacementConflict)) throw error
     problem = error.message
   }
   const moving = row.find(p => p.bookId === selected.id)
-  const offset = snap && !problem ? String(moving!.offset) : value
-  const unchanged = !!current && row.every((p, i) =>
-    p.offset === before[i].offset && p.copyId === before[i].copyId,
-  )
-  const shifts = neighbors.flatMap(copy => {
+  const offset = snap && !problem && moving ? String(moving.offset) : value
+  const unchanged = !!current && current.shelf === shelf &&
+    row.length === before.length &&
+    row.every((p, i) => p.offset === before[i].offset && p.copyId === before[i].copyId)
+  const shifts = problem ? [] : neighbors.flatMap(copy => {
     const next = row.find(p => p.copyId === copy.copyId)!
     return next.offset === copy.offset ? [] : [`“${title(copy)}” moves from ${copy.offset} to ${next.offset} mm.`]
   })
+  const alternatives = problem
+    ? suggestAlternatives(
+      placements,
+      selected.id,
+      shelf,
+      protection,
+      'offset' in target && Number.isFinite(target.offset) ? target.offset : undefined,
+    )
+    : []
+  const shelfChoices = alternatives.filter((a): a is Extract<typeof a, { kind: 'shelf' }> => a.kind === 'shelf').slice(0, 2)
+  const deskChoice = onDesk && alternatives.some(a => a.kind === 'desk')
 
   function fineTune(next: string) {
     clearError()
@@ -69,9 +109,10 @@ export function ShelfEditor({ books, placements, selected, start, saving, confir
   return <div className="editor">
     <h3>{displayed ? 'Move' : 'Place'} “<bdi>{selected.title}</bdi>”</h3>
     <div className="editor-row">
-      <strong>Shelf {shelf} · {problem ? 'Saved positions' : 'Preview'}</strong>
-      <div className="shelf" role="group" aria-label="Shelf arrangement">
+      <strong>Shelf {shelf}{shelfLocked ? ' · Locked' : ''} · {problem ? 'Saved positions' : 'Preview'}</strong>
+      <div className="shelf" role="group" aria-label="Shelf arrangement" data-locked={shelfLocked || undefined}>
         <Spines books={books} placements={row} highlight={problem ? undefined : selected.id} />
+        <ReservedGaps gaps={gaps} />
       </div>
     </div>
     <div className="adjust">
@@ -106,10 +147,48 @@ export function ShelfEditor({ books, placements, selected, start, saving, confir
       </div>
     </div>
     <div className="change-summary" aria-live="polite" aria-atomic="true">
-      {problem ? <strong>{problem}</strong> : unchanged ? 'Choose a new position to preview a move.' : <>
-        {displayed && !current && 'From the reading desk to '}
-        <strong>{current ? `${current.offset} → ` : ''}{offset} mm from the left.</strong>
+      {problem ? <>
+        <strong>{problem}</strong>
+        {(shelfChoices.length > 0 || deskChoice) ? (
+          <div className="alternatives">
+            {shelfChoices.map(alt => (
+              <button type="button" className="secondary" key={`${alt.position.shelf}-${alt.position.offset}`}
+                disabled={saving} onClick={() => {
+                  clearError()
+                  setShelf(alt.position.shelf)
+                  setSnap('')
+                  setValue(String(alt.position.offset))
+                }}>
+                Use {locationName(alt.position)}
+              </button>
+            ))}
+            {deskChoice && (
+              <button type="button" className="secondary" disabled={saving} onClick={onDesk}>
+                Move to reading desk
+              </button>
+            )}
+          </div>
+        ) : !current && <p>No shelf has room right now. Leave it unshelved, or unlock a shelf or release a reserved gap.</p>}
+      </> : unchanged ? 'Choose a new position to preview a move.' : <>
+        {current ? (
+          current.shelf !== shelf
+            ? <strong>From Shelf {current.shelf} to Shelf {shelf}, {offset} mm from the left.</strong>
+            : <strong>{current.offset} → {offset} mm from the left.</strong>
+        ) : <>
+          {displayed && 'From the reading desk to '}
+          <strong>{offset} mm from the left.</strong>
+        </>}
         {shifts.length ? shifts.map((shift, i) => <p key={i}>{shift}</p>) : ' No other books move.'}
+        {current && current.shelf !== shelf && (
+          <div className="alternatives">
+            <button type="button" className="secondary" disabled={saving} onClick={() => {
+              clearError()
+              setShelf(current.shelf)
+              setSnap('')
+              setValue(String(current.offset))
+            }}>Back to Shelf {current.shelf}</button>
+          </div>
+        )}
       </>}
     </div>
     <div className="placement">

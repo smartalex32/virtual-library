@@ -3,10 +3,14 @@ import { intendedVolumes } from './display'
 import { FocusButton } from './ShelfFocus'
 import { Carry, type Carrying } from './Carry'
 import { Explore } from './Explore'
-import { Plus, Redo2, Undo2 } from 'lucide-react'
+import { Lock, Plus, Redo2, Undo2 } from 'lucide-react'
 import { ShelfHistory, type CompletedBook, type GuestLibrary } from './catalog'
-import { ShelfEditor, Spines } from './ShelfEditor'
-import { isShelved, locationName, occupant, PlacementConflict, shelfRow, shelves, type Destination, type Position } from './nook'
+import { ReservedGaps, ShelfEditor, Spines } from './ShelfEditor'
+import { ShelfProtectionDialog } from './ShelfProtectionDialog'
+import {
+  hasOpenQuickSlot, isShelved, isShelfLocked, locationName, PlacementConflict,
+  shelfGaps, shelfRow, shelves, type Destination, type Position,
+} from './nook'
 import armchair from './armchair.svg'
 import table from './table.svg'
 import './nook.css'
@@ -35,15 +39,19 @@ export function ReadingNook({ library: catalog, history = new ShelfHistory(), se
   const titleId = useId()
   // Both views use the same volume keys. Keep work totals independent of this projection.
   const library = useMemo(() => ({
-    books: intendedVolumes(catalog.books).map(volume => volume.book), placements: catalog.placements,
+    books: intendedVolumes(catalog.books).map(volume => volume.book),
+    placements: catalog.placements,
+    protection: catalog.protection,
   }), [catalog])
   const { books, placements } = library
   const [precise, setPrecise] = useState(false)
+  const [protecting, setProtecting] = useState(false)
+  const protectTrigger = useRef<HTMLButtonElement>(null)
   const current = placements.find(p => p.bookId === selected?.id)
   const desk = placements.find(p => !isShelved(p))
   const deskBook = books.find(b => b.id === desk?.bookId)
   const editing = precise || !!current || (!!selected && shelves.every(row =>
-    row.every(position => occupant(placements, position)),
+    row.every(position => !hasOpenQuickSlot(placements, library.protection, position)),
   ))
   const [preview, setPreview] = useState<Position>()
   const [saving, setSaving] = useState(false)
@@ -87,7 +95,7 @@ export function ReadingNook({ library: catalog, history = new ShelfHistory(), se
     onCancel?.()
   }
 
-  async function save(action: Destination | 'undo' | 'redo' | 'desk') {
+  async function save(action: Destination | 'undo' | 'redo' | 'desk', deskBookId?: string) {
     if (!onSaved || saving) return
     setSaving(true)
     setError('')
@@ -96,13 +104,14 @@ export function ReadingNook({ library: catalog, history = new ShelfHistory(), se
       let saved: GuestLibrary
       let text: string
       if (action === 'desk') {
-        saved = await history.toDesk(placements, carrying!.book.id)
-        text = `Moved “${carrying!.book.title}” to the reading desk.`
+        const targetBook = deskBookId ? books.find(b => b.id === deskBookId)! : carrying!.book
+        saved = await history.toDesk(placements, targetBook.id, library.protection)
+        text = `Moved “${targetBook.title}” to the reading desk.`
       } else if (typeof action === 'string') {
         saved = await history[action]()
         text = action === 'undo' ? 'Shelf change undone.' : 'Shelf change redone.'
       } else {
-        saved = await history.confirm(placements, selected!.id, action)
+        saved = await history.confirm(placements, selected!.id, action, library.protection)
         const copy = saved.placements.find(p => p.bookId === selected!.id)!
         text = `${current ? 'Moved' : 'Placed'} “${selected!.title}” on ${locationName(copy)}.`
       }
@@ -132,6 +141,9 @@ export function ReadingNook({ library: catalog, history = new ShelfHistory(), se
         <h2 id={titleId}>Reading Nook</h2>
         <span>{placements.length} on display</span>
         {!selected && <div className="nook-actions">
+          {!demo && !carrying && <button ref={protectTrigger} className="secondary protect-trigger" onClick={() => setProtecting(true)}>
+            <Lock size={17} aria-hidden />Protect shelves
+          </button>}
           {!carrying && <FocusButton library={catalog} onCarry={carry && (book => carry({ book, inExplore: false }))} />}
           {(!carrying || carrying.inExplore) && <Explore library={library} catalog={catalog} demo={demo}
             onCarry={carry && (book => carry({ book, inExplore: true }))}
@@ -139,31 +151,42 @@ export function ReadingNook({ library: catalog, history = new ShelfHistory(), se
         </div>}
       </div>
       {selected && editing ? <ShelfEditor {...library} selected={selected} start={current && isShelved(current) ? current : preview}
-        saving={saving} confirm={save} cancel={cancel} clearError={() => setError('')} /> : <>
+        saving={saving} confirm={save} onDesk={() => save('desk', selected.id)} cancel={cancel} clearError={() => setError('')} /> : <>
         {selected && <p id="instructions">Choose an open position for <strong>“{selected.title}”</strong>.</p>}
         <div className="room" role={selected ? 'radiogroup' : 'group'}
           aria-label="Bookcase" aria-describedby={selected ? 'instructions' : undefined}>
           <img src={armchair} alt="Armchair by an arched window" />
           <div className="bookcase">
-            {shelves.map(row => (
-              <div className="shelf" key={row[0].shelf}>
-                <Spines books={books} placements={shelfRow(placements, row[0].shelf)} />
-                {selected && row.map((position, index) => {
-                  if (occupant(placements, position)) return null
-                  const name = locationName(position)
-                  return (
-                    <label className="space" key={name} style={{ gridColumn: index + 1 }}>
-                      <input type="radio" name="position" aria-label={name}
-                        checked={position === preview} disabled={saving}
-                        onChange={() => { setPreview(position); setError('') }} />
-                      {position === preview
-                        ? <span className="spine" data-binding={parseInt(selected.id[0], 16) % 3} aria-hidden="true"><bdi>{selected.title}</bdi></span>
-                        : <Plus size={16} aria-hidden="true" />}
-                    </label>
-                  )
-                })}
-              </div>
-            ))}
+            {shelves.map(row => {
+              const shelfNum = row[0].shelf
+              const locked = isShelfLocked(library.protection, shelfNum)
+              const gaps = shelfGaps(library.protection, shelfNum)
+              return (
+                <div className="shelf" key={shelfNum} data-locked={locked || undefined}>
+                  <Spines books={books} placements={shelfRow(placements, shelfNum)} />
+                  <ReservedGaps gaps={gaps} />
+                  {locked && (
+                    <span className="shelf-lock-badge" role="img" aria-label={`Shelf ${shelfNum} locked`} title={`Shelf ${shelfNum} locked`}>
+                      <Lock size={12} aria-hidden />
+                    </span>
+                  )}
+                  {selected && row.map((position, index) => {
+                    if (!hasOpenQuickSlot(placements, library.protection, position)) return null
+                    const name = locationName(position)
+                    return (
+                      <label className="space" key={name} style={{ gridColumn: index + 1 }}>
+                        <input type="radio" name="position" aria-label={name}
+                          checked={position === preview} disabled={saving}
+                          onChange={() => { setPreview(position); setError('') }} />
+                        {position === preview
+                          ? <span className="spine" data-binding={parseInt(selected.id[0], 16) % 3} aria-hidden="true"><bdi>{selected.title}</bdi></span>
+                          : <Plus size={16} aria-hidden="true" />}
+                      </label>
+                    )
+                  })}
+                </div>
+              )
+            })}
           </div>
           <div className="desk">
             <img src={table} alt="Side table used as a reading desk, with a lamp and a potted plant" />
@@ -199,6 +222,20 @@ export function ReadingNook({ library: catalog, history = new ShelfHistory(), se
         </div>}
       </>}
       {!carrying && error && <div role="alert">{error}</div>}
+      {protecting && !demo && !selected && !carrying && (
+        <ShelfProtectionDialog
+          library={library}
+          history={history}
+          onSaved={(saved, text) => {
+            if (text) setNotice({ library: saved, text })
+            onSaved?.(saved)
+          }}
+          exit={() => {
+            setProtecting(false)
+            requestAnimationFrame(() => protectTrigger.current?.focus())
+          }}
+        />
+      )}
     </section>
   )
 }

@@ -1,7 +1,11 @@
 import { encodeCatalog, verifyCatalog } from './backup'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { addCompletedBook, exportCatalog, openLibrary, planBook, restoreCatalog, ShelfHistory, type GuestLibrary } from './catalog'
+import {
+  addCompletedBook, exportCatalog, openLibrary, placeBook, planBook,
+  reserveGap, restoreCatalog, setBookLocked, setShelfLocked, ShelfHistory, type GuestLibrary,
+} from './catalog'
+import { shelves } from './nook'
 
 const input = { title: '雪国', author: '川端 康成', completed: true }
 
@@ -126,4 +130,43 @@ test('even a checksummed file cannot place an unfinished work or invent progress
 test('the portable format accepts an explicitly empty reading list', async () => {
   const library = { ...await example(), unfinished: [] }
   expect(await verifyCatalog(await encodeCatalog(library))).toEqual(library)
+})
+
+test('version 15 export and restore preserve shelf locks, book locks and reserved gaps', async () => {
+  const saved = await example()
+  const shelved = saved.placements.find(p => p.orientation === 'upright')!
+  await setBookLocked(shelved.bookId, true)
+  await setShelfLocked(3, true)
+  await reserveGap({ shelf: 2, offset: 30, width: 45, label: 'Volume 2' })
+  const original = await openLibrary()
+  const exported = await exportCatalog()
+  expect(JSON.parse(exported).version).toBe(15)
+
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  expect(await restoreCatalog(exported)).toEqual(original)
+  expect(await openLibrary()).toEqual(original)
+
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  await placeBook((await addCompletedBook(input)).id, shelves[0][0])
+  await setShelfLocked(3, true)
+  await expect(restoreCatalog(exported)).rejects.toThrow(/empty guest library/)
+
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  const invalidEdits: ((data: GuestLibrary) => void)[] = [
+    data => {
+      const s = data.placements.find(p => p.orientation === 'upright')!
+      data.protection!.reservedGaps.push({ id: 'overlap', shelf: s.shelf, offset: s.offset, width: 30 })
+    },
+    data => {
+      const desk = data.placements.find(p => p.orientation === 'flat')!
+      Object.assign(desk, { locked: true })
+    },
+  ]
+  for (const invalid of [
+    JSON.stringify({ ...JSON.parse(exported), version: 14 }),
+    ...await Promise.all(invalidEdits.map(edit => rewrite(exported, edit))),
+  ]) {
+    await expect(restoreCatalog(invalid)).rejects.toThrow()
+    expect(await openLibrary()).toEqual({ books: [], placements: [] })
+  }
 })

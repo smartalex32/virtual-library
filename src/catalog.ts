@@ -13,8 +13,10 @@ import { recognize, validMilestones, type Milestones, type Threshold } from './m
 import { encodeCatalog, verifyCatalog } from './backup'
 import { completedEditions, intendedVolumes, validateDisplay, volumes, type Display } from './display'
 import {
-  isShelved, PlacementConflict, planPlacement, previewDesk, previewMove, shelfRow,
-  type Destination, type DisplayPlacement, type Position,
+  emptyProtection, filterProtection, isShelved, isShelfLocked, normalizeProtection,
+  PlacementConflict, planPlacement, planReservedGap, previewCompact, previewDesk,
+  previewMove, sameProtection, shelfRow, shelves, validateArrangement,
+  type Destination, type DisplayPlacement, type Position, type ShelfProtection,
 } from './nook'
 
 type Work = {
@@ -46,13 +48,15 @@ const stageStore = 'csv-stage'
 const historyStore = 'import-history'
 const preferences = 'journal-preferences'
 const awards = 'milestones'
+const protectionStore = 'shelf-protection'
 
 function openCatalog(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('virtual-library-guest', 16)
+    const request = indexedDB.open('virtual-library-guest', 17)
     request.onupgradeneeded = event => {
       if (!request.result.objectStoreNames.contains(awards)) request.result.createObjectStore(awards)
       if (!request.result.objectStoreNames.contains(preferences)) request.result.createObjectStore(preferences)
+      if (!request.result.objectStoreNames.contains(protectionStore)) request.result.createObjectStore(protectionStore)
       if (event.oldVersion < 1) {
         // The generated key records insertion order independently of reading dates.
         request.result.createObjectStore(storeName, { autoIncrement: true })
@@ -85,7 +89,7 @@ async function transact<T>(
 ): Promise<T> {
   const database = await openCatalog()
   try {
-    const tx = database.transaction([storeName, placementStore, stageStore, historyStore, preferences, awards], mode)
+    const tx = database.transaction([storeName, placementStore, stageStore, historyStore, preferences, awards, protectionStore], mode)
     const committed = new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve()
       tx.onabort = () => reject(tx.error ?? new Error('Library transaction aborted.'))
@@ -109,7 +113,14 @@ export function listCompletedBooks(): Promise<CompletedBook[]> {
   return openLibrary().then(library => library.books)
 }
 
-export type GuestLibrary = { milestones?: Milestones; anniversaries?: boolean; books: CompletedBook[]; unfinished?: UnfinishedBook[]; placements: DisplayPlacement[] }
+export type GuestLibrary = {
+  milestones?: Milestones
+  anniversaries?: boolean
+  books: CompletedBook[]
+  unfinished?: UnfinishedBook[]
+  placements: DisplayPlacement[]
+  protection?: ShelfProtection
+}
 
 async function award(books: IDBObjectStore, library: GuestLibrary) {
   const store = books.transaction.objectStore(awards)
@@ -125,6 +136,8 @@ async function award(books: IDBObjectStore, library: GuestLibrary) {
 async function partition(books: IDBObjectStore, catalog: CatalogBook[], placements: DisplayPlacement[]): Promise<GuestLibrary> {
   const library: GuestLibrary = { books: [], placements }
   if (await result(books.transaction.objectStore(preferences).get('anniversaries')) === true) library.anniversaries = true
+  const protection = normalizeProtection(await result(books.transaction.objectStore(protectionStore).get('rules')))
+  if (protection) library.protection = protection
   for (const book of catalog.reverse()) {
     if (book.completed) library.books.push(book)
     else (library.unfinished ??= []).push(book)
@@ -163,7 +176,7 @@ export function placeBook(bookId: string, position: Position) {
     if (!volume) {
       throw new PlacementConflict('This book is unavailable. Reload your library.')
     }
-    const copy = planPlacement(library.placements, bookId, position, volume.copyId)
+    const copy = planPlacement(library.placements, bookId, position, volume.copyId, library.protection)
     if (!library.placements.includes(copy)) {
       await result(placements.add(copy))
       library.placements.push(copy)
@@ -550,17 +563,18 @@ export function separateImport(previous: CompletedBook, action: Separation) {
 }
 
 function editBook(bookId: string, edit: (
-  book: CatalogBook, arrangement: DisplayPlacement[], remove: Set<string>,
+  book: CatalogBook, arrangement: DisplayPlacement[], remove: Set<string>, protection: ShelfProtection | undefined,
 ) => CatalogBook) {
   return transact('readwrite', async (books, placements) => {
     // Keep the insertion key and check the edited record under the write lock.
-    const [catalog, keys, arrangement] = await Promise.all([
+    const [catalog, keys, arrangement, savedProtection] = await Promise.all([
       readBooks(books), result(books.getAllKeys()), result(placements.getAll()),
+      result(books.transaction.objectStore(protectionStore).get('rules')),
     ])
     const index = catalog.findIndex(book => book.id === bookId)
     if (index < 0) throw new ReadingError('This book is unavailable. Reload your library.')
     const remove = new Set<string>()
-    const book = edit(catalog[index], arrangement, remove)
+    const book = edit(catalog[index], arrangement, remove, normalizeProtection(savedProtection))
     if (book.readingHistory) validateHistory(book.readingHistory)
     if (book.completed) validateDisplay(book)
     validateAttempts(book.attempts ?? [], book.completed, book.completed ? historyOf(book).reads : [],
@@ -632,7 +646,7 @@ export type DisplayAction =
 
 export function changeDisplay(previous: GuestLibrary, workId: string, action: DisplayAction) {
   const seen = previous.books.find(b => b.id === workId)
-  return editBook(workId, (book, arrangement, remove) => {
+  return editBook(workId, (book, arrangement, remove, protection) => {
     if (!book.completed || !seen ||
         JSON.stringify(book.display) !== JSON.stringify(seen.display) ||
         JSON.stringify(completedEditions(book)) !== JSON.stringify(completedEditions(seen))) {
@@ -679,6 +693,17 @@ export function changeDisplay(previous: GuestLibrary, workId: string, action: Di
       case 'unshelve': {
         const copy = copies.find(v => v.book.id === action.bookId)
         if (!copy || (action.type === 'remove' && !copy.extra)) throw new ReadingError('Unknown copy.')
+        if (action.type === 'unshelve') {
+          const current = arrangement.find(p => p.bookId === action.bookId)
+          if (current && isShelved(current)) {
+            if (isShelfLocked(protection, current.shelf)) {
+              throw new PlacementConflict(`Shelf ${current.shelf} is locked. Unlock it before unshelving books from this shelf.`)
+            }
+            if (current.locked) {
+              throw new PlacementConflict('This book is locked. Unlock it before unshelving.')
+            }
+          }
+        }
         if (action.type === 'remove') display.extras = display.extras.filter(e => e.copyId !== copy.copyId)
         remove.add(action.bookId)
         break
@@ -799,7 +824,8 @@ export async function restoreCatalog(file: string) {
   const library = await verifyCatalog(file)
   return transact('readwrite', async (books, placements) => {
     // Check under the write lock, even if the preview saw an empty browser.
-    if (await result(books.count()) || await result(placements.count())) {
+    const rules = books.transaction.objectStore(protectionStore)
+    if (await result(books.count()) || await result(placements.count()) || await result(rules.count())) {
       throw new CatalogOccupied('Restore in an empty guest library to protect your current books.')
     }
     // Undoing every imported book can leave decorations in an otherwise empty catalog.
@@ -815,6 +841,8 @@ export async function restoreCatalog(file: string) {
       await result(store.put(restored, 'works'))
     }
     await result(books.transaction.objectStore(preferences).put(library.anniversaries === true, 'anniversaries'))
+    const normalizedProtection = normalizeProtection(library.protection)
+    if (normalizedProtection) await result(rules.put(normalizedProtection, 'rules'))
     for (const book of library.books.reverse()) await result(books.add(book))
     for (const book of library.unfinished?.reverse() ?? []) await result(books.add(book))
     for (const copy of library.placements) await result(placements.add(copy))
@@ -839,43 +867,129 @@ export function searchCompletedBooks(books: CompletedBook[], query: string) {
     book.display?.omnibus?.works.some(work => normalize(work.title).includes(term)))
 }
 
+async function saveProtectionRules(store: IDBObjectStore, protection: ShelfProtection | undefined) {
+  const normalized = normalizeProtection(protection)
+  if (normalized) await result(store.put(normalized, 'rules'))
+  else await result(store.delete('rules'))
+}
+
+export function setShelfLocked(shelf: number, locked: boolean) {
+  if (!shelves.some(row => row[0].shelf === shelf)) {
+    return Promise.reject(new PlacementConflict('Choose a shelf on the bookcase.'))
+  }
+  return transact('readwrite', async (books, placements) => {
+    const library = await snapshot(books, placements)
+    const current = library.protection ?? emptyProtection
+    const lockedShelves = locked
+      ? [...current.lockedShelves, shelf]
+      : current.lockedShelves.filter(s => s !== shelf)
+    await saveProtectionRules(books.transaction.objectStore(protectionStore), {
+      lockedShelves,
+      reservedGaps: current.reservedGaps,
+    })
+    return snapshot(books, placements)
+  })
+}
+
+export function setBookLocked(bookId: string, locked: boolean) {
+  return transact('readwrite', async (books, placements) => {
+    const library = await snapshot(books, placements)
+    const copy = library.placements.find(p => p.bookId === bookId)
+    if (!copy || !isShelved(copy)) {
+      throw new PlacementConflict('Choose a shelved book to lock.')
+    }
+    if (isShelfLocked(library.protection, copy.shelf)) {
+      throw new PlacementConflict(`Shelf ${copy.shelf} is locked. Unlock it before changing book locks on this shelf.`)
+    }
+    if (Boolean(copy.locked) !== locked) {
+      if (locked) await result(placements.put({ ...copy, locked: true }))
+      else {
+        const { locked: _, ...unlocked } = copy
+        await result(placements.put(unlocked))
+      }
+    }
+    return snapshot(books, placements)
+  })
+}
+
+export function reserveGap(draft: { shelf: number; offset: number; width: number; label?: string }) {
+  return transact('readwrite', async (books, placements) => {
+    const library = await snapshot(books, placements)
+    const gap = planReservedGap(library.placements, library.protection, draft)
+    const current = library.protection ?? emptyProtection
+    await saveProtectionRules(books.transaction.objectStore(protectionStore), {
+      lockedShelves: current.lockedShelves,
+      reservedGaps: [...current.reservedGaps, gap],
+    })
+    return snapshot(books, placements)
+  })
+}
+
+export function releaseGap(gapId: string) {
+  return transact('readwrite', async (books, placements) => {
+    const library = await snapshot(books, placements)
+    const current = library.protection ?? emptyProtection
+    const gap = current.reservedGaps.find(g => g.id === gapId)
+    if (!gap) throw new PlacementConflict('This reserved gap changed. Reload your library.')
+    if (isShelfLocked(current, gap.shelf)) {
+      throw new PlacementConflict(`Shelf ${gap.shelf} is locked. Unlock it before releasing reserved space.`)
+    }
+    await saveProtectionRules(books.transaction.objectStore(protectionStore), {
+      lockedShelves: current.lockedShelves,
+      reservedGaps: current.reservedGaps.filter(g => g.id !== gapId),
+    })
+    return snapshot(books, placements)
+  })
+}
+
 type ShelfChange = {
-  shelf: number
-  bookId: string
+  shelves: number[]
+  bookId?: string
   before: DisplayPlacement[]
   after: DisplayPlacement[]
+  protection: ShelfProtection
 }
 
 function samePlacement(a: DisplayPlacement, b: DisplayPlacement) {
   return a.copyId === b.copyId && a.bookId === b.bookId &&
     a.dimensions.thickness === b.dimensions.thickness && a.dimensions.height === b.dimensions.height &&
     a.dimensions.depth === b.dimensions.depth && (isShelved(a)
-      ? isShelved(b) && a.shelf === b.shelf && a.offset === b.offset
+      ? isShelved(b) && a.shelf === b.shelf && a.offset === b.offset && Boolean(a.locked) === Boolean(b.locked)
       : !isShelved(b))
 }
 
-function saveShelf({ shelf, bookId, before, after }: ShelfChange) {
+function saveShelf({ shelves: targetShelves, bookId, before, after, protection }: ShelfChange) {
   return transact('readwrite', async (books, placements) => {
     const library = await snapshot(books, placements)
-    // Compare just the affected surfaces, including an empty destination.
-    // Also catch a copy moved elsewhere since the reader saw the preview.
+    // Compare just the affected surfaces and their protection rules,
+    // including an empty destination or a copy moved elsewhere since preview.
+    const affected = new Set(targetShelves)
     const desk = [...before, ...after].some(p => !isShelved(p))
     const actual = library.placements.filter(p =>
-      p.bookId === bookId || (isShelved(p) ? p.shelf === shelf : desk))
-    const volume = intendedVolumes(library.books).find(v => v.book.id === bookId)
-    if (!volume ||
-        actual.length !== before.length || actual.some(p => !before.some(old => samePlacement(old, p)))) {
+      p.bookId === bookId || (isShelved(p) ? affected.has(p.shelf) : desk))
+    const volume = bookId ? intendedVolumes(library.books).find(v => v.book.id === bookId) : undefined
+    if ((bookId && !volume) ||
+        actual.length !== before.length ||
+        actual.some(p => !before.some(old => samePlacement(old, p))) ||
+        !sameProtection(filterProtection(library.protection, targetShelves), protection)) {
       throw new PlacementConflict('The arrangement changed. Reload to see the latest positions.')
     }
-    if (!after.some(p => p.bookId === bookId)) await result(placements.delete(bookId))
-    for (const copy of after) {
+    const nextPlacements = library.placements.filter(p => !actual.some(a => a.bookId === p.bookId))
+    const writes = after.map(copy => {
       const saved = actual.find(p => p.copyId === copy.copyId)
-      if (!saved) {
+      if (!saved && volume) {
         // Reuse the binding retained while a volume was off display. The
         // accepted change must also use this identity for undo and redo.
         copy.copyId = volume.copyId ?? copy.copyId
-        await result(placements.add(copy))
-      } else if (!samePlacement(saved, copy)) await result(placements.put(copy))
+      }
+      nextPlacements.push(copy)
+      return { copy, saved }
+    })
+    validateArrangement(nextPlacements, new Set(intendedVolumes(library.books).map(v => v.book.id)), library.protection)
+    if (bookId && !after.some(p => p.bookId === bookId)) await result(placements.delete(bookId))
+    for (const { copy, saved } of writes) {
+      if (!saved) await result(placements.add(copy))
+      else if (!samePlacement(saved, copy)) await result(placements.put(copy))
     }
     return snapshot(books, placements)
   })
@@ -889,19 +1003,64 @@ export class ShelfHistory {
   get canUndo() { return this.past.length > 0 }
   get canRedo() { return this.future.length > 0 }
 
-  async confirm(placements: DisplayPlacement[], bookId: string, target: Destination) {
-    const before: DisplayPlacement[] = shelfRow(placements, target.shelf)
+  async confirm(
+    placements: DisplayPlacement[],
+    bookId: string,
+    target: Destination,
+    protection: ShelfProtection = emptyProtection,
+  ) {
     const current = placements.find(p => p.bookId === bookId)
+    const targetShelves = current && isShelved(current) && current.shelf !== target.shelf
+      ? [current.shelf, target.shelf].sort((a, b) => a - b)
+      : [target.shelf]
+    const before: DisplayPlacement[] = targetShelves.flatMap(s => shelfRow(placements, s))
     if (current && !isShelved(current)) before.push(current)
-    const after = previewMove(placements, bookId, target, crypto.randomUUID())
-    return this.accept({ shelf: target.shelf, bookId, before, after })
+    const movedRow = previewMove(placements, bookId, target, crypto.randomUUID(), protection)
+    const after: DisplayPlacement[] = current && isShelved(current) && current.shelf !== target.shelf
+      ? [...shelfRow(placements, current.shelf).filter(p => p !== current), ...movedRow]
+      : movedRow
+    return this.accept({
+      shelves: targetShelves,
+      bookId,
+      before,
+      after,
+      protection: filterProtection(protection, targetShelves),
+    })
   }
 
-  async toDesk(placements: DisplayPlacement[], bookId: string) {
-    const { source, desk } = previewDesk(placements, bookId)
+  async compact(
+    placements: DisplayPlacement[],
+    shelf: number,
+    protection: ShelfProtection = emptyProtection,
+  ) {
+    const before = shelfRow(placements, shelf)
+    const after = previewCompact(placements, shelf, protection)
+    if (before.every((copy, index) => samePlacement(copy, after[index]))) {
+      throw new PlacementConflict(`Shelf ${shelf} is already compact.`)
+    }
+    return this.accept({
+      shelves: [shelf],
+      before,
+      after,
+      protection: filterProtection(protection, [shelf]),
+    })
+  }
+
+  async toDesk(
+    placements: DisplayPlacement[],
+    bookId: string,
+    protection: ShelfProtection = emptyProtection,
+  ) {
+    const { source, desk } = previewDesk(placements, bookId, protection)
     const before = shelfRow(placements, source.shelf)
     const after = [...before.filter(p => p !== source), desk]
-    return this.accept({ shelf: source.shelf, bookId, before, after })
+    return this.accept({
+      shelves: [source.shelf],
+      bookId,
+      before,
+      after,
+      protection: filterProtection(protection, [source.shelf]),
+    })
   }
 
   async display(library: GuestLibrary, workId: string, action: DisplayAction) {
@@ -913,7 +1072,14 @@ export class ShelfHistory {
       // Only the removed position was checked against the caller's snapshot.
       // Keep any neighbors another tab placed before the transaction.
       const after = shelf ? shelfRow(saved.placements, shelf) : []
-      this.past.push(structuredClone({ shelf, bookId, before: [...after, source], after }))
+      const targetShelves = shelf ? [shelf] : []
+      this.past.push(structuredClone({
+        shelves: targetShelves,
+        bookId,
+        before: [...after, source],
+        after,
+        protection: filterProtection(saved.protection, targetShelves),
+      }))
       this.future = []
     } else {
       // A spatial undo must never reintroduce a volume taken out of circulation.
