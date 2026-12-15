@@ -1,4 +1,4 @@
-import { validateJournal } from './journal'
+import { expireTrash, validateJournal, type JournalEntry } from './journal'
 import { historyOf, validateAttempts, validateHistory, validateImportRecord, listState } from './reading'
 import type { GuestLibrary } from './catalog'
 import { validateArrangement } from './nook'
@@ -12,12 +12,18 @@ async function checksum(library: GuestLibrary) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
+function needsHistory(entry: JournalEntry) {
+  return entry.writing !== undefined || entry.revisions !== undefined || entry.deletedAt !== undefined
+}
+
 export async function encodeCatalog(library: GuestLibrary) {
   // Older readers ignore unknown top-level fields, so require a newer
   // reader for reading lists, display choices, private notes, series and quotations.
-  const version = library.books.some(book => book.journal?.some(entry => entry.passage !== undefined)) ? 7
+  const books = [...library.books, ...(library.unfinished ?? [])]
+  const version = books.some(book => book.journal?.some(needsHistory)) ? 8
+    : library.books.some(book => book.journal?.some(entry => entry.passage !== undefined)) ? 7
     : library.books.some(book => book.series !== undefined) ? 6
-    : [...library.books, ...(library.unfinished ?? [])].some(book => book.journal !== undefined) ? 5
+    : books.some(book => book.journal !== undefined) ? 5
     : library.books.some(book => book.display?.omnibus !== undefined) ? 4
     : library.books.some(book => book.display !== undefined) ? 3 : library.unfinished ? 2 : 1
   return JSON.stringify({ format, version, library, sha256: await checksum(library) }, null, 2)
@@ -28,7 +34,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ([3, 4, 5, 6, 7].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ([3, 4, 5, 6, 7, 8].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       data.sha256 !== await checksum(library)) {
@@ -79,6 +85,8 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
     if (data.version < 7 && book.journal?.some(entry => entry.passage !== undefined)) {
       throw new Error('Unsupported quotation.')
     }
+    if (data.version < 8 && book.journal?.some(needsHistory)) throw new Error('Unsupported journal history.')
+    expireTrash(book)
     ids.add(book.id)
   }
   validateArrangement(library.placements, intended)

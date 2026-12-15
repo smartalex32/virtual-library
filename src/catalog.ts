@@ -3,7 +3,7 @@ import {
   type Attempt, type Edition, type ImportRecord, type Read, type ReadingAction, type ReadingHistory,
 } from './reading'
 import { importRead, separate, type Separation } from './reconcile'
-import { validateJournal, writeNote, type JournalEntry, type Note } from './journal'
+import { changeEntry, expireTrash, validateJournal, writeNote, type JournalAction, type JournalEntry, type Note } from './journal'
 import { planUndo } from './undoImport'
 import { protectedRating, ratingState, resolveRating } from './importRatings'
 import { mapCsv, type Csv, type ReviewedRow, parseCsv, proposedRating, reviewCsv, type CsvMapping } from './csv'
@@ -33,7 +33,7 @@ export type UnfinishedBook = Work & { completed: false; attempts: Attempt[]; rea
 export type CatalogBook = CompletedBook | UnfinishedBook
 
 // Keep the original stores and insertion keys. Older clients cannot safely
-// protect notes or series membership on undo, or keep quotations tied to editions.
+// protect notes or series membership on undo, or distinguish live entries from trash.
 const storeName = 'completed-books'
 const placementStore = 'nook-placements'
 const stageStore = 'csv-stage'
@@ -41,7 +41,7 @@ const historyStore = 'import-history'
 
 function openCatalog(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('virtual-library-guest', 9)
+    const request = indexedDB.open('virtual-library-guest', 10)
     request.onupgradeneeded = event => {
       if (event.oldVersion < 1) {
         // The generated key records insertion order independently of reading dates.
@@ -110,15 +110,27 @@ function partition(catalog: CatalogBook[], placements: DisplayPlacement[]): Gues
   return library
 }
 
+// Expired entries must not appear in exports or block changes to their book.
+// Reclaim the stored text and its history on the next writable read.
+async function readBooks(books: IDBObjectStore): Promise<CatalogBook[]> {
+  const catalog: CatalogBook[] = await result(books.getAll())
+  const expired = catalog.filter(expireTrash)
+  if (expired.length && books.transaction.mode === 'readwrite') {
+    const keys = await result(books.getAllKeys())
+    for (const book of expired) await result(books.put(book, keys[catalog.indexOf(book)]))
+  }
+  return catalog
+}
+
 async function snapshot(books: IDBObjectStore, placements: IDBObjectStore): Promise<GuestLibrary> {
   const [catalog, arrangement] = await Promise.all([
-    result(books.getAll()), result(placements.getAll()),
+    readBooks(books), result(placements.getAll()),
   ])
   return partition(catalog, arrangement)
 }
 
 export function openLibrary() {
-  return transact('readonly', snapshot)
+  return transact('readwrite', snapshot)
 }
 
 export function placeBook(bookId: string, position: Position) {
@@ -196,7 +208,7 @@ export async function previewImportUndo(batchId: string) {
   const preview = await transact('readonly', async (books, placements, _, history) => {
     const receipt: ImportReceipt | undefined = await result(history.get(batchId))
     if (!receipt || receipt.undo?.remaining === 0) throw new ReadingError('This import is no longer available to undo.')
-    const catalog: CatalogBook[] = await result(books.getAll())
+    const catalog: CatalogBook[] = await readBooks(books)
     const placed = new Set((await result(placements.getAllKeys())).map(String))
     const { items, revision } = planUndo(catalog, placed, batchId)
     return { receipt, items, revision }
@@ -208,7 +220,7 @@ export async function previewImportUndo(batchId: string) {
         const receipt: ImportReceipt = await result(history.get(batchId))
         // A retry of this confirmation cannot undo newly resolved conflicts.
         if (receipt.undo?.revision !== preview.receipt.undo?.revision) return snapshot(books, placements)
-        const catalog: CatalogBook[] = await result(books.getAll())
+        const catalog: CatalogBook[] = await readBooks(books)
         const keys = await result(books.getAllKeys())
         const placed = new Set((await result(placements.getAllKeys())).map(String))
         const { changes, revision, items } = planUndo(catalog, placed, batchId)
@@ -372,7 +384,7 @@ async function commitCsv(books: IDBObjectStore, placements: IDBObjectStore, hist
   csv: Csv, mapping: CsvMapping, reviewed: ReviewedRow[], choices: Record<number, number>, batchId: string) {
   const selected = new Set(reviewed.map(row => row.selectionId))
   const [catalog, keys, arrangement] = await Promise.all([
-    result(books.getAll()), result(books.getAllKeys()), result(placements.getAll()),
+    readBooks(books), result(books.getAllKeys()), result(placements.getAll()),
   ])
   const key = new Map(catalog.map((book, i) => [book.id, keys[i]]))
   const library = partition(catalog, arrangement)
@@ -456,9 +468,9 @@ async function commitCsv(books: IDBObjectStore, placements: IDBObjectStore, hist
 
 export function separateImport(previous: CompletedBook, action: Separation) {
   return transact('readwrite', async (books, placements) => {
-    const [catalog, keys] = await Promise.all([result(books.getAll()), result(books.getAllKeys())])
+    const [catalog, keys] = await Promise.all([readBooks(books), result(books.getAllKeys())])
     const index = catalog.findIndex(book => book.id === previous.id)
-    const book: CompletedBook = catalog[index]
+    const book = catalog[index]
     if (!book?.readingHistory || JSON.stringify(book) !== JSON.stringify(previous)) {
       throw new ReadingError('This book changed in another tab. Reload to see the latest details.')
     }
@@ -489,7 +501,7 @@ function editBook(bookId: string, edit: (
   return transact('readwrite', async (books, placements) => {
     // Keep the insertion key and check the edited record under the write lock.
     const [catalog, keys, arrangement] = await Promise.all([
-      result(books.getAll()), result(books.getAllKeys()), result(placements.getAll()),
+      readBooks(books), result(books.getAllKeys()), result(placements.getAll()),
     ])
     const index = catalog.findIndex(book => book.id === bookId)
     if (index < 0) throw new ReadingError('This book is unavailable. Reload your library.')
@@ -509,6 +521,13 @@ function editBook(bookId: string, edit: (
 export function saveNote(bookId: string, previous: JournalEntry | null, note: Note) {
   return editBook(bookId, book => {
     writeNote(book, previous, note)
+    return book
+  })
+}
+
+export function changeJournalEntry(bookId: string, previous: JournalEntry, action: JournalAction) {
+  return editBook(bookId, book => {
+    changeEntry(book, previous, action)
     return book
   })
 }

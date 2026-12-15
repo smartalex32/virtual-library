@@ -44,7 +44,11 @@ Enter a title and author and choose **Plan to read**. In the reading list, open 
 
 **Abandon** keeps the percentage where you stopped. **Start again** begins at zero. After finishing, open **Reading history** to edit dates and editions, start tracking a reread or record one you already finished. Rereading preserves previous reads and the book’s shelf position.
 
-## Write a private note or save a quotation
+## Write in your private reading journal
+
+Choose **Journal** beside a book, then **Write a review** or **Reflect**. Select text and use the formatting controls, or type `**bold**`, `*italic*`, `[link](https://example.com)` or `||spoiler||`. Spoilers stay folded until you open them. Wait for **Saved in this browser** or choose **Done** to save immediately. If saving fails, copy your text before leaving.
+
+Open **History** under an edited entry to read and restore an earlier version, including its event date. The version you replace stays in History. **Trash** removes an entry from both journals and the open book. Open **Trash** in either journal and choose **Recover entry** within 30 days. Private exports include revisions and recoverable trash. Restoring an export keeps the original deadline. Older downloaded files can still contain the text.
 
 Choose **Journal** beside a book, then **Write a note**. Attach it to the whole work, a saved edition or a particular read. Use **Reading history** to record editions and rereads. The event date can be a day (`2004-09-18`), month (`2004-09`), year (`2004`), approximate year (`~2004`) or blank. Choose **Save note** before leaving the editor.
 
