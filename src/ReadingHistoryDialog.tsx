@@ -205,7 +205,7 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
       </form> : <>
         {last?.state === 'planned' && <p className="planned">Planned · Only finished books can go on a shelf.</p>}
         <button className="start-reading" disabled={busy} onClick={() => track({ type: 'start' })}>
-          {book.completed ? 'Start a reread' : last?.state === 'planned' ? 'Start reading' : 'Start again'}
+          {book.completed ? 'Start a reread' : !last || last.state === 'planned' ? 'Start reading' : 'Start again'}
         </button>
       </>}
       {book.attempts?.map(attempt => attempt.state === 'abandoned' &&

@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { BookOpenText, Feather, Heart, ImagePlus, Tags, LockKeyhole, PenLine, Quote, Trash2, X } from 'lucide-react'
 import { changeJournalEntry, openLibrary, saveNote, setAnniversaries, setBookPreference, type CatalogBook, type GuestLibrary } from './catalog'
-import { personalTags, attachments, expiresAt, referenceKinds, type JournalAction, type Revision, type Writing, type Attachment, type JournalEntry, type Passage } from './journal'
-import { dateLabel, editionLabel, historyOf, ReadingError } from './reading'
+import { personalTags, attachments, journalEditions, expiresAt, referenceKinds, type JournalAction, type Revision, type Writing, type Attachment, type JournalEntry, type Passage } from './journal'
+import { dateLabel, editionLabel, ReadingError } from './reading'
 import { PhotoFields, PhotoPrint } from './MemoryPhoto'
 import { JournalText } from './JournalText'
 import { JournalBrowse, TagFields } from './JournalBrowse'
@@ -19,7 +19,7 @@ const examples = {
 }
 
 function PassageFields({ book, entry }: Pick<Editor, 'book' | 'entry'>) {
-  const editions = book.completed ? historyOf(book).editions : []
+  const editions = journalEditions(book)
   const [kind, setKind] = useState<Passage['kind']>(entry?.passage?.kind ?? 'Page')
   return <>
     <label>Edition
@@ -84,7 +84,7 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
   const books = [...library.books, ...(library.unfinished ?? [])]
   const work = books.find(book => book.id === workId)
   const context = editor?.book ?? work
-  const canQuote = work?.completed && historyOf(work).editions.length > 0
+  const canQuote = work && journalEditions(work).length > 0
   const noun = editor?.writing?.toLowerCase() ?? (editor?.quote ? 'quote' : 'note')
   const [filter, setFilter] = useState<JournalFilter>({})
   const timeline = journalTimeline(library, filter, work)

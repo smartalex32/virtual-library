@@ -1,9 +1,10 @@
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
-  addCompletedBook, changeDisplay, exportCatalog, importStatus, openLibrary, placeBook, previewCsv,
+  addCompletedBook, changeDisplay, changeJournalEntry, restoreCatalog, saveNote, exportCatalog, importStatus, openLibrary, placeBook, previewCsv,
   previewImportUndo, saveRead, trackReading,
 } from './catalog'
+import { attachments } from './journal'
 import { shelves } from './nook'
 import { evidence, historyOf, overallRating } from './reading'
 
@@ -546,4 +547,92 @@ test('only a populated series name protects an otherwise untouched imported work
   expect((await previewImportUndo(batchId)).items[0].conflict).toMatch(/series/)
   await changeDisplay(grouped, id, { type: 'series', name: '' })
   expect((await (await previewImportUndo(batchId)).apply()).books).toEqual([])
+})
+
+test('undo keeps a local edition for a quote when another source takes over the read', async () => {
+  const { books: [book] } = await importRows('Print', first)
+  const { editions: [print] } = historyOf(book)
+  await importRows('Audio', audio, { 2: 0 })
+  const linked = await importRows('Library', audio.replace(',c', ',d'), { 2: 0 })
+  const [original] = historyOf(linked.books[0]).reads
+  const saved = await saveNote(book.id, null, { text: 'In the margin', eventDate: null,
+    target: `edition:${print.id}`, passage: { kind: 'Page', value: '14' } })
+  const undo = await previewImportUndo(await batch('Print'))
+  expect(undo.items[0].details.join(' ')).toContain('Keep Print · Paperback locally')
+  await undo.apply()
+  const [kept] = (await openLibrary()).books
+  expect(kept.journal).toEqual(saved.books[0].journal)
+  const history = historyOf(kept)
+  expect(evidence(history.reads[0])).toEqual(original.links)
+  expect(history.reads[0].editionIds).toEqual([history.editions[1].id])
+  expect(history.editions[0]).toEqual({ id: print.id, name: 'Paperback', format: 'Print' })
+  expect(attachments(kept).get(kept.journal![0].target)).toBe('Edition · Print · Paperback')
+})
+
+test('undo keeps only referenced context, including a trashed revision, across backup and re-import', async () => {
+  const { books: [book] } = await importRows('Diary', first + '\n' + audio, { 3: 0 })
+  const { editions: [print], reads: [read] } = historyOf(book)
+  const original = await saveNote(book.id, null, { text: 'Earlier', target: `read:${read.id}`, eventDate: null })
+  const revised = await saveNote(book.id, original.books[0].journal![0], {
+    text: 'Later', target: `edition:${print.id}`, eventDate: null,
+  })
+  const trash = await changeJournalEntry(book.id, revised.books[0].journal![0], 'trash')
+  const undo = await previewImportUndo(await batch('Diary'))
+  expect(undo.items[0].details.join(' ')).toContain('Keep a local reference to Read 1')
+  expect(await openLibrary()).toEqual(trash)
+  const saved = await undo.apply()
+  expect(saved.books).toEqual([])
+  const local = saved.unfinished![0]
+  expect(local.journal).toEqual(trash.books[0].journal)
+  expect(local.attempts).toEqual([])
+  expect(local.readingHistory).toBeUndefined()
+  expect([...attachments(local).values()]).toEqual(['Whole work', 'Edition · Print · Paperback', 'Read 1 · 2001-02-03 · Journal only'])
+  const file = await exportCatalog()
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  await expect(restoreCatalog(JSON.stringify({ ...JSON.parse(file), version: 10 }))).rejects.toThrow()
+  const restored = await restoreCatalog(file)
+  const recovered = await changeJournalEntry(book.id, restored.unfinished![0].journal![0], 'recover')
+  await changeJournalEntry(book.id, recovered.unfinished![0].journal![0], { restore: 0 })
+  const again = await importRows('Diary', first, { 2: 0 })
+  expect(again.unfinished).toBeUndefined()
+  expect(again.books).toHaveLength(1)
+  expect(again.books[0].id).toBe(book.id)
+  expect(historyOf(again.books[0]).reads).toHaveLength(1)
+  expect(historyOf(again.books[0]).editions.map(e => e.id)).toEqual([print.id])
+  expect(attachments(again.books[0]).get(again.books[0].journal![0].target)).toBe('Read 1 · 2001-02-03 · Journal only')
+})
+
+test('undo removes a reading list source while preserving the note through a later finish', async () => {
+  const csv = 'Title,Author,Exclusive Shelf,Date Read,Book Id\nA,B,currently-reading,,1'
+  const { library } = await (await previewCsv(csv, 'goodreads')).apply([2])
+  const book = library.unfinished![0]
+  const target = `read:${book.attempts[0].id}` as const
+  await saveNote(book.id, null, { text: 'Summer', eventDate: null, target })
+  const local = (await (await previewImportUndo(await batch('Goodreads'))).apply()).unfinished![0]
+  expect(local.listSource).toBeUndefined()
+  expect(local.attempts).toEqual([])
+  const again = await (await previewCsv(csv, 'goodreads')).apply([2], { 2: 0 })
+  expect(again.library.unfinished).toHaveLength(1)
+  const finished = await trackReading(again.library.unfinished![0], { type: 'finish', percent: 100 })
+  expect(attachments(finished.books[0]).get(target)).toContain('Journal only')
+  expect(finished.books[0].journal).toEqual(local.journal)
+})
+
+test('a work note keeps no unused editions, scores or completions and can be edited after undo', async () => {
+  const { books: [book] } = await importRows('Diary', first)
+  const note = { text: 'Winter', eventDate: null, target: 'work' } as const
+  const saved = await saveNote(book.id, null, note)
+  const plan = await previewImportUndo(await batch('Diary'))
+  expect(plan.items[0].details.join(' ')).toContain('Keep the title and author locally for your journal')
+  await plan.apply()
+  const changed = await saveNote(book.id, saved.books[0].journal![0], { ...note, text: 'Summer' })
+  expect(changed.books).toEqual([])
+  const local = changed.unfinished![0]
+  expect([...attachments(local).keys()]).toEqual(['work'])
+  expect(local.journal![0].text).toBe('Summer')
+  const reading = await trackReading(local, { type: 'start' })
+  const finished = await trackReading(reading.unfinished![0], { type: 'finish', percent: 100 })
+  expect(historyOf(finished.books[0]).reads).toHaveLength(1)
+  expect(overallRating(historyOf(finished.books[0]))).toBeNull()
+  expect(finished.books[0].journal).toEqual(local.journal)
 })

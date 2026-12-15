@@ -22,6 +22,10 @@ function hasPreferences(book: CatalogBook) {
     book.journal?.some(entry => entry.tags !== undefined || entry.excludeAnniversaries !== undefined)
 }
 
+function hasLocalContext(book: CatalogBook) {
+  return book.journalReads !== undefined || 'journalEditions' in book
+}
+
 export async function encodeCatalog(library: GuestLibrary) {
   // Older readers ignore unknown top-level fields, so require a newer
   // reader for reading lists, display choices, private notes, series and quotations.
@@ -32,7 +36,8 @@ export async function encodeCatalog(library: GuestLibrary) {
       if (entry.photo) photos.set(entry, await packPhoto(entry.photo))
     }
   }
-  const version = library.anniversaries !== undefined || books.some(hasPreferences) ? 10
+  const version = books.some(hasLocalContext) ? 11
+    : library.anniversaries !== undefined || books.some(hasPreferences) ? 10
     : photos.size ? 9 : books.some(book => book.journal?.some(needsHistory)) ? 8
     : library.books.some(book => book.journal?.some(entry => entry.passage !== undefined)) ? 7
     : library.books.some(book => book.series !== undefined) ? 6
@@ -49,7 +54,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ([3, 4, 5, 6, 7, 8, 9, 10].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ([3, 4, 5, 6, 7, 8, 9, 10, 11].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       (library.anniversaries !== undefined && (data.version < 10 || typeof library.anniversaries !== 'boolean')) ||
@@ -94,8 +99,9 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
     } else {
       if ('display' in book) throw new Error('Unfinished book has display choices.')
       if (book.readingHistory !== undefined) throw new Error('Unfinished book has completed reads.')
-      validateAttempts(book.attempts, false, [])
+      validateAttempts(book.attempts, false, [], !!book.journalEditions)
     }
+    if (data.version < 11 && hasLocalContext(book)) throw new Error('Unsupported journal context.')
     if (book.journal !== undefined && data.version < 5) throw new Error('Unsupported journal.')
     for (const entry of book.journal ?? []) {
       if (entry.photo !== undefined) {

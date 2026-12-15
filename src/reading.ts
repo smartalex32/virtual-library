@@ -158,12 +158,18 @@ export function validateImportRecord(source: ImportRecord) {
 
 export function validateHistory(history: ReadingHistory) {
   if (history.overallOverride !== undefined) checkRating(history.overallOverride)
-  if (!Array.isArray(history.editions) || !Array.isArray(history.reads) || !history.reads.length) {
+  if (!Array.isArray(history.reads) || !history.reads.length) {
     throw new ReadingError('Invalid reading history.')
   }
+  const ids = validateEditions(history.editions)
+  validateReads(history.reads, ids)
+}
+
+export function validateEditions(editions: Edition[]) {
+  if (!Array.isArray(editions)) throw new ReadingError('Invalid editions.')
   const ids = new Set<string>()
   const labels = new Set<string>()
-  for (const edition of history.editions) {
+  for (const edition of editions) {
     const label = edition.format + ':' + edition.name
     if (typeof edition.id !== 'string' || !edition.id.trim() || ids.has(edition.id) ||
         (edition.imported !== undefined && typeof edition.imported !== 'boolean') ||
@@ -175,8 +181,12 @@ export function validateHistory(history: ReadingHistory) {
     labels.add(label)
   }
 
+  return ids
+}
+
+function validateReads(records: Read[], ids: Set<string>) {
   const reads = new Set<string>()
-  for (const read of history.reads) {
+  for (const read of records) {
     if (typeof read.id !== 'string' || !read.id.trim() || reads.has(read.id) ||
         !Array.isArray(read.editionIds) || read.editionIds.some(id => !ids.has(id)) ||
         new Set(read.editionIds).size !== read.editionIds.length) {
@@ -226,9 +236,9 @@ export type ReadingAction =
   | { type: 'start' }
   | { type: 'progress' | 'abandon' | 'finish'; percent: number }
 
-export function validateAttempts(attempts: Attempt[], completed: boolean, reads: Read[]) {
+export function validateAttempts(attempts: Attempt[], completed: boolean, reads: Read[], journalOnly = false) {
   const ids = new Set(reads.map(read => read.id))
-  if (!Array.isArray(attempts) || (!completed && !attempts.length)) throw new ReadingError('Invalid reading list.')
+  if (!Array.isArray(attempts) || (!completed && !journalOnly && !attempts.length)) throw new ReadingError('Invalid reading list.')
   for (const [index, attempt] of attempts.entries()) {
     if (!attempt || typeof attempt.id !== 'string' || !attempt.id.trim() || ids.has(attempt.id) ||
         !['planned', 'reading', 'abandoned'].includes(attempt.state) ||

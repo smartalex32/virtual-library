@@ -99,6 +99,10 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
   const displayBook = books.find(book => book.id === displayId)
   const counts = displayCounts(library)
   const [historyId, setHistoryId] = useState<string>()
+  const groups = [
+    { heading: 'Reading list', group: unfinished.filter(book => book.attempts.length) },
+    { heading: 'Book journals', group: unfinished.filter(book => !book.attempts.length) },
+  ]
   const historyBook = books.find(book => book.id === historyId) ?? unfinished.find(book => book.id === historyId)
   const historyTrigger = useRef<HTMLButtonElement>(null)
   const search = useRef<HTMLInputElement>(null)
@@ -113,16 +117,16 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
 
   return (
     <div className="collection">
-      {unfinished.length > 0 && <section aria-labelledby="reading-list">
-        <h2 id="reading-list">Reading list <span className="count">{unfinished.length}</span></h2>
-        <ul>{unfinished.map(book => {
-          const last = book.attempts.at(-1)!
+      {groups.map(({ group, heading }) => group.length > 0 && <section key={heading} aria-label={heading}>
+        <h2>{heading} <span className="count">{group.length}</span></h2>
+        <ul>{group.map(book => {
+          const last = book.attempts.at(-1)
           return <li key={book.id} data-binding={parseInt(book.id[0], 16) % 3}>
             <div>
               <h3><bdi>{book.title}</bdi></h3>
               <p><bdi>{book.author}</bdi></p>
               {book.favorite && <strong className="reading-state">Favorite</strong>}
-              <strong className="reading-state">{last.state === 'planned' ? 'Planned' :
+              <strong className="reading-state">{!last ? 'Journal only' : last.state === 'planned' ? 'Planned' :
                 (last.state === 'reading' ? 'Reading' : 'Abandoned') + ' · ' + last.percent + '%'}</strong>
             </div>
             <div className="book-actions">
@@ -132,7 +136,7 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
             </div>
           </li>
         })}</ul>
-      </section>}
+      </section>)}
       <section aria-labelledby="collection-title">
       <h2 id="collection-title">Completed books <span className="count">{books.length}</span></h2>
       {books.length === 0 ? (

@@ -1,9 +1,9 @@
-import { validateJournal } from './journal'
+import { attachments, validateJournal } from './journal'
 import type { CatalogBook } from './catalog'
 import { validateDisplay } from './display'
 import { latestScore, nativeScore, protectedRating, ratingState, resolveRating, type Score } from './importRatings'
 import {
-  evidence, listState, ReadingError, validateHistory, type Edition, type ImportRecord, type Read,
+  editionLabel, evidence, listState, ReadingError, validateHistory, type Edition, type ImportRecord, type Read,
 } from './reading'
 import { finishDate, sameEdition } from './reconcile'
 
@@ -180,7 +180,35 @@ function reverseRead(read: Read, editions: Edition[], batchId: string) {
   return action + rating
 }
 
-function reverseBook(book: CatalogBook, batchId: string, placed: boolean, details: string[]) {
+function reverseBook(book: CatalogBook, batchId: string, placed: boolean, details: string[]): CatalogBook | null {
+  // Old revisions and recoverable trash must still resolve after undo.
+  const entries = book.journal ?? []
+  const targets = new Set(entries.flatMap(entry => [entry.target, ...(entry.revisions ?? []).map(v => v.target)]))
+  const labels = attachments(book)
+  function keepRead(id: string) {
+    const target = `read:${id}` as const
+    if (!targets.has(target)) return
+    const label = labels.get(target)!.replace(/^Current read$/, 'In progress at import')
+    book.journalReads ??= []
+    book.journalReads.push({ id, label })
+    details.push('Keep a local reference to ' + label + ' for your journal.')
+  }
+  function keepBook(editions: Edition[]): CatalogBook | null {
+    if (!entries.length) {
+      if (book.favorite || book.excludeAnniversaries) {
+        throw new ReadingError('Your favorite or anniversary settings need this book.')
+      }
+      details.push('Remove this book from your catalog.')
+      return null
+    }
+    const { readingHistory, listSource, ...work } = book
+    details.push('Keep the title and author locally for your journal.')
+    return { ...work, completed: false, attempts: [], journalEditions: editions }
+  }
+  if (entries.length) {
+    const photos = entries.some(entry => entry.photo)
+    details.push('Your journal entries' + (photos ? ' and photos' : '') + ' stay on this device.')
+  }
   if (book.listSource?.batchId === batchId) {
     const attempts = book.attempts ?? []
     if (book.completed || attempts.length !== 1 || attempts[0].percent ||
@@ -188,7 +216,8 @@ function reverseBook(book: CatalogBook, batchId: string, placed: boolean, detail
       throw new ReadingError('You’ve updated your reading progress since this import.')
     }
     details.push('Remove from your reading list.')
-    return null
+    keepRead(attempts[0].id)
+    return keepBook(book.journalEditions ?? [])
   }
   if (!book.completed || !book.readingHistory) return book
   const history = book.readingHistory
@@ -201,6 +230,7 @@ function reverseBook(book: CatalogBook, batchId: string, placed: boolean, detail
     const label = 'Read ' + (index + 1) + (read.finished ? ' · ' + read.finished : '')
     const action = reverseRead(read, history.editions, batchId)
     details.push(label + ' · ' + (action ?? 'Remove completion'))
+    if (action === null) keepRead(read.id)
     return action !== null
   })
   if (!history.reads.length) {
@@ -209,14 +239,19 @@ function reverseBook(book: CatalogBook, batchId: string, placed: boolean, detail
     if (book.attempts?.length || history.overallOverride !== undefined || book.listSource) {
       throw new ReadingError('Your reading progress or overall rating needs this book.')
     }
-    details.push('Remove this book from your catalog.')
-    return null
   }
   for (const read of history.reads) {
     for (const id of read.editionIds) unused.delete(id)
     for (const record of evidence(read)) unused.delete(editionOf(record, history.editions))
   }
-  history.editions = history.editions.filter(edition => !edition.imported || !unused.has(edition.id))
+  history.editions = history.editions.filter(edition => {
+    if (history.reads.length && (!edition.imported || !unused.has(edition.id))) return true
+    if (!targets.has(`edition:${edition.id}`)) return false
+    delete edition.imported
+    details.push('Keep ' + editionLabel(edition) + ' locally for your journal references.')
+    return true
+  })
+  if (!history.reads.length) return keepBook(history.editions)
   validateHistory(history)
   validateDisplay(book)
   return book
@@ -234,10 +269,6 @@ export function planUndo(catalog: CatalogBook[], placed: Set<string>, batchId: s
     const details: string[] = []
     try {
       const updated = reverseBook(structuredClone(book), batchId, placed.has(id), details)
-      if (!updated && book.journal?.length) throw new ReadingError('A journal entry needs this book.')
-      if (!updated && (book.favorite || book.excludeAnniversaries)) {
-        throw new ReadingError('Your favorite or anniversary settings need this book.')
-      }
       if (updated) validateJournal(updated)
       changes.set(id, updated)
       items.push({ title, author, details })

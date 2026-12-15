@@ -1,6 +1,6 @@
 import type { MemoryPhoto } from './photo'
 import type { CatalogBook } from './catalog'
-import { checkDate, dateLabel, editionLabel, historyOf, ReadingError } from './reading'
+import { checkDate, dateLabel, editionLabel, historyOf, ReadingError, validateEditions } from './reading'
 
 export type Attachment = 'work' | `edition:${string}` | `read:${string}`
 export const referenceKinds = ['Page', 'Chapter', 'Ebook location', 'Percentage', 'Timestamp', 'Custom', 'Unknown'] as const
@@ -57,12 +57,16 @@ function validatePassage(passage: Passage, target: Attachment) {
   }
 }
 
+export function journalEditions(book: CatalogBook) {
+  return book.completed ? historyOf(book).editions : book.journalEditions ?? []
+}
+
 export function attachments(book: CatalogBook) {
   const options = new Map<Attachment, string>([['work', 'Whole work']])
+  for (const edition of journalEditions(book)) options.set(`edition:${edition.id}`, 'Edition · ' + editionLabel(edition))
+  for (const read of book.journalReads ?? []) options.set(`read:${read.id}`, read.label + ' · Journal only')
   if (book.completed) {
-    const { editions, reads } = historyOf(book)
-    for (const edition of editions) options.set(`edition:${edition.id}`, 'Edition · ' + editionLabel(edition))
-    reads.forEach((read, i) => {
+    historyOf(book).reads.forEach((read, i) => {
       const date = read.finished ? ' · ' + dateLabel(read.finished) : ''
       options.set(`read:${read.id}`, 'Read ' + (i + 1) + date)
     })
@@ -82,6 +86,23 @@ function timestamp(value: string) {
 export function validateJournal(book: CatalogBook) {
   if ([book.favorite, book.excludeAnniversaries].some(flag => flag !== undefined && typeof flag !== 'boolean')) {
     throw new ReadingError('Invalid book preferences.')
+  }
+  if ('journalEditions' in book) {
+    if (book.completed || !Array.isArray(book.journalEditions) || book.journalEditions.some(e => e?.imported) ||
+        (!book.attempts.length && (book.listSource || !Array.isArray(book.journal)))) {
+      throw new ReadingError('Invalid local editions.')
+    }
+    validateEditions(book.journalEditions)
+  }
+  if (book.journalReads !== undefined) {
+    const used = new Set((book.attempts ?? []).map(attempt => attempt.id))
+    if (book.completed) for (const read of historyOf(book).reads) used.add(read.id)
+    if (!Array.isArray(book.journalReads)) throw new ReadingError('Invalid journal reads.')
+    for (const read of book.journalReads) {
+      if (!read || typeof read.id !== 'string' || !read.id.trim() || used.has(read.id) ||
+          typeof read.label !== 'string' || !read.label.trim()) throw new ReadingError('Invalid journal read.')
+      used.add(read.id)
+    }
   }
   if (book.journal === undefined) return
   if (!Array.isArray(book.journal)) throw new ReadingError('Invalid journal.')

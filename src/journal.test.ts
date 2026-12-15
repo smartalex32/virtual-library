@@ -79,11 +79,11 @@ test('separating an imported reread carries its note, and undo cannot orphan it'
   await saveNote(book.id, null, note)
   const saved = await saveNote(book.id, null, { ...note, target: `read:${reread.id}` })
   await expect(stale.apply()).rejects.toThrow(/changed/)
-  expect((await previewImportUndo(id)).items[0].conflict).toMatch(/journal/)
+  expect((await previewImportUndo(id)).items[0].details.join(' ')).toMatch(/local reference to Read/)
   const split = await separateImport(saved.books[0], { as: 'work', readId: reread.id })
   expect(split.books[0].journal).toEqual([saved.books[0].journal![1]])
   expect(split.books[1].journal).toEqual([saved.books[0].journal![0]])
-  expect((await previewImportUndo(id)).items[0].conflict).toMatch(/journal/)
+  expect((await previewImportUndo(id)).items[0].details.join(' ')).toMatch(/local reference to Read/)
   expect(await openLibrary()).toEqual(split)
 })
 
