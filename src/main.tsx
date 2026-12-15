@@ -3,11 +3,12 @@ import { createRoot } from 'react-dom/client'
 import { ArrowLeft, Compass, BookOpen, BookPlus, Check, HardDrive, NotebookPen, Search, UserRound, X } from 'lucide-react'
 import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/lora'
-import { ShelfHistory, addCompletedBook, matchingVolume, openLibrary, planBook, searchCompletedBooks, type BookInput, type CatalogBook, type CompletedBook, type GuestLibrary } from './catalog'
+import { ShelfHistory, addToLibrary, matchingVolume, openLibrary, searchCompletedBooks, type BookInput, type CatalogBook, type CompletedBook, type GuestLibrary } from './catalog'
 import { CatalogFiles, ExportButton } from './CatalogBackup'
 import { Demonstration } from './Demonstration'
 import { CatalogInspection } from './ShelfFocus'
 import { JournalDialog } from './JournalDialog'
+import { MilestonePanel, BookEmblem } from './MilestonePanel'
 import { ReadingTotals } from './ReadingTotalsDialog'
 import { ReadingHistoryDialog } from './ReadingHistoryDialog'
 import { DisplayOptions } from './DisplayOptions'
@@ -19,7 +20,7 @@ import type { Carrying } from './Carry'
 import { isShelved, locationName, shelves } from './nook'
 import './style.css'
 
-function BookForm({ onAdded }: { onAdded: (book: CatalogBook) => void }) {
+function BookForm({ onAdded }: { onAdded: (library: GuestLibrary) => void }) {
   const [saving, setSaving] = useState(false)
   const [unsaved, setUnsaved] = useState<BookInput>()
   const [notice, setNotice] = useState('')
@@ -43,10 +44,9 @@ function BookForm({ onAdded }: { onAdded: (book: CatalogBook) => void }) {
       completed: !planning && data.has('completed'),
     }
     try {
-      const book = planning ? await planBook(input) : await addCompletedBook(input)
-      onAdded(book)
+      onAdded(await addToLibrary(input))
       form.reset()
-      setNotice('Added “' + book.title + (planning ? '” to your reading list.' : '” to your library.'))
+      setNotice('Added “' + input.title.trim() + (planning ? '” to your reading list.' : '” to your library.'))
       titleInput.current?.focus()
     } catch {
       setUnsaved(input)
@@ -139,7 +139,10 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
         })}</ul>
       </section>)}
       <section aria-labelledby="collection-title">
-      <h2 id="collection-title">Completed books <span className="count">{books.length}</span></h2>
+      <h2 id="collection-title">
+        <BookEmblem emblem={library.milestones?.emblem} />Completed books <span className="count">{books.length}</span>
+      </h2>
+      {library.milestones && <MilestonePanel key={library.milestones.earnedThrough} library={library} onSaved={onSaved} />}
       {books.length === 0 ? (
         <div className="empty">
           <h3>Your shelf is waiting</h3>
@@ -305,11 +308,7 @@ function Library() {
                   setSelected(undefined)
                 }} />
               <div className="layout" inert={!!selected || !!carrying}>
-                <BookForm onAdded={book => setLibrary(current => ({
-                  ...current!, ...(book.completed
-                    ? { books: [book, ...current!.books] }
-                    : { unfinished: [book, ...(current!.unfinished ?? [])] }),
-                }))} />
+                <BookForm onAdded={setLibrary} />
                 <Collection history={history} library={library} onSaved={setLibrary} onCarry={book => carry({ book, inExplore: false })} onSelect={(book, button) => {
                   trigger.current = button
                   setSelected(book)

@@ -1,3 +1,4 @@
+import { validMilestones } from './milestones'
 import { packPhoto, unpackPhoto } from './photo'
 import { expireTrash, validateJournal, type JournalEntry } from './journal'
 import { historyOf, validateAttempts, validateHistory, validateImportRecord, listState } from './reading'
@@ -40,7 +41,8 @@ export async function encodeCatalog(library: GuestLibrary) {
       if (entry.photo) photos.set(entry, await packPhoto(entry.photo))
     }
   }
-  const version = library.books.some(book => book.genre !== undefined) ? 13
+  const version = library.milestones !== undefined ? 14
+    : library.books.some(book => book.genre !== undefined) ? 13
     : books.some(hasContributions) ? 12 : books.some(hasLocalContext) ? 11
     : library.anniversaries !== undefined || books.some(hasPreferences) ? 10
     : photos.size ? 9 : books.some(book => book.journal?.some(needsHistory)) ? 8
@@ -59,7 +61,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       (library.anniversaries !== undefined && (data.version < 10 || typeof library.anniversaries !== 'boolean')) ||
@@ -125,6 +127,9 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
     if (data.version < 8 && book.journal?.some(needsHistory)) throw new Error('Unsupported journal history.')
     expireTrash(book)
     ids.add(book.id)
+  }
+  if (library.milestones !== undefined && (data.version < 14 || !validMilestones(library.milestones))) {
+    throw new Error('Invalid milestone decorations.')
   }
   validateArrangement(library.placements, intended)
   const managed = new Set(bindings.values())

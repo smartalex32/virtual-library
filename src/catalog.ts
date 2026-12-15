@@ -9,6 +9,7 @@ import { planUndo } from './undoImport'
 import { protectedRating, ratingState, resolveRating } from './importRatings'
 import { mapCsv, type Csv, type ReviewedRow, parseCsv, proposedRating, reviewCsv, type CsvMapping } from './csv'
 import { saveOmnibus, type OmnibusDraft } from './omnibus'
+import { recognize, validMilestones, type Milestones, type Threshold } from './milestones'
 import { encodeCatalog, verifyCatalog } from './backup'
 import { completedEditions, intendedVolumes, validateDisplay, volumes, type Display } from './display'
 import {
@@ -38,17 +39,19 @@ export type UnfinishedBook = Work & { completed: false; attempts: Attempt[]; rea
 export type CatalogBook = CompletedBook | UnfinishedBook
 
 // Keep the original stores and insertion keys. Older clients cannot safely
-// protect all reader edits, including genre, on import undo.
+// preserve earned decorations across edits and exports.
 const storeName = 'completed-books'
 const placementStore = 'nook-placements'
 const stageStore = 'csv-stage'
 const historyStore = 'import-history'
 const preferences = 'journal-preferences'
+const awards = 'milestones'
 
 function openCatalog(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('virtual-library-guest', 15)
+    const request = indexedDB.open('virtual-library-guest', 16)
     request.onupgradeneeded = event => {
+      if (!request.result.objectStoreNames.contains(awards)) request.result.createObjectStore(awards)
       if (!request.result.objectStoreNames.contains(preferences)) request.result.createObjectStore(preferences)
       if (event.oldVersion < 1) {
         // The generated key records insertion order independently of reading dates.
@@ -82,7 +85,7 @@ async function transact<T>(
 ): Promise<T> {
   const database = await openCatalog()
   try {
-    const tx = database.transaction([storeName, placementStore, stageStore, historyStore, preferences], mode)
+    const tx = database.transaction([storeName, placementStore, stageStore, historyStore, preferences, awards], mode)
     const committed = new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve()
       tx.onabort = () => reject(tx.error ?? new Error('Library transaction aborted.'))
@@ -106,7 +109,18 @@ export function listCompletedBooks(): Promise<CompletedBook[]> {
   return openLibrary().then(library => library.books)
 }
 
-export type GuestLibrary = { anniversaries?: boolean; books: CompletedBook[]; unfinished?: UnfinishedBook[]; placements: DisplayPlacement[] }
+export type GuestLibrary = { milestones?: Milestones; anniversaries?: boolean; books: CompletedBook[]; unfinished?: UnfinishedBook[]; placements: DisplayPlacement[] }
+
+async function award(books: IDBObjectStore, library: GuestLibrary) {
+  const store = books.transaction.objectStore(awards)
+  const saved: Milestones | undefined = await result(store.get('works'))
+  const next = recognize(library.books, saved)
+  if (next) {
+    if (next !== saved) await result(store.put(next, 'works'))
+    library.milestones = next
+  }
+  return library
+}
 
 async function partition(books: IDBObjectStore, catalog: CatalogBook[], placements: DisplayPlacement[]): Promise<GuestLibrary> {
   const library: GuestLibrary = { books: [], placements }
@@ -115,7 +129,7 @@ async function partition(books: IDBObjectStore, catalog: CatalogBook[], placemen
     if (book.completed) library.books.push(book)
     else (library.unfinished ??= []).push(book)
   }
-  return library
+  return award(books, library)
 }
 
 // Expired entries must not appear in exports or block changes to their book.
@@ -190,15 +204,28 @@ function plannedBook(input: Pick<BookInput, 'title' | 'author'>): UnfinishedBook
   }
 }
 
+function saveNewBook(book: CatalogBook) {
+  return transact('readwrite', async (books, placements) => {
+    // IndexedDB executes these requests in order. Return the grants and
+    // catalog from this write, even when another tab is also adding books.
+    const [, library] = await Promise.all([result(books.add(book)), snapshot(books, placements)])
+    return library
+  })
+}
+
+export function addToLibrary(input: BookInput) {
+  return saveNewBook(input.completed ? completedBook(input) : plannedBook(input))
+}
+
 export async function planBook(input: Pick<BookInput, 'title' | 'author'>) {
   const book = plannedBook(input)
-  await transact('readwrite', store => result(store.add(book)))
+  await saveNewBook(book)
   return book
 }
 
 export async function addCompletedBook(input: BookInput) {
   const book = completedBook(input)
-  await transact('readwrite', store => result(store.add(book)))
+  await saveNewBook(book)
   return book
 }
 
@@ -489,7 +516,7 @@ async function commitCsv(books: IDBObjectStore, placements: IDBObjectStore, hist
   }
   await result(history.add(receipt))
   // A journal-only work may now belong to the completed books.
-  return { library: promoted ? await snapshot(books, placements) : library, added, updated }
+  return { library: promoted ? await snapshot(books, placements) : await award(books, library), added, updated }
 }
 
 export function separateImport(previous: CompletedBook, action: Separation) {
@@ -543,6 +570,22 @@ function editBook(bookId: string, edit: (
     for (const id of remove) await result(placements.delete(id))
     await result(books.put(book, keys[index]))
     return partition(books, catalog, arrangement.filter(p => !remove.has(p.bookId)))
+  })
+}
+
+export function updateMilestones(action: { seenThrough: Threshold } | { emblem: Threshold | undefined }) {
+  return transact('readwrite', async (books, placements) => {
+    const library = await snapshot(books, placements)
+    const saved = library.milestones
+    if (!saved) throw new ReadingError('No decorations earned yet.')
+    // A summary opened in an older tab must not dismiss a later award.
+    if ('seenThrough' in action) {
+      if (action.seenThrough > (saved.seenThrough ?? 0)) saved.seenThrough = action.seenThrough
+    } else if (action.emblem === undefined) delete saved.emblem
+    else saved.emblem = action.emblem
+    if (!validMilestones(saved)) throw new ReadingError('Unknown decoration.')
+    await result(books.transaction.objectStore(awards).put(saved, 'works'))
+    return library
   })
 }
 
@@ -758,6 +801,18 @@ export async function restoreCatalog(file: string) {
     // Check under the write lock, even if the preview saw an empty browser.
     if (await result(books.count()) || await result(placements.count())) {
       throw new CatalogOccupied('Restore in an empty guest library to protect your current books.')
+    }
+    // Undoing every imported book can leave decorations in an otherwise empty catalog.
+    const store = books.transaction.objectStore(awards)
+    const local: Milestones | undefined = await result(store.get('works'))
+    if (library.milestones) {
+      const restored = library.milestones
+      if (local) {
+        if (local.earnedThrough > restored.earnedThrough) restored.earnedThrough = local.earnedThrough
+        if (local.seenThrough && local.seenThrough > (restored.seenThrough ?? 0)) restored.seenThrough = local.seenThrough
+        if (local.emblem && !restored.emblem) restored.emblem = local.emblem
+      }
+      await result(store.put(restored, 'works'))
     }
     await result(books.transaction.objectStore(preferences).put(library.anniversaries === true, 'anniversaries'))
     for (const book of library.books.reverse()) await result(books.add(book))
