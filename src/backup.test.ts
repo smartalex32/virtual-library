@@ -2,8 +2,8 @@ import { encodeCatalog, verifyCatalog } from './backup'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
-  addCompletedBook, exportCatalog, openLibrary, placeBook, planBook,
-  reserveGap, restoreCatalog, saveShelfGroup, setBookLocked, setShelfLocked, ShelfHistory, type GuestLibrary,
+  addCompletedBook, createManualCollection, createSmartCollection, exportCatalog, openLibrary, placeBook, planBook,
+  removeWorkFromCollection, reserveGap, restoreCatalog, saveShelfGroup, setBookLocked, setShelfLocked, ShelfHistory, type GuestLibrary,
 } from './catalog'
 import { isShelved, shelves } from './nook'
 
@@ -238,6 +238,43 @@ test('version 17 export and restore preserve saved shelf groups and reject inval
   ]
   for (const invalid of [
     JSON.stringify({ ...JSON.parse(exported), version: 16 }),
+    ...await Promise.all(invalidEdits.map(edit => rewrite(exported, edit))),
+  ]) {
+    await expect(restoreCatalog(invalid)).rejects.toThrow()
+    expect(await openLibrary()).toEqual({ books: [], placements: [] })
+  }
+})
+
+test('version 18 export and restore preserve manual and saved-filter collections and reject invalid payloads', async () => {
+  const base = await example()
+  expect(JSON.parse(await exportCatalog()).version).toBeLessThan(18)
+
+  await createManualCollection('Winter Reads', [base.books[0].id])
+  let withCollections = await createSmartCollection('Kawabata Picks', { author: '川端 康成', status: 'completed' })
+  const smart = withCollections.collections!.find(c => c.kind === 'smart')!
+  withCollections = await removeWorkFromCollection(smart.id, base.books[1].id)
+
+  const exported = await exportCatalog()
+  expect(JSON.parse(exported).version).toBe(18)
+
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  expect(await restoreCatalog(exported)).toEqual(withCollections)
+  expect(await openLibrary()).toEqual(withCollections)
+  await expect(restoreCatalog(exported)).rejects.toThrow(/empty guest library/)
+
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  const invalidEdits: ((data: GuestLibrary) => void)[] = [
+    data => {
+      const first = data.collections![0]
+      if (first.kind === 'manual') first.workIds.push('missing-work')
+    },
+    data => { data.collections!.push({ id: 'dup', kind: 'manual', name: 'winter reads', workIds: [] }) },
+    data => { data.collections![1] = { id: smart.id, kind: 'smart', name: 'Empty', criteria: {} } },
+    data => { data.collections![1] = { id: smart.id, kind: 'smart', name: 'Bad rating', criteria: { minRating: 4.1 } } },
+    data => { data.collections![1] = { id: smart.id, kind: 'smart', name: 'Bad tag', criteria: { tag: 'a,b' } } },
+  ]
+  for (const invalid of [
+    JSON.stringify({ ...JSON.parse(exported), version: 17 }),
     ...await Promise.all(invalidEdits.map(edit => rewrite(exported, edit))),
   ]) {
     await expect(restoreCatalog(invalid)).rejects.toThrow()
