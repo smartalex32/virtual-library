@@ -183,9 +183,9 @@ export function reviewCsv({ headers, records }: Csv, mapping: CsvMapping, librar
     if (book.attempts.length) blocked.set(id, 'Already on your reading list. Finish it there.')
     else {
       const options = journals.get(id) ?? []
-      const label = 'Book journal ' + (options.length + 1)
-      const entry = book.journal?.find(entry => !entry.deletedAt)
-      options.push({ label: entry ? label + ' · ' + entry.createdAt.slice(0, 10) : label, workId: book.id })
+      const count = book.journal?.filter(entry => !entry.deletedAt).length ?? 0
+      const label = 'Journal ' + (options.length + 1) + ' · ' + count + (count === 1 ? ' entry' : ' entries')
+      options.push({ label, workId: book.id })
       journals.set(id, options)
     }
   }
