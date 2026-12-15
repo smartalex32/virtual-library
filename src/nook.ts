@@ -50,6 +50,63 @@ export type PlacementAlternative =
   | { kind: 'shelf'; position: Position; shifts: number }
   | { kind: 'desk' }
 
+export type ShelfGroup = {
+  id: string
+  name?: string
+  copyIds: string[]
+}
+
+export type GroupAlignment = 'left' | 'center' | 'right' | 'distribute'
+
+export type GroupDestination =
+  | { shelf: number; mode: 'position'; offset: number }
+  | { shelf: number; mode: 'snap'; neighbor: string; side: 'before' | 'after' }
+  | { shelf: number; mode: 'align'; alignment: GroupAlignment }
+
+export type GroupSurfaceSegment = {
+  surface: number | 'desk'
+  bookIds: string[]
+  offset?: number
+  width?: number
+}
+
+export type GroupIntactAlternative = {
+  shelf: number
+  offset: number
+  shifts: number
+}
+
+export type GroupSplitPlan = {
+  segments: GroupSurfaceSegment[]
+  shelves: number[]
+  placements: DisplayPlacement[]
+  shifts: number
+}
+
+export type GroupMovePreview =
+  | {
+    kind: 'ok'
+    shelf: number
+    shelves: number[]
+    orderedBookIds: string[]
+    totalWidth: number
+    startOffset: number
+    endOffset: number
+    row: Placement[]
+    after: DisplayPlacement[]
+    unchanged: boolean
+  }
+  | {
+    kind: 'split-required'
+    shelf: number
+    orderedBookIds: string[]
+    totalWidth: number
+    availableWidth: number
+    reason: string
+    intact: GroupIntactAlternative[]
+    split?: GroupSplitPlan
+  }
+
 export const emptyProtection: ShelfProtection = { lockedShelves: [], reservedGaps: [] }
 
 export function isShelved(copy: DisplayPlacement): copy is Placement {
@@ -358,8 +415,120 @@ function shelfSegments(units: ShelfUnit[], shelf: number, protection: ShelfProte
   return { locked, segments }
 }
 
-function shiftUnit(unit: ShelfUnit, offset: number): ShelfUnit {
-  return offset === unit.offset ? unit : { ...unit, offset, items: unit.items.map(p => ({ ...p, offset })) }
+function shiftUnit(unit: ShelfUnit, offset: number, shelf?: number): ShelfUnit {
+  if (offset === unit.offset && (shelf === undefined || unit.items[0].shelf === shelf)) return unit
+  return {
+    ...unit,
+    offset,
+    items: unit.items.map(p => ({ ...p, offset, ...(shelf !== undefined ? { shelf } : {}) })),
+  }
+}
+
+export function groupOrder(a: Placement, b: Placement) {
+  return a.shelf - b.shelf || a.offset - b.offset || (a.elevation ?? 0) - (b.elevation ?? 0)
+}
+
+/** Combine selected copies into shelf units in reading order, preserving stacks that shared one offset. */
+export function groupMovingUnits(selected: Placement[]): ShelfUnit[] {
+  const ordered = [...selected].sort(groupOrder)
+  const units: ShelfUnit[] = []
+  const originKey = (p: Placement) => `${p.shelf}:${p.offset}`
+  let lastKey = ''
+  for (const copy of ordered) {
+    const { elevation: _, ...baseCopy } = copy
+    const key = originKey(copy)
+    const last = units.at(-1)
+    const first = last?.items[0]
+    if (last && first && copy.orientation === 'stacked' && first.orientation === 'stacked' && lastKey === key) {
+      const elevation = last.height
+      last.items.push({ ...baseCopy, elevation })
+      last.width = Math.max(last.width, occupiedWidth(copy))
+      last.height += occupiedHeight(copy)
+      last.locked = last.locked || !!copy.locked
+    } else {
+      units.push({
+        offset: copy.offset,
+        width: occupiedWidth(copy),
+        height: occupiedHeight(copy),
+        locked: !!copy.locked,
+        items: [baseCopy],
+      })
+      lastKey = key
+    }
+  }
+  return units
+}
+
+export function normalizeGroups(
+  groups: ShelfGroup[] | undefined,
+  placements: DisplayPlacement[],
+): ShelfGroup[] | undefined {
+  if (!groups?.length) return undefined
+  const byCopy = new Map(placements.filter(isShelved).map(p => [p.copyId, p]))
+  const claimed = new Set<string>()
+  const normalized: ShelfGroup[] = []
+  for (const group of groups) {
+    const members: Placement[] = []
+    const local = new Set<string>()
+    for (const copyId of group.copyIds) {
+      if (local.has(copyId) || claimed.has(copyId)) continue
+      const copy = byCopy.get(copyId)
+      if (!copy) continue
+      local.add(copyId)
+      members.push(copy)
+    }
+    if (members.length < 2) continue
+    members.sort(groupOrder)
+    const copyIds = members.map(p => p.copyId)
+    for (const id of copyIds) claimed.add(id)
+    const name = group.name?.trim()
+    normalized.push({
+      id: group.id,
+      ...(name ? { name } : {}),
+      copyIds,
+    })
+  }
+  if (!normalized.length) return undefined
+  normalized.sort((a, b) =>
+    groupOrder(byCopy.get(a.copyIds[0])!, byCopy.get(b.copyIds[0])!) || a.id.localeCompare(b.id),
+  )
+  return normalized
+}
+
+export function sameGroups(a: ShelfGroup[] | undefined, b: ShelfGroup[] | undefined): boolean {
+  const left = a ?? []
+  const right = b ?? []
+  if (left.length !== right.length) return false
+  return left.every((group, i) => {
+    const other = right[i]
+    return group.id === other.id && group.name === other.name &&
+      group.copyIds.length === other.copyIds.length &&
+      group.copyIds.every((id, j) => id === other.copyIds[j])
+  })
+}
+
+export function groupOf(groups: ShelfGroup[] | undefined, copyId: string): ShelfGroup | undefined {
+  return groups?.find(g => g.copyIds.includes(copyId))
+}
+
+export function planShelfGroup(
+  placements: DisplayPlacement[],
+  bookIds: string[],
+  name?: string,
+  id: string = crypto.randomUUID(),
+): ShelfGroup {
+  const uniqueIds = [...new Set(bookIds)]
+  const selected = uniqueIds.map(bookId => placements.find(p => p.bookId === bookId))
+  if (selected.length < 2 || selected.some(p => !p || !isShelved(p))) {
+    throw new PlacementConflict('Choose at least two shelved books to group.')
+  }
+  const ordered = (selected as Placement[]).sort(groupOrder)
+  const trimmed = name?.trim()
+  return {
+    id,
+    ...(trimmed ? { name: trimmed } : {}),
+    copyIds: ordered.map(p => p.copyId),
+  }
 }
 
 function destinationOrientation(current: DisplayPlacement | undefined, target: Destination): ShelfOrientation {
@@ -790,12 +959,593 @@ export function suggestAlternatives(
   return alternatives
 }
 
+function packBlockInSegment(
+  seg: Segment,
+  insertIndex: number,
+  startOffset: number,
+  movingUnits: ShelfUnit[],
+  shelf: number,
+) {
+  const blockWidth = movingUnits.reduce((sum, u) => sum + u.width, 0)
+  const next = seg.items.slice()
+  let cost = 0
+  let edge = startOffset
+  for (let j = insertIndex - 1; j >= 0; j--) {
+    const u = seg.items[j]
+    edge = Math.min(u.offset, edge - u.width)
+    cost += u.offset - edge
+    next[j] = shiftUnit(u, edge)
+  }
+  edge = startOffset + blockWidth
+  for (let j = insertIndex; j < seg.items.length; j++) {
+    const u = seg.items[j]
+    const start = Math.max(u.offset, edge)
+    cost += start - u.offset
+    next[j] = shiftUnit(u, start)
+    edge = start + u.width
+  }
+  let cursor = startOffset
+  const placedUnits = movingUnits.map(unit => {
+    const placed = shiftUnit(unit, cursor, shelf)
+    cursor += unit.width
+    return placed
+  })
+  next.splice(insertIndex, 0, ...placedUnits)
+  return { cost, items: next }
+}
+
+function distributeBlockInSegment(
+  seg: Segment,
+  movingUnits: ShelfUnit[],
+  shelf: number,
+) {
+  const totalWidth = movingUnits.reduce((sum, u) => sum + u.width, 0)
+  const placeAcross = (start: number, end: number) => {
+    const free = (end - start) - totalWidth
+    let prefix = 0
+    return movingUnits.map((unit, index) => {
+      const gap = movingUnits.length > 1 ? Math.round((free * index) / (movingUnits.length - 1)) : 0
+      const placed = shiftUnit(unit, start + prefix + gap, shelf)
+      prefix += unit.width
+      return placed
+    })
+  }
+
+  let cursor = seg.start
+  let widest: { start: number; end: number; after: number } | undefined
+  for (let i = 0; i <= seg.items.length; i++) {
+    const end = i < seg.items.length ? seg.items[i].offset : seg.end
+    const width = end - cursor
+    if (width >= totalWidth && (!widest || width > widest.end - widest.start)) {
+      widest = { start: cursor, end, after: i }
+    }
+    if (i < seg.items.length) cursor = seg.items[i].offset + seg.items[i].width
+  }
+  if (widest) {
+    const next = seg.items.slice()
+    next.splice(widest.after, 0, ...placeAcross(widest.start, widest.end))
+    return next
+  }
+
+  let bestCost = Infinity
+  let bestItems: ShelfUnit[] | undefined
+  let left = 0
+  for (let i = 0; i <= seg.items.length; i++) {
+    const next = seg.items.slice()
+    let cost = 0
+    let pos = seg.start
+    for (let j = 0; j < i; j++) {
+      const u = seg.items[j]
+      cost += u.offset - pos
+      next[j] = shiftUnit(u, pos)
+      pos += u.width
+    }
+    const right = seg.used - left
+    pos = seg.end - right
+    const spanEnd = pos
+    for (let j = i; j < seg.items.length; j++) {
+      const u = seg.items[j]
+      cost += pos - u.offset
+      next[j] = shiftUnit(u, pos)
+      pos += u.width
+    }
+    if (cost < bestCost) {
+      bestCost = cost
+      next.splice(i, 0, ...placeAcross(seg.start + left, spanEnd))
+      bestItems = next
+    }
+    left += seg.items[i]?.width ?? 0
+  }
+  return bestItems!
+}
+
+function fitSliceInSegment(
+  seg: Segment,
+  slice: ShelfUnit[],
+  shelf: number,
+  preferredOffset?: number,
+): { cost: number; shifts: number; offset: number; items: ShelfUnit[] } | undefined {
+  const sliceWidth = slice.reduce((sum, u) => sum + u.width, 0)
+  if (seg.end - seg.start - seg.used < sliceWidth) return undefined
+
+  let cursor = seg.start
+  for (let i = 0; i <= seg.items.length; i++) {
+    const end = i < seg.items.length ? seg.items[i].offset : seg.end
+    if (end - cursor >= sliceWidth) {
+      const offset = preferredOffset !== undefined && preferredOffset >= cursor && preferredOffset + sliceWidth <= end
+        ? preferredOffset
+        : cursor
+      const packed = packBlockInSegment(seg, i, offset, slice, shelf)
+      return { ...packed, shifts: 0, offset }
+    }
+    if (i < seg.items.length) cursor = seg.items[i].offset + seg.items[i].width
+  }
+
+  let best: { cost: number; shifts: number; offset: number; items: ShelfUnit[] } | undefined
+  let leftWidth = 0
+  for (let i = 0; i <= seg.items.length; i++) {
+    const min = seg.start + leftWidth
+    const max = min + (seg.end - seg.start) - (seg.used + sliceWidth)
+    const candidates = new Set([min, max])
+    if (preferredOffset !== undefined && preferredOffset >= min && preferredOffset <= max) {
+      candidates.add(preferredOffset)
+    }
+    for (const offset of candidates) {
+      const packed = packBlockInSegment(seg, i, offset, slice, shelf)
+      let shifts = 0
+      for (const unit of seg.items) {
+        const moved = packed.items.find(u => u.items[0].copyId === unit.items[0].copyId)!
+        if (moved.offset !== unit.offset) shifts++
+      }
+      if (!best || shifts < best.shifts || (shifts === best.shifts && packed.cost < best.cost)) {
+        best = { ...packed, shifts, offset }
+      }
+    }
+    leftWidth += seg.items[i]?.width ?? 0
+  }
+  return best
+}
+
+function bestIntactForShelf(
+  placements: DisplayPlacement[],
+  base: Placement[],
+  movingUnits: ShelfUnit[],
+  shelf: number,
+  protection: ShelfProtection,
+): GroupIntactAlternative | undefined {
+  const totalWidth = movingUnits.reduce((sum, u) => sum + u.width, 0)
+  const units = shelfUnits(shelfRow(base, shelf))
+  const { segments } = shelfSegments(units, shelf, protection)
+  let best: { offset: number; shifts: number; travel: number } | undefined
+
+  for (const seg of segments) {
+    if (seg.end - seg.start - seg.used < totalWidth) continue
+    let cursor = seg.start
+    for (let i = 0; i <= seg.items.length; i++) {
+      const end = i < seg.items.length ? seg.items[i].offset : seg.end
+      if (end - cursor >= totalWidth) {
+        const guideOffset = totalWidth % size.thickness === 0
+          ? Math.ceil(cursor / size.thickness) * size.thickness
+          : cursor
+        const offset = guideOffset + totalWidth <= end ? guideOffset : cursor
+        if (!best || best.shifts > 0 || offset < best.offset) {
+          best = { offset, shifts: 0, travel: 0 }
+        }
+        break
+      }
+      if (i < seg.items.length) cursor = seg.items[i].offset + seg.items[i].width
+    }
+    if (best?.shifts === 0) continue
+
+    let left = 0
+    for (let i = 0; i <= seg.items.length; i++) {
+      const min = seg.start + left
+      const max = min + (seg.end - seg.start) - (seg.used + totalWidth)
+      for (const offset of new Set([min, max])) {
+        const packed = packBlockInSegment(seg, i, offset, movingUnits, shelf)
+        let shifts = 0
+        for (const unit of seg.items) {
+          const moved = packed.items.find(u => u.items[0].copyId === unit.items[0].copyId)!
+          if (moved.offset !== unit.offset) shifts++
+        }
+        if (!best || shifts < best.shifts ||
+            (shifts === best.shifts && (packed.cost < best.travel || (packed.cost === best.travel && offset < best.offset)))) {
+          best = { offset, shifts, travel: packed.cost }
+        }
+      }
+      left += seg.items[i]?.width ?? 0
+    }
+  }
+  return best ? { shelf, offset: best.offset, shifts: best.shifts } : undefined
+}
+
+export function suggestGroupIntactAlternatives(
+  placements: DisplayPlacement[],
+  bookIds: string[],
+  preferredShelf: number,
+  protection: ShelfProtection = emptyProtection,
+  includePreferred = true,
+): GroupIntactAlternative[] {
+  const uniqueIds = [...new Set(bookIds)]
+  const selected = uniqueIds.map(id => placements.find(p => p.bookId === id))
+  if (selected.length < 2 || selected.some(p => !p || !isShelved(p))) return []
+  const shelved = selected as Placement[]
+  if (shelved.some(p => p.locked || isShelfLocked(protection, p.shelf))) return []
+  let base: Placement[]
+  try {
+    base = settleShelfRemoval(placements, uniqueIds, protection)
+  } catch {
+    return []
+  }
+  const movingUnits = groupMovingUnits(shelved)
+  const shelfOrder = shelves
+    .map(row => row[0].shelf)
+    .filter(s => (includePreferred || s !== preferredShelf) && !isShelfLocked(protection, s))
+    .sort((a, b) =>
+      (a === preferredShelf ? -1 : b === preferredShelf ? 1 : 0) ||
+      Math.abs(a - preferredShelf) - Math.abs(b - preferredShelf) || a - b,
+    )
+  const out: GroupIntactAlternative[] = []
+  for (const shelf of shelfOrder) {
+    const alt = bestIntactForShelf(placements, base, movingUnits, shelf, protection)
+    if (!alt) continue
+    try {
+      const check = previewGroupMove(placements, uniqueIds, { shelf: alt.shelf, mode: 'position', offset: alt.offset }, protection)
+      if (check.kind === 'ok' && !check.unchanged) out.push(alt)
+    } catch {
+      // Ignore positions rejected by finer checks.
+    }
+  }
+  return out.sort((a, b) =>
+    (a.shifts === 0 ? 0 : 1) - (b.shifts === 0 ? 0 : 1) ||
+    a.shifts - b.shifts ||
+    Math.abs(a.shelf - preferredShelf) - Math.abs(b.shelf - preferredShelf),
+  )
+}
+
+function buildGroupSplitPlan(
+  placements: DisplayPlacement[],
+  base: Placement[],
+  movingUnits: ShelfUnit[],
+  sourceShelves: number[],
+  preferredShelf: number,
+  protection: ShelfProtection,
+  preferredOffset?: number,
+): GroupSplitPlan | undefined {
+  const sourceSet = new Set(sourceShelves)
+  const otherUnlocked = shelves
+    .map(row => row[0].shelf)
+    .filter(s => s !== preferredShelf && !isShelfLocked(protection, s))
+    .sort((a, b) =>
+      Number(sourceSet.has(a)) - Number(sourceSet.has(b)) ||
+      Math.abs(a - preferredShelf) - Math.abs(b - preferredShelf) || a - b,
+    )
+  const shelfCandidates = [preferredShelf, ...otherUnlocked]
+
+  let working = base.slice()
+  let cursor = 0
+  let totalShifts = 0
+  const planSegments: GroupSurfaceSegment[] = []
+
+  for (const s of shelfCandidates) {
+    if (cursor >= movingUnits.length) break
+    const row = shelfRow(working, s)
+    const units = shelfUnits(row)
+    const { locked, segments } = shelfSegments(units, s, protection)
+
+    let bestChoice: {
+      count: number
+      seg: Segment
+      fit: NonNullable<ReturnType<typeof fitSliceInSegment>>
+    } | undefined
+
+    for (const seg of segments) {
+      const segFree = seg.end - seg.start - seg.used
+      let maxCount = 0
+      let sum = 0
+      while (cursor + maxCount < movingUnits.length && sum + movingUnits[cursor + maxCount].width <= segFree) {
+        sum += movingUnits[cursor + maxCount].width
+        maxCount++
+      }
+      if (maxCount === 0) continue
+      const fit = fitSliceInSegment(
+        seg,
+        movingUnits.slice(cursor, cursor + maxCount),
+        s,
+        s === preferredShelf ? preferredOffset : undefined,
+      )
+      if (!fit) continue
+      if (!bestChoice ||
+          maxCount > bestChoice.count ||
+          (maxCount === bestChoice.count && (
+            fit.shifts < bestChoice.fit.shifts ||
+            (fit.shifts === bestChoice.fit.shifts && fit.cost < bestChoice.fit.cost)
+          ))) {
+        bestChoice = { count: maxCount, seg, fit }
+      }
+    }
+
+    if (!bestChoice) {
+      if (s === preferredShelf) return undefined
+      continue
+    }
+
+    const slice = movingUnits.slice(cursor, cursor + bestChoice.count)
+    const sliceWidth = slice.reduce((sum, u) => sum + u.width, 0)
+    const nextRow = [
+      ...locked,
+      ...segments.flatMap(seg => seg === bestChoice.seg ? bestChoice.fit.items : seg.items),
+    ].flatMap(u => u.items).sort(rowOrder)
+    working = [...working.filter(p => p.shelf !== s), ...nextRow]
+    totalShifts += bestChoice.fit.shifts
+    planSegments.push({
+      surface: s,
+      bookIds: slice.flatMap(u => u.items.map(p => p.bookId)),
+      offset: bestChoice.fit.offset,
+      width: sliceWidth,
+    })
+    cursor += bestChoice.count
+  }
+
+  let deskPlacement: DeskPlacement | undefined
+  if (cursor === movingUnits.length - 1 && movingUnits[cursor].items.length === 1 &&
+      !placements.some(p => !isShelved(p))) {
+    const last = movingUnits[cursor].items[0]
+    const { height, depth, thickness } = deskBook.limit
+    if (last.dimensions.height <= height && last.dimensions.depth <= depth && last.dimensions.thickness <= thickness) {
+      deskPlacement = {
+        bookId: last.bookId,
+        copyId: last.copyId,
+        dimensions: last.dimensions,
+        surface: 'desk',
+        orientation: 'flat',
+      }
+      planSegments.push({ surface: 'desk', bookIds: [last.bookId] })
+      cursor++
+    }
+  }
+
+  if (cursor < movingUnits.length || planSegments.length < 2 || planSegments[0].surface !== preferredShelf) {
+    return undefined
+  }
+
+  const destShelves = planSegments
+    .map(seg => seg.surface)
+    .filter((surface): surface is number => typeof surface === 'number')
+  const affectedShelves = [...new Set([...sourceShelves, ...destShelves])].sort((a, b) => a - b)
+  const affectedPlacements: DisplayPlacement[] = [
+    ...affectedShelves.flatMap(s => shelfRow(working, s)),
+    ...(deskPlacement ? [deskPlacement] : []),
+  ]
+  return {
+    segments: planSegments,
+    shelves: affectedShelves,
+    placements: affectedPlacements,
+    shifts: totalShifts,
+  }
+}
+
+export function previewGroupMove(
+  placements: DisplayPlacement[],
+  bookIds: string[],
+  target: GroupDestination,
+  protection: ShelfProtection = emptyProtection,
+): GroupMovePreview {
+  const { shelf } = target
+  if (!shelves.some(row => row[0].shelf === shelf)) {
+    throw new PlacementConflict('Choose a shelf on the bookcase.')
+  }
+  const uniqueIds = [...new Set(bookIds)]
+  if (uniqueIds.length < 2) {
+    throw new PlacementConflict('Select at least two books to move together.')
+  }
+  const selected: Placement[] = []
+  for (const id of uniqueIds) {
+    const copy = placements.find(p => p.bookId === id)
+    if (!copy || !isShelved(copy)) {
+      throw new PlacementConflict('Select only shelved books to move together.')
+    }
+    selected.push(copy)
+  }
+  const sourceShelves = [...new Set(selected.map(p => p.shelf))].sort((a, b) => a - b)
+  for (const sourceShelf of sourceShelves) {
+    if (isShelfLocked(protection, sourceShelf)) {
+      throw new PlacementConflict(`Shelf ${sourceShelf} is locked. Unlock it to move books on this shelf.`)
+    }
+  }
+  if (selected.some(p => p.locked)) {
+    throw new PlacementConflict('Unlock locked books in this selection before moving them together.')
+  }
+  if (isShelfLocked(protection, shelf)) {
+    throw new PlacementConflict(`Shelf ${shelf} is locked. Unlock it to place books here, or choose another shelf.`)
+  }
+
+  const base = settleShelfRemoval(placements, uniqueIds, protection)
+  const movingUnits = groupMovingUnits(selected)
+  const orderedBookIds = movingUnits.flatMap(u => u.items.map(p => p.bookId))
+  const totalWidth = movingUnits.reduce((sum, u) => sum + u.width, 0)
+  const rowBase = shelfRow(base, shelf)
+  const units = shelfUnits(rowBase)
+  const { locked, segments } = shelfSegments(units, shelf, protection)
+  const maxSegmentFree = segments.reduce((max, seg) => Math.max(max, seg.end - seg.start - seg.used), 0)
+
+  if (totalWidth > maxSegmentFree) {
+    const reason = totalWidth > shelfWidth
+      ? `This group needs ${totalWidth} mm, wider than a ${shelfWidth} mm shelf.`
+      : maxSegmentFree === 0
+        ? `Shelf ${shelf} has no contiguous unlocked space left for this ${totalWidth} mm group.`
+        : `Shelf ${shelf} only has ${maxSegmentFree} mm of open space, too narrow for this ${totalWidth} mm group.`
+    const intact = suggestGroupIntactAlternatives(placements, uniqueIds, shelf, protection, false)
+    const split = buildGroupSplitPlan(
+      placements,
+      base,
+      movingUnits,
+      sourceShelves,
+      shelf,
+      protection,
+      target.mode === 'position' ? target.offset : undefined,
+    )
+    return {
+      kind: 'split-required',
+      shelf,
+      orderedBookIds,
+      totalWidth,
+      availableWidth: maxSegmentFree,
+      reason,
+      intact,
+      split,
+    }
+  }
+
+  let bestSegment: Segment | undefined
+  let bestItems: ShelfUnit[] | undefined
+  let least = Infinity
+
+  function consider(seg: Segment, i: number, startOffset: number) {
+    const packed = packBlockInSegment(seg, i, startOffset, movingUnits, shelf)
+    if (packed.cost < least) {
+      least = packed.cost
+      bestSegment = seg
+      bestItems = packed.items
+    }
+  }
+
+  if (target.mode === 'position') {
+    const { offset } = target
+    if (!Number.isInteger(offset) || offset < 0 || offset > shelfWidth - totalWidth) {
+      throw new PlacementConflict(`Enter a whole number from 0 to ${shelfWidth - totalWidth} mm.`)
+    }
+    const gap = gapAt(protection, { shelf, offset }, totalWidth)
+    if (gap) throw new PlacementConflict(reservedMessage(gap))
+    if (locked.some(u => u.offset < offset + totalWidth && u.offset + u.width > offset)) {
+      throw new PlacementConflict('A locked book occupies this position. Unlock it or choose another position.')
+    }
+    const seg = segments.find(s => offset >= s.start && offset + totalWidth <= s.end)
+    if (!seg || seg.used + totalWidth > seg.end - seg.start) {
+      throw new PlacementConflict('Protected books or reserved space leave no room here. Try another position.')
+    }
+    let leftWidth = 0
+    for (let i = 0; i <= seg.items.length; i++) {
+      const min = seg.start + leftWidth
+      const max = min + (seg.end - seg.start) - (seg.used + totalWidth)
+      leftWidth += seg.items[i]?.width ?? 0
+      if (offset >= min && offset <= max) consider(seg, i, offset)
+    }
+    if (!bestItems) {
+      throw new PlacementConflict('No room at this offset. Snap beside a book or try another position.')
+    }
+  } else if (target.mode === 'snap') {
+    const anchor = units.find(u => u.items.some(p => p.copyId === target.neighbor))
+    if (!anchor) throw new PlacementConflict('That neighbor is no longer on this shelf.')
+    const before = target.side === 'before'
+    if (anchor.locked) {
+      const offset = before ? anchor.offset - totalWidth : anchor.offset + anchor.width
+      const seg = segments.find(s =>
+        before ? s.end === anchor.offset : s.start === anchor.offset + anchor.width,
+      )
+      if (!seg || offset < seg.start || offset + totalWidth > seg.end || seg.used + totalWidth > seg.end - seg.start) {
+        throw new PlacementConflict(`No room ${target.side} this locked book. Try another position.`)
+      }
+      consider(seg, before ? seg.items.length : 0, offset)
+      if (!bestItems) throw new PlacementConflict(`No room ${target.side} this locked book. Try another position.`)
+    } else {
+      const seg = segments.find(s => s.items.includes(anchor))!
+      if (seg.used + totalWidth > seg.end - seg.start) {
+        throw new PlacementConflict('Protected space or a locked book leaves no room beside this book. Try another position.')
+      }
+      const anchorIndex = seg.items.indexOf(anchor)
+      const i = before ? anchorIndex : anchorIndex + 1
+      const leftWidth = seg.items.slice(0, i).reduce((sum, u) => sum + u.width, 0)
+      const min = seg.start + leftWidth
+      const max = min + (seg.end - seg.start) - (seg.used + totalWidth)
+      const flush = before ? anchor.offset - totalWidth : anchor.offset + anchor.width
+      for (let shift = 0; shift <= totalWidth; shift++) {
+        const offset = flush + (before ? shift : -shift)
+        if (offset >= min && offset <= max) consider(seg, i, offset)
+      }
+      if (!bestItems) {
+        throw new PlacementConflict('Protected space or a locked book leaves no room beside this book. Try another position.')
+      }
+    }
+  } else {
+    const fitting = segments.filter(s => s.end - s.start - s.used >= totalWidth)
+    if (target.alignment === 'left') {
+      const seg = fitting[0]
+      consider(seg, 0, seg.start)
+    } else if (target.alignment === 'right') {
+      const seg = fitting.at(-1)!
+      consider(seg, seg.items.length, seg.end - totalWidth)
+    } else if (target.alignment === 'center') {
+      const ideal = Math.round((shelfWidth - totalWidth) / 2)
+      let bestDist = Infinity
+      for (const seg of fitting) {
+        let leftWidth = 0
+        for (let i = 0; i <= seg.items.length; i++) {
+          const min = seg.start + leftWidth
+          const max = min + (seg.end - seg.start) - (seg.used + totalWidth)
+          leftWidth += seg.items[i]?.width ?? 0
+          const offset = Math.max(min, Math.min(max, ideal))
+          const dist = Math.abs(offset - ideal)
+          const packed = packBlockInSegment(seg, i, offset, movingUnits, shelf)
+          if (dist < bestDist || (dist === bestDist && packed.cost < least)) {
+            bestDist = dist
+            least = packed.cost
+            bestSegment = seg
+            bestItems = packed.items
+          }
+        }
+      }
+    } else {
+      if (movingUnits.length < 2) {
+        throw new PlacementConflict('Select at least two separate shelf positions to distribute across a shelf.')
+      }
+      const seg = fitting.reduce((bestSeg, candidate) => {
+        const bestFree = bestSeg.end - bestSeg.start - bestSeg.used
+        const candFree = candidate.end - candidate.start - candidate.used
+        return candFree > bestFree || (candFree === bestFree && candidate.end - candidate.start > bestSeg.end - bestSeg.start)
+          ? candidate
+          : bestSeg
+      })
+      bestSegment = seg
+      bestItems = distributeBlockInSegment(seg, movingUnits, shelf)
+    }
+  }
+
+  const destRow = [
+    ...locked,
+    ...segments.flatMap(seg => seg === bestSegment ? bestItems! : seg.items),
+  ].flatMap(u => u.items).sort(rowOrder)
+  const affectedShelves = [...new Set([...sourceShelves, shelf])].sort((a, b) => a - b)
+  const before = affectedShelves.flatMap(s => shelfRow(placements, s))
+  const after = affectedShelves.flatMap(s => s === shelf ? destRow : shelfRow(base, s))
+  const unchanged = before.length === after.length && before.every((prev, index) => {
+    const next = after[index]
+    return prev.copyId === next.copyId && prev.shelf === next.shelf && prev.offset === next.offset &&
+      prev.orientation === next.orientation && (prev.elevation ?? 0) === (next.elevation ?? 0)
+  })
+  const movedSet = new Set(orderedBookIds)
+  const placedMoving = destRow.filter(p => movedSet.has(p.bookId))
+  return {
+    kind: 'ok',
+    shelf,
+    shelves: affectedShelves,
+    orderedBookIds,
+    totalWidth,
+    startOffset: Math.min(...placedMoving.map(p => p.offset)),
+    endOffset: Math.max(...placedMoving.map(p => p.offset + occupiedWidth(p))),
+    row: destRow,
+    after,
+    unchanged,
+  }
+}
+
 // A version 1 guest library has one display size, millimetre offsets and one desk.
 // Shelved copies may stand, lean, face out, angle, or stack in contiguous columns.
 export function validateArrangement(
   placements: DisplayPlacement[],
   bookIds: Set<string>,
   protection?: ShelfProtection,
+  groups?: ShelfGroup[],
 ) {
   const placed = new Set<string>()
   const copies = new Set<string>()
@@ -827,7 +1577,8 @@ export function validateArrangement(
         throw new PlacementConflict('Invalid shelf position.')
       }
     } else if (copy.orientation !== 'flat' || copy.surface !== 'desk' ||
-        'shelf' in copy || 'offset' in copy || 'locked' in copy || accepted.some(p => !isShelved(p))) {
+        'shelf' in copy || 'offset' in copy || 'locked' in copy || 'elevation' in copy ||
+        accepted.some(p => !isShelved(p))) {
       throw new PlacementConflict('Invalid desk position.')
     }
     placed.add(bookId)
@@ -887,6 +1638,33 @@ export function validateArrangement(
       }
       gapIds.add(gap.id)
       seenGaps.push(gap)
+    }
+  }
+
+  if (groups !== undefined) {
+    if (!Array.isArray(groups) || !groups.length) {
+      throw new PlacementConflict('Invalid shelf groups.')
+    }
+    const shelvedCopies = new Set(accepted.filter(isShelved).map(p => p.copyId))
+    const groupIds = new Set<string>()
+    const seenCopies = new Set<string>()
+    for (const group of groups) {
+      if (!group || typeof group !== 'object' || typeof group.id !== 'string' || !group.id.trim() ||
+          group.id.trim() !== group.id || groupIds.has(group.id) ||
+          !Array.isArray(group.copyIds) || group.copyIds.length < 2) {
+        throw new PlacementConflict('Invalid shelf group.')
+      }
+      if ('name' in group && group.name !== undefined &&
+          (typeof group.name !== 'string' || !group.name.trim() || group.name.trim() !== group.name)) {
+        throw new PlacementConflict('Invalid shelf group name.')
+      }
+      for (const copyId of group.copyIds) {
+        if (typeof copyId !== 'string' || !shelvedCopies.has(copyId) || seenCopies.has(copyId)) {
+          throw new PlacementConflict('Invalid shelf group member.')
+        }
+        seenCopies.add(copyId)
+      }
+      groupIds.add(group.id)
     }
   }
 }

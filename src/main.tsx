@@ -253,6 +253,7 @@ function Library() {
   const [demo, setDemo] = useState(false)
   const [library, setLibrary] = useState<GuestLibrary>()
   const [selected, setSelected] = useState<CompletedBook>()
+  const [grouping, setGrouping] = useState(false)
   const [carrying, carry] = useState<Carrying>()
   const trigger = useRef<HTMLButtonElement | null>(null)
   const [unavailable, setUnavailable] = useState(false)
@@ -274,7 +275,7 @@ function Library() {
       <main className="wrap">
         <div className="library-heading">
           <h1 aria-live="polite">{demo ? 'Demo library' : 'My library'}</h1>
-          {!selected && !carrying && <div className="library-tools">
+          {!selected && !carrying && !grouping && <div className="library-tools">
             {!demo && library && !!(library.books.length || library.unfinished?.length) && <button className="secondary" aria-haspopup="dialog" onClick={() => showJournal(true)}>
               <NotebookPen size={18} aria-hidden />Reading journal
             </button>}
@@ -290,7 +291,7 @@ function Library() {
           <div className="storage">
             <p><HardDrive size={18} aria-hidden="true" />
               Saved only in this browser. Clearing site data will erase your library.</p>
-            {library && !selected && !carrying &&
+            {library && !selected && !carrying && !grouping &&
               <CatalogFiles empty={!library.books.length && !library.unfinished?.length} onSaved={setLibrary} />}
           </div>
           {unavailable ? (
@@ -299,7 +300,7 @@ function Library() {
             </div>
           ) : library ? (
             <>
-              <ReadingNook history={history} library={library} selected={selected} carrying={carrying} carry={carry}
+              <ReadingNook history={history} library={library} selected={selected} grouping={grouping} onGrouping={setGrouping} carrying={carrying} carry={carry}
                 onCancel={() => {
                   setSelected(undefined)
                   requestAnimationFrame(() => trigger.current?.focus())
@@ -309,7 +310,7 @@ function Library() {
                   setLibrary(saved)
                   setSelected(undefined)
                 }} />
-              <div className="layout" inert={!!selected || !!carrying}>
+              <div className="layout" inert={!!selected || !!carrying || grouping}>
                 <BookForm onAdded={setLibrary} />
                 <Collection history={history} library={library} onSaved={setLibrary} onCarry={book => carry({ book, inExplore: false })} onSelect={(book, button) => {
                   trigger.current = button

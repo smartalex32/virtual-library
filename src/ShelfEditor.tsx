@@ -2,7 +2,7 @@ import { useState, type CSSProperties } from 'react'
 import { Lock, Minus, Plus } from 'lucide-react'
 import type { CompletedBook, GuestLibrary } from './catalog'
 import {
-  angledYawDeg, describeClearance, footprint, gapLabel, isShelved, isShelfLocked, leanAngleDeg, locationName,
+  angledYawDeg, describeClearance, footprint, gapLabel, groupOf, isShelved, isShelfLocked, leanAngleDeg, locationName,
   orientationLabel, PlacementConflict, previewMove, settleShelfRemoval, shelfGaps, shelfHeight, shelfOrientations,
   shelfRow, shelfUnits, shelves, shelfWidth, suggestAlternatives,
   type Destination, type Placement, type Position, type ReservedGap, type ShelfOrientation,
@@ -77,7 +77,7 @@ type EditorProps = GuestLibrary & {
 }
 
 export function ShelfEditor({
-  books, placements, protection, selected, start, saving, confirm, onDesk, onUnshelve, cancel, clearError,
+  books, placements, protection, groups, selected, start, saving, confirm, onDesk, onUnshelve, cancel, clearError,
 }: EditorProps) {
   const displayed = placements.find(p => p.bookId === selected.id)
   const current = displayed && isShelved(displayed) ? displayed : undefined
@@ -85,6 +85,17 @@ export function ShelfEditor({
   const [value, setValue] = useState(String(start?.offset ?? 0))
   const [snap, setSnap] = useState('')
   const [orientation, setOrientation] = useState<ShelfOrientation>(current?.orientation ?? 'upright')
+  const [allowGroupSplit, setAllowGroupSplit] = useState(false)
+  const savedGroup = current ? groupOf(groups, current.copyId) : undefined
+  const groupMates = savedGroup
+    ? savedGroup.copyIds
+      .filter(id => id !== current?.copyId)
+      .map(id => placements.find(p => p.copyId === id))
+      .filter((p): p is Placement => !!p && isShelved(p))
+    : []
+  const alreadySplit = !!current && groupMates.some(mate => mate.shelf !== current.shelf)
+  const wouldSplitGroup = !!savedGroup && groupMates.length > 0 &&
+    groupMates.some(mate => mate.shelf !== shelf) && (!alreadySplit || shelf !== current?.shelf)
   const before = shelfRow(placements, shelf)
   const gaps = shelfGaps(protection, shelf)
   const shelfLocked = isShelfLocked(protection, shelf)
@@ -186,6 +197,7 @@ export function ShelfEditor({
       {!current && <label className="shelf-select">Shelf
         <select value={shelf} disabled={saving} onChange={event => {
           setShelf(Number(event.target.value))
+          setAllowGroupSplit(false)
           fineTune('0')
         }}>
           {shelves.map(([p]) => <option key={p.shelf} value={p.shelf}>Shelf {p.shelf}</option>)}
@@ -238,6 +250,7 @@ export function ShelfEditor({
               <button type="button" className="secondary" key={`${alt.position.shelf}-${alt.position.offset}`}
                 disabled={saving} onClick={() => {
                   clearError()
+                  setAllowGroupSplit(false)
                   setShelf(alt.position.shelf)
                   setSnap('')
                   setValue(String(alt.position.offset))
@@ -246,7 +259,9 @@ export function ShelfEditor({
               </button>
             ))}
             {deskChoice && (
-              <button type="button" className="secondary" disabled={saving} onClick={onDesk}>
+              <button type="button" className="secondary"
+                disabled={saving || (!!savedGroup && groupMates.length > 0 && !allowGroupSplit)}
+                onClick={onDesk}>
                 Move to reading desk
               </button>
             )}
@@ -267,6 +282,7 @@ export function ShelfEditor({
             <button type="button" className="secondary" disabled={saving} onClick={() => {
               clearError()
               setShelf(current.shelf)
+              setAllowGroupSplit(false)
               setSnap('')
               setValue(String(current.offset))
             }}>Back to Shelf {current.shelf}</button>
@@ -280,13 +296,20 @@ export function ShelfEditor({
         {clearance.overhang > 0 && <span>Overhangs {clearance.overhang} of {clearance.maxOverhang} mm</span>}
         {clearance.stackCount !== undefined && <span>Stack of {clearance.stackCount}, resting {clearance.elevation} mm up</span>}
       </p>
+      {((wouldSplitGroup && !problem && !unchanged) || (deskChoice && !!savedGroup && groupMates.length > 0)) && (
+        <label className="split-permission">
+          <input type="checkbox" checked={allowGroupSplit} disabled={saving}
+            onChange={e => setAllowGroupSplit(e.target.checked)} />
+          Allow moving “<bdi>{selected.title}</bdi>” off its saved group{savedGroup?.name ? ` (“${savedGroup.name}”)` : ''}
+        </label>
+      )}
     </div>
     <div className="placement">
       <button className="secondary" disabled={saving} onClick={cancel}>Cancel</button>
       {current && onUnshelve && <button className="secondary" disabled={saving || unshelveBlocked}
         title={unshelveBlocked ? 'Unlock this book or shelf to unshelve it.' : undefined}
         onClick={onUnshelve}>Unshelve</button>}
-      <button disabled={saving || !!problem || unchanged} onClick={() => confirm(target)}>
+      <button disabled={saving || !!problem || unchanged || (wouldSplitGroup && !allowGroupSplit)} onClick={() => confirm(target)}>
         {saving ? 'Saving…' : displayed ? 'Confirm move' : 'Confirm placement'}
       </button>
     </div>

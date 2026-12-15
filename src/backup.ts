@@ -45,7 +45,8 @@ export async function encodeCatalog(library: GuestLibrary) {
     library.placements.some(p => isShelved(p) && p.locked === true)
   const hasArrangements = library.placements.some(p =>
     isShelved(p) && (p.orientation !== 'upright' || p.elevation !== undefined))
-  const version = hasArrangements ? 16
+  const version = library.groups !== undefined ? 17
+    : hasArrangements ? 16
     : hasProtection ? 15
     : library.milestones !== undefined ? 14
     : library.books.some(book => book.genre !== undefined) ? 13
@@ -67,7 +68,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       (library.anniversaries !== undefined && (data.version < 10 || typeof library.anniversaries !== 'boolean')) ||
@@ -145,7 +146,10 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
       isShelved(p) && (p.orientation !== 'upright' || p.elevation !== undefined))) {
     throw new Error('Unsupported shelf arrangements.')
   }
-  validateArrangement(library.placements, intended, library.protection)
+  if (data.version < 17 && library.groups !== undefined) {
+    throw new Error('Unsupported shelf groups.')
+  }
+  validateArrangement(library.placements, intended, library.protection, library.groups)
   const managed = new Set(bindings.values())
   for (const { bookId, copyId } of library.placements) {
     if ((managed.has(bookId) || bindings.has(copyId)) && bindings.get(copyId) !== bookId) {

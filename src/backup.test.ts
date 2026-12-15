@@ -3,7 +3,7 @@ import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
   addCompletedBook, exportCatalog, openLibrary, placeBook, planBook,
-  reserveGap, restoreCatalog, setBookLocked, setShelfLocked, ShelfHistory, type GuestLibrary,
+  reserveGap, restoreCatalog, saveShelfGroup, setBookLocked, setShelfLocked, ShelfHistory, type GuestLibrary,
 } from './catalog'
 import { isShelved, shelves } from './nook'
 
@@ -216,4 +216,31 @@ test('version 16 export and restore preserve every shelf orientation and stack e
 test('upright-only arrangements keep the earlier format version', async () => {
   await example()
   expect(JSON.parse(await exportCatalog()).version).toBeLessThan(16)
+})
+
+test('version 17 export and restore preserve saved shelf groups and reject invalid group payloads', async () => {
+  const base = await example()
+  const third = await addCompletedBook({ ...input, title: '伊豆の踊子' })
+  await placeBook(third.id, shelves[0][3])
+  const grouped = await saveShelfGroup([base.books[1].id, third.id], 'Kawabata')
+  const exported = await exportCatalog()
+  expect(JSON.parse(exported).version).toBe(17)
+
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  expect(await restoreCatalog(exported)).toEqual(grouped)
+  expect(await openLibrary()).toEqual(grouped)
+
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  const invalidEdits: ((data: GuestLibrary) => void)[] = [
+    data => { data.groups![0].copyIds = [data.groups![0].copyIds[0]] },
+    data => { data.groups![0].copyIds.push('missing-copy') },
+    data => { data.groups!.push({ id: 'g2', copyIds: [...data.groups![0].copyIds] }) },
+  ]
+  for (const invalid of [
+    JSON.stringify({ ...JSON.parse(exported), version: 16 }),
+    ...await Promise.all(invalidEdits.map(edit => rewrite(exported, edit))),
+  ]) {
+    await expect(restoreCatalog(invalid)).rejects.toThrow()
+    expect(await openLibrary()).toEqual({ books: [], placements: [] })
+  }
 })

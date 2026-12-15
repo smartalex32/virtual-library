@@ -13,10 +13,10 @@ import { recognize, validMilestones, type Milestones, type Threshold } from './m
 import { encodeCatalog, verifyCatalog } from './backup'
 import { completedEditions, intendedVolumes, validateDisplay, volumes, type Display } from './display'
 import {
-  emptyProtection, filterProtection, isShelved, isShelfLocked, normalizeProtection, occupiedHeight,
-  PlacementConflict, planPlacement, planReservedGap, previewCompact, previewDesk,
-  previewMove, sameProtection, settleShelfRemoval, shelfRow, shelves, validateArrangement,
-  type Destination, type DisplayPlacement, type Position, type ShelfProtection,
+  emptyProtection, filterProtection, isShelved, isShelfLocked, normalizeGroups, normalizeProtection, occupiedHeight,
+  PlacementConflict, planPlacement, planReservedGap, planShelfGroup, previewCompact, previewDesk,
+  previewGroupMove, previewMove, sameGroups, sameProtection, settleShelfRemoval, shelfRow, shelves, validateArrangement,
+  type Destination, type DisplayPlacement, type GroupDestination, type Placement, type Position, type ShelfGroup, type ShelfProtection,
 } from './nook'
 
 type Work = {
@@ -120,6 +120,7 @@ export type GuestLibrary = {
   unfinished?: UnfinishedBook[]
   placements: DisplayPlacement[]
   protection?: ShelfProtection
+  groups?: ShelfGroup[]
 }
 
 async function award(books: IDBObjectStore, library: GuestLibrary) {
@@ -136,8 +137,11 @@ async function award(books: IDBObjectStore, library: GuestLibrary) {
 async function partition(books: IDBObjectStore, catalog: CatalogBook[], placements: DisplayPlacement[]): Promise<GuestLibrary> {
   const library: GuestLibrary = { books: [], placements }
   if (await result(books.transaction.objectStore(preferences).get('anniversaries')) === true) library.anniversaries = true
-  const protection = normalizeProtection(await result(books.transaction.objectStore(protectionStore).get('rules')))
+  const rules = books.transaction.objectStore(protectionStore)
+  const protection = normalizeProtection(await result(rules.get('rules')))
   if (protection) library.protection = protection
+  const groups = normalizeGroups(await result(rules.get('groups')), placements)
+  if (groups) library.groups = groups
   for (const book of catalog.reverse()) {
     if (book.completed) library.books.push(book)
     else (library.unfinished ??= []).push(book)
@@ -592,6 +596,12 @@ function editBook(bookId: string, edit: (
     const next = remove.size
       ? [...settled, ...arrangement.filter(p => !isShelved(p) && !remove.has(p.bookId))]
       : arrangement
+    if (remove.size) {
+      const store = books.transaction.objectStore(protectionStore)
+      const savedGroups: ShelfGroup[] | undefined = await result(store.get('groups'))
+      const nextGroups = normalizeGroups(savedGroups, next)
+      if (!sameGroups(savedGroups, nextGroups)) await saveShelfGroups(store, nextGroups)
+    }
     return partition(books, catalog, next)
   })
 }
@@ -852,6 +862,8 @@ export async function restoreCatalog(file: string) {
     await result(books.transaction.objectStore(preferences).put(library.anniversaries === true, 'anniversaries'))
     const normalizedProtection = normalizeProtection(library.protection)
     if (normalizedProtection) await result(rules.put(normalizedProtection, 'rules'))
+    const normalizedGroups = normalizeGroups(library.groups, library.placements)
+    if (normalizedGroups) await result(rules.put(normalizedGroups, 'groups'))
     for (const book of library.books.reverse()) await result(books.add(book))
     for (const book of library.unfinished?.reverse() ?? []) await result(books.add(book))
     for (const copy of library.placements) await result(placements.add(copy))
@@ -880,6 +892,40 @@ async function saveProtectionRules(store: IDBObjectStore, protection: ShelfProte
   const normalized = normalizeProtection(protection)
   if (normalized) await result(store.put(normalized, 'rules'))
   else await result(store.delete('rules'))
+}
+
+async function saveShelfGroups(store: IDBObjectStore, groups: ShelfGroup[] | undefined) {
+  if (groups?.length) await result(store.put(groups, 'groups'))
+  else await result(store.delete('groups'))
+}
+
+export function saveShelfGroup(bookIds: string[], name?: string) {
+  return transact('readwrite', async (books, placements) => {
+    const library = await snapshot(books, placements)
+    const group = planShelfGroup(library.placements, bookIds, name)
+    const selected = new Set(group.copyIds)
+    const remaining = (library.groups ?? []).filter(g => !g.copyIds.some(id => selected.has(id)))
+    await saveShelfGroups(
+      books.transaction.objectStore(protectionStore),
+      normalizeGroups([...remaining, group], library.placements),
+    )
+    return snapshot(books, placements)
+  })
+}
+
+export function ungroupCopies(groupId: string) {
+  return transact('readwrite', async (books, placements) => {
+    const library = await snapshot(books, placements)
+    const existing = library.groups ?? []
+    if (!existing.some(g => g.id === groupId)) {
+      throw new PlacementConflict('This group changed. Reload your library.')
+    }
+    await saveShelfGroups(
+      books.transaction.objectStore(protectionStore),
+      normalizeGroups(existing.filter(g => g.id !== groupId), library.placements),
+    )
+    return snapshot(books, placements)
+  })
 }
 
 export function setShelfLocked(shelf: number, locked: boolean) {
@@ -954,9 +1000,12 @@ export function releaseGap(gapId: string) {
 type ShelfChange = {
   shelves: number[]
   bookId?: string
+  bookIds?: string[]
   before: DisplayPlacement[]
   after: DisplayPlacement[]
   protection: ShelfProtection
+  groupsBefore?: ShelfGroup[]
+  groupsAfter?: ShelfGroup[]
 }
 
 function samePlacement(a: DisplayPlacement, b: DisplayPlacement) {
@@ -968,40 +1017,68 @@ function samePlacement(a: DisplayPlacement, b: DisplayPlacement) {
       : !isShelved(b))
 }
 
-function saveShelf({ shelves: targetShelves, bookId, before, after, protection }: ShelfChange) {
+function sameGroupMembers(a: ShelfGroup[] | undefined, b: ShelfGroup[] | undefined) {
+  const left = a ?? []
+  const right = b ?? []
+  if (left.length !== right.length) return false
+  return left.every((group, i) => {
+    const other = right[i]
+    if (!other || group.id !== other.id || group.name !== other.name ||
+        group.copyIds.length !== other.copyIds.length) {
+      return false
+    }
+    const members = new Set(other.copyIds)
+    return group.copyIds.every(id => members.has(id))
+  })
+}
+
+function saveShelf({ shelves: targetShelves, bookId, bookIds, before, after, protection, groupsBefore, groupsAfter }: ShelfChange) {
   return transact('readwrite', async (books, placements) => {
     const library = await snapshot(books, placements)
     // Compare just the affected surfaces and their protection rules,
     // including an empty destination or a copy moved elsewhere since preview.
     const affected = new Set(targetShelves)
     const desk = [...before, ...after].some(p => !isShelved(p))
+    const tracked = new Set([...(bookId ? [bookId] : []), ...(bookIds ?? [])])
     const actual = library.placements.filter(p =>
-      p.bookId === bookId || (isShelved(p) ? affected.has(p.shelf) : desk))
-    const volume = bookId ? intendedVolumes(library.books).find(v => v.book.id === bookId) : undefined
-    if ((bookId && !volume) ||
+      tracked.has(p.bookId) || (isShelved(p) ? affected.has(p.shelf) : desk))
+    const volumesByBook = new Map(intendedVolumes(library.books).map(v => [v.book.id, v]))
+    const missingTracked = [...tracked].some(id => !volumesByBook.has(id))
+    if (missingTracked ||
         actual.length !== before.length ||
         actual.some(p => !before.some(old => samePlacement(old, p))) ||
-        !sameProtection(filterProtection(library.protection, targetShelves), protection)) {
+        !sameProtection(filterProtection(library.protection, targetShelves), protection) ||
+        (groupsBefore !== undefined && !sameGroups(library.groups ?? [], groupsBefore))) {
       throw new PlacementConflict('The arrangement changed. Reload to see the latest positions.')
     }
     const nextPlacements = library.placements.filter(p => !actual.some(a => a.bookId === p.bookId))
     const writes = after.map(copy => {
       const saved = actual.find(p => p.copyId === copy.copyId)
-      if (!saved && volume) {
+      if (!saved && copy.bookId) {
+        const volume = volumesByBook.get(copy.bookId)
         // Reuse the binding retained while a volume was off display. The
         // accepted change must also use this identity for undo and redo.
-        copy.copyId = volume.copyId ?? copy.copyId
+        if (volume?.copyId) copy.copyId = volume.copyId
       }
       nextPlacements.push(copy)
       return { copy, saved }
     })
-    validateArrangement(nextPlacements, new Set(intendedVolumes(library.books).map(v => v.book.id)), library.protection)
-    if (bookId && !after.some(p => p.bookId === bookId)) await result(placements.delete(bookId))
+    const prevGroups = library.groups
+    const nextGroups = groupsAfter !== undefined
+      ? normalizeGroups(groupsAfter, nextPlacements)
+      : normalizeGroups(prevGroups, nextPlacements)
+    validateArrangement(nextPlacements, new Set(volumesByBook.keys()), library.protection, nextGroups)
+    for (const id of tracked) {
+      if (!after.some(p => p.bookId === id)) await result(placements.delete(id))
+    }
     for (const { copy, saved } of writes) {
       if (!saved) await result(placements.add(copy))
       else if (!samePlacement(saved, copy)) await result(placements.put(copy))
     }
-    return snapshot(books, placements)
+    if (!sameGroups(prevGroups, nextGroups)) {
+      await saveShelfGroups(books.transaction.objectStore(protectionStore), nextGroups)
+    }
+    return { library: await snapshot(books, placements), prevGroups, nextGroups }
   })
 }
 
@@ -1035,6 +1112,53 @@ export class ShelfHistory {
       bookId,
       before,
       after,
+      protection: filterProtection(protection, targetShelves),
+    })
+  }
+
+  async confirmGroup(
+    placements: DisplayPlacement[],
+    bookIds: string[],
+    target: GroupDestination,
+    protection: ShelfProtection = emptyProtection,
+    options?: { allowSplit?: boolean },
+  ) {
+    const uniqueIds = [...new Set(bookIds)]
+    const selected = uniqueIds.map(id => placements.find(p => p.bookId === id))
+    if (selected.length < 2 || selected.some(p => !p || !isShelved(p))) {
+      throw new PlacementConflict('Select at least two shelved books to move together.')
+    }
+    const preview = previewGroupMove(placements, uniqueIds, target, protection)
+    const sourceShelves = (selected as Placement[]).map(p => p.shelf)
+
+    if (preview.kind === 'split-required') {
+      if (!options?.allowSplit) {
+        throw new PlacementConflict(`${preview.reason} Confirm splitting this group across shelves or choose another destination.`)
+      }
+      if (!preview.split) {
+        throw new PlacementConflict(`${preview.reason} No split arrangement can fit every book in this group right now.`)
+      }
+      const targetShelves = preview.split.shelves
+      const before = targetShelves.flatMap(s => shelfRow(placements, s))
+      return this.accept({
+        shelves: targetShelves,
+        bookIds: preview.orderedBookIds,
+        before,
+        after: preview.split.placements,
+        protection: filterProtection(protection, targetShelves),
+      })
+    }
+
+    if (preview.unchanged) {
+      throw new PlacementConflict('This group is already in that position.')
+    }
+    const targetShelves = [...new Set([...sourceShelves, ...preview.shelves])].sort((a, b) => a - b)
+    const before = targetShelves.flatMap(s => shelfRow(placements, s))
+    return this.accept({
+      shelves: targetShelves,
+      bookIds: preview.orderedBookIds,
+      before,
+      after: preview.after,
       protection: filterProtection(protection, targetShelves),
     })
   }
@@ -1092,12 +1216,16 @@ export class ShelfHistory {
           ? { ...p, elevation: (p.elevation ?? 0) + occupiedHeight(source) }
           : p
       ))
+      const prevGroups = normalizeGroups(library.groups, library.placements)
       this.past.push(structuredClone({
         shelves: targetShelves,
         bookId,
         before: [...lifted, source],
         after,
         protection: filterProtection(saved.protection, targetShelves),
+        ...(!sameGroupMembers(prevGroups, saved.groups)
+          ? { groupsBefore: prevGroups ?? [], groupsAfter: saved.groups ?? [] }
+          : {}),
       }))
       this.future = []
     } else {
@@ -1115,7 +1243,12 @@ export class ShelfHistory {
 
   private async accept(preview: ShelfChange) {
     const change = structuredClone(preview)
-    const library = await saveShelf(change)
+    const { library, prevGroups, nextGroups } = await saveShelf(change)
+    if (change.groupsBefore === undefined && change.groupsAfter === undefined &&
+        !sameGroupMembers(prevGroups, nextGroups)) {
+      change.groupsBefore = prevGroups ?? []
+      change.groupsAfter = nextGroups ?? []
+    }
     this.past.push(change)
     this.future = []
     return library
@@ -1124,7 +1257,12 @@ export class ShelfHistory {
   async undo() {
     const change = this.past.at(-1)
     if (!change) throw new PlacementConflict('Nothing to undo.')
-    const library = await saveShelf({ ...change, before: change.after, after: change.before })
+    const { library } = await saveShelf({
+      ...change,
+      before: change.after,
+      after: change.before,
+      ...(change.groupsBefore !== undefined ? { groupsBefore: change.groupsAfter ?? [], groupsAfter: change.groupsBefore } : {}),
+    })
     this.past.pop()
     this.future.push(change)
     return library
@@ -1133,7 +1271,7 @@ export class ShelfHistory {
   async redo() {
     const change = this.future.at(-1)
     if (!change) throw new PlacementConflict('Nothing to redo.')
-    const library = await saveShelf(change)
+    const { library } = await saveShelf(change)
     this.future.pop()
     this.past.push(change)
     return library
