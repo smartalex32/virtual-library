@@ -5,11 +5,13 @@ import { dateLabel } from './reading'
 import { readingTotals, type Portion } from './readingTotals'
 import { ReadingHistoryDialog } from './ReadingHistoryDialog'
 import { ReadingPatterns } from './PatternChart'
+import { AnnualRetrospective } from './AnnualRetrospective'
 import './totals.css'
 
 const measures = { works: 'Unique works', completions: 'Completions', rereads: 'Rereads' }
 type Measure = keyof typeof measures
-type Props = { books: CompletedBook[]; onSaved: (library: GuestLibrary) => void }
+type AuditView = 'overview' | 'patterns' | 'retrospective'
+type Props = { library: GuestLibrary; onSaved: (library: GuestLibrary) => void }
 
 function missing(count: number) {
   return count === 1 ? '1 read missing data' : count + ' reads missing data'
@@ -30,14 +32,15 @@ export function ReadingTotals(props: Props) {
   </>
 }
 
-function Audit({ books, onSaved, exit }: Props & { exit: () => void }) {
+function Audit({ library, onSaved, exit }: Props & { exit: () => void }) {
+  const books = library.books
   const dialog = useRef<HTMLDialogElement>(null)
-  const [patterns, setPatterns] = useState(false)
+  const [view, setView] = useState<AuditView>('overview')
   const [period, setPeriod] = useState('')
   const [measure, setMeasure] = useState<Measure>('completions')
   const [historyId, setHistoryId] = useState<string>()
   const book = books.find(item => item.id === historyId)
-  const year = patterns ? undefined : period
+  const year = view === 'overview' ? period : undefined
   const totals = useMemo(() => readingTotals(books, year), [books, year])
   const { years, approximate, undated, unresolved } = totals
   useLayoutEffect(() => {
@@ -55,17 +58,19 @@ function Audit({ books, onSaved, exit }: Props & { exit: () => void }) {
       <button className="dismiss" aria-label="Close reading totals" onClick={exit}><X size={20} /></button>
       <div className="audit-heading">
         <h2 id="audit-title">Reading totals</h2>
-        {!patterns && <select aria-label="Reading period" value={period} onChange={event => setPeriod(event.target.value)}>
+        {view === 'overview' && <select aria-label="Reading period" value={period} onChange={event => setPeriod(event.target.value)}>
           <option value="">Lifetime</option>
           {period && !years.includes(period) && <option>{period}</option>}
           {years.map(year => <option key={year}>{year}</option>)}
         </select>}
       </div>
       <div className="audit-views">
-        <button aria-pressed={!patterns} onClick={() => setPatterns(false)}>Overview</button>
-        <button aria-pressed={patterns} onClick={() => setPatterns(true)}>Reading patterns</button>
+        <button aria-pressed={view === 'overview'} onClick={() => setView('overview')}>Overview</button>
+        <button aria-pressed={view === 'patterns'} onClick={() => setView('patterns')}>Reading patterns</button>
+        <button aria-pressed={view === 'retrospective'} onClick={() => setView('retrospective')}>Retrospective</button>
       </div>
-      {patterns ? <ReadingPatterns reads={totals.completions} period={period} openHistory={setHistoryId} /> : <>
+      {view === 'patterns' ? <ReadingPatterns reads={totals.completions} period={period} openHistory={setHistoryId} /> :
+       view === 'retrospective' ? <AnnualRetrospective library={library} initialPeriod={period} /> : <>
         <p>Lifetime only · {approximate} approximate {approximate === 1 ? 'date' : 'dates'} · {undated} undated</p>
         <div className="measures">
           {(Object.keys(measures) as Measure[]).map(key =>

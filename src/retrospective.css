@@ -1,0 +1,222 @@
+.retrospective-curator { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
+.retrospective-curator > *,
+.retrospective-sheet,
+.retrospective-sheet > *,
+.retrospective-book,
+.retrospective-book-head > div,
+.retrospective-memory-card { min-width: 0; overflow-wrap: anywhere; }
+
+.retrospective-controls { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 10px 14px; }
+.retrospective-controls label { flex: 1 1 180px; margin: 0; }
+.retrospective-privacy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--pine);
+  margin: 0;
+}
+.retrospective-privacy svg { flex-shrink: 0; }
+
+.retrospective-card { background: #f4efdf; border-radius: 10px; padding: 14px 16px; }
+.retrospective-card h3 { margin: 0 0 6px; font-size: 19px; color: var(--pine); }
+.retrospective-summary-line { font-weight: 600; color: inherit; margin-bottom: 8px; }
+.retrospective-notes { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 14px; }
+.retrospective-notes li { display: list-item; padding: 3px 0; border: 0; }
+.retrospective-notes li::before { display: none; }
+
+.retrospective-section { border-top: 1px solid var(--line); padding-top: 14px; }
+.retrospective-section > h3, .retrospective-section-head h3 { margin: 0; font-size: 20px; }
+.retrospective-section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
+.retrospective-quick-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.retrospective-quick-actions button.secondary { min-height: 44px; padding: 6px 12px; font-size: 14px; }
+
+.retrospective-pick-list { list-style: none; padding: 0; margin: 10px 0 0; }
+.retrospective-pick-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.retrospective-pick-list li::before { display: none; }
+.retrospective-pick-list li:last-child { border-bottom: 0; }
+.retrospective-pick-list li.retrospective-memory-pick { display: block; }
+
+.retrospective-curator .retrospective-check,
+.retrospective-curator .retrospective-photo-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  margin: 0;
+  font-weight: 500;
+  cursor: pointer;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.retrospective-check input, .retrospective-photo-check input { margin-top: 3px; flex-shrink: 0; }
+.retrospective-check > span { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
+.retrospective-pick-sub { font-size: 14px; color: var(--muted); }
+.retrospective-pick-meta { font-size: 13px; color: var(--pine); }
+
+.retrospective-star { min-height: 44px; gap: 6px; padding: 6px 12px; font-size: 14px; flex-shrink: 0; }
+.retrospective-star[aria-pressed=true] { background: var(--pine); color: white; border-color: var(--pine); }
+.retrospective-photo-check { margin: 6px 0 0 28px; color: var(--pine); font-size: 14px; }
+.retrospective-photo-check:has(input:disabled), .retrospective-check:has(input:disabled) { opacity: .6; cursor: not-allowed; }
+.retrospective-empty-note { margin-top: 8px; }
+
+.retrospective-options { border-top: 1px solid var(--line); padding-top: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.retrospective-options legend { margin-bottom: 6px; }
+.retrospective-options .retrospective-check > span { display: block; }
+.retrospective-inline-icon { display: inline; vertical-align: -2px; margin-right: 5px; }
+.retrospective-footer { margin-top: 4px; }
+.retrospective-empty { padding: 14px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.retrospective-empty h3 { margin: 0; }
+
+dialog.retrospective-preview { width: min(760px, 95vw); }
+.retrospective-preview-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding-bottom: 16px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+.retrospective-preview-heading h2 { margin: 0; padding-right: 40px; }
+.retrospective-preview-heading .retrospective-privacy { margin-top: 6px; }
+.retrospective-preview-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.retrospective-preview-actions button { width: auto; min-height: 44px; padding: 8px 16px; }
+
+.retrospective-sheet { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
+.retrospective-masthead { border-bottom: 2px solid var(--pine); padding-bottom: 14px; }
+.retrospective-kicker { text-transform: uppercase; letter-spacing: .08em; font-size: 12px; font-weight: 700; color: #844022; margin-bottom: 4px; }
+.retrospective-masthead h1 { font-size: clamp(28px, 4vw, 38px); letter-spacing: -.03em; line-height: 1.15; }
+.retrospective-subhead { margin-top: 4px; font-size: 14px; }
+
+.retrospective-sheet section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.retrospective-sheet section > h3 { margin: 0; border-bottom: 1px solid var(--line); padding-bottom: 6px; font-size: 20px; }
+.retrospective-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.retrospective-metrics div { background: #e4ece4; border-radius: 8px; padding: 12px; text-align: center; }
+.retrospective-metrics strong { display: block; font: 600 24px var(--serif); color: var(--pine); }
+.retrospective-metrics span { font-size: 14px; color: var(--pine); }
+
+.retrospective-coverage-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  background: #f4efdf;
+  border-radius: 8px;
+  padding: 14px;
+  margin: 0;
+}
+.retrospective-coverage-grid strong { display: block; color: var(--pine); }
+
+.retrospective-months { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 4px; font-size: 15px; }
+.retrospective-months :is(th, td) { text-align: left; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.retrospective-months tbody th { font-weight: 400; color: var(--muted); }
+.retrospective-months th:last-child, .retrospective-months td:last-child { width: 32%; text-align: right; }
+
+.retrospective-milestones { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.retrospective-milestones li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: #f4efdf;
+  border-radius: 8px;
+  border: 0;
+}
+.retrospective-milestones li::before { display: none; }
+.retrospective-milestones span { display: block; font-size: 13px; color: var(--muted); }
+
+.retrospective-book-list { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.retrospective-book {
+  display: block;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fffef9;
+}
+.retrospective-book::before { display: none; }
+.retrospective-book.favorite { background: #fbf6ea; border-color: #d7c7a2; }
+.retrospective-book-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.retrospective-book-head > div:first-child { flex: 1 1 200px; }
+.retrospective-book h4 { margin: 0; font-family: var(--serif); font-size: 19px; font-weight: 600; }
+.retrospective-author { margin-top: 2px; font-size: 15px; }
+.retrospective-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.retrospective-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  font-size: 13px;
+  font-weight: 600;
+  background: #e4ece4;
+  color: var(--pine);
+}
+.retrospective-badge.favorite { background: #f2dfd7; color: #844022; }
+.retrospective-meta { margin-top: 6px; font-size: 14px; color: var(--muted); }
+.retrospective-reads { list-style: none; padding: 0; margin: 8px 0 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: 14px; }
+.retrospective-reads li { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 6px 0 0; border-top: 1px dashed var(--line); border-bottom: 0; }
+.retrospective-reads li::before { display: none; }
+
+.retrospective-memory-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.retrospective-preview article.retrospective-memory-card {
+  display: block;
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fffef9;
+}
+.retrospective-memory-head h4 { margin: 0; font-family: var(--serif); font-size: 18px; }
+.retrospective-memory-card .note-text { white-space: pre-wrap; margin: 10px 0 0; font: 400 16px/1.6 var(--serif); }
+.retrospective-memory-card .attachment { color: #844022; font-weight: 600; margin-top: 8px; }
+.retrospective-photo { margin: 12px 0 0; text-align: center; }
+.retrospective-photo img { display: block; max-width: 100%; max-height: 260px; margin: 0 auto; border-radius: 4px; }
+.retrospective-photo figcaption { margin-top: 6px; font: italic 15px/1.4 var(--serif); color: var(--muted); }
+.retrospective-empty-preview { padding: 16px; border: 1px dashed var(--line); border-radius: 8px; text-align: center; }
+
+@media (max-width: 520px) {
+  dialog.retrospective-preview { padding: 18px 14px; }
+  .retrospective-metrics, .retrospective-coverage-grid { grid-template-columns: minmax(0, 1fr); }
+  .retrospective-metrics div { display: flex; justify-content: space-between; align-items: center; text-align: left; padding: 10px 14px; }
+  .retrospective-photo-check { margin-left: 16px; }
+  .retrospective-preview-actions button { flex: 1 1 160px; }
+}
+
+@media (max-width: 365px) {
+  .retrospective-quick-actions button.secondary, .retrospective-star { padding-inline: 10px; }
+}
+
+@media print {
+  @page { margin: 14mm; }
+  body:has(> dialog.retrospective-preview[open]) > :not(dialog.retrospective-preview) { display: none !important; }
+  dialog.retrospective-preview::backdrop,
+  dialog.retrospective-preview .no-print { display: none !important; }
+  dialog.retrospective-preview[open] {
+    position: static !important;
+    display: block !important;
+    width: auto !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: white !important;
+    overflow: visible !important;
+  }
+  .retrospective-book,
+  .retrospective-memory-card,
+  .retrospective-card,
+  .retrospective-metrics,
+  .retrospective-coverage-grid,
+  .retrospective-milestones li,
+  .retrospective-photo { break-inside: avoid; }
+}
