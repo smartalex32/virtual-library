@@ -140,6 +140,19 @@
   color: #7c421e;
 }
 
+.collections-dialog .collection-dest-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  background: #eef3ee;
+  color: var(--pine);
+  border: 1px solid #c3d5c5;
+}
+
 .collections-dialog .collection-state[data-state="included"] {
   background: #e4ece4;
   color: var(--pine);

@@ -2,8 +2,10 @@ import { encodeCatalog, verifyCatalog } from './backup'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
-  addCompletedBook, createManualCollection, createSmartCollection, exportCatalog, openLibrary, placeBook, planBook,
-  removeWorkFromCollection, reserveGap, restoreCatalog, saveShelfGroup, setBookLocked, setShelfLocked, ShelfHistory, type GuestLibrary,
+  addCompletedBook, assignCollectionDestination, createManualCollection, createSmartCollection,
+  exportCatalog, openLibrary, placeBook, planBook, removeWorkFromCollection, reserveGap,
+  resolveDestinationReview, restoreCatalog, saveShelfGroup, setBookLocked, setBookcasePlacementRule,
+  setShelfLocked, setShelfPlacementRule, ShelfHistory, type GuestLibrary,
 } from './catalog'
 import { isShelved, shelves } from './nook'
 import { previewOrganization } from './organize'
@@ -309,6 +311,46 @@ test('version 19 export and restore preserve layout snapshots and reject invalid
   ]
   for (const invalid of [
     JSON.stringify({ ...JSON.parse(exported), version: 18 }),
+    ...await Promise.all(invalidEdits.map(edit => rewrite(exported, edit))),
+  ]) {
+    await expect(restoreCatalog(invalid)).rejects.toThrow()
+    expect(await openLibrary()).toEqual({ books: [], placements: [] })
+  }
+})
+
+test('version 20 export and restore preserve placement rules, collection destinations, and decisions while rejecting invalid payloads', async () => {
+  const base = await example()
+  expect(JSON.parse(await exportCatalog()).version).toBeLessThan(20)
+
+  let lib = await createManualCollection('Shelf One Picks', [base.books[0].id, base.books[1].id])
+  lib = await createSmartCollection('Kawabata Smart', { author: '川端 康成' })
+  const manual = lib.collections!.find(c => c.kind === 'manual')!
+  const smart = lib.collections!.find(c => c.kind === 'smart')!
+
+  await setBookcasePlacementRule({ mode: 'automatic', order: 'title', density: 'dense' })
+  await setShelfPlacementRule(1, { mode: 'manual', density: 'spacious' })
+  await assignCollectionDestination(manual.id, { scope: 'shelf', shelf: 1 }, 1)
+  await assignCollectionDestination(smart.id, { scope: 'shelf', shelf: 2 }, 1)
+  const expected = await resolveDestinationReview(base.books[0].id, manual.id)
+
+  const exported = await exportCatalog()
+  expect(JSON.parse(exported).version).toBe(20)
+
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  expect(await restoreCatalog(exported)).toEqual(expected)
+  expect(await openLibrary()).toEqual(expected)
+  await expect(restoreCatalog(exported)).rejects.toThrow(/empty guest library/)
+
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  const invalidEdits: ((data: GuestLibrary) => void)[] = [
+    data => { data.placementRules!.assignments![0].collectionId = 'missing-col' },
+    data => { data.placementRules!.assignments![0].priority = 0 },
+    data => { data.placementRules!.shelfRules![0].shelf = 9 },
+    data => { data.placementRules!.decisions![0].competingIds = [manual.id] },
+    data => { data.placementRules = {} },
+  ]
+  for (const invalid of [
+    JSON.stringify({ ...JSON.parse(exported), version: 19 }),
     ...await Promise.all(invalidEdits.map(edit => rewrite(exported, edit))),
   ]) {
     await expect(restoreCatalog(invalid)).rejects.toThrow()

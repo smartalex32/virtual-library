@@ -1,0 +1,242 @@
+.destinations-dialog {
+  width: min(720px, 95vw);
+  box-sizing: border-box;
+}
+.destinations-dialog * { min-width: 0; }
+.destinations-dialog h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dest-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.dest-defaults-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  margin-top: 10px;
+}
+
+.dest-defaults-grid label,
+.dest-shelf-controls label,
+.dest-assignment-controls label {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.destinations-dialog select {
+  margin-top: 4px;
+  min-height: 44px;
+  font-size: 14.5px;
+}
+
+.dest-subsection {
+  margin-top: 16px;
+}
+
+.dest-subsection h4 {
+  margin: 0 0 4px;
+  font-size: 15.5px;
+  color: var(--pine);
+}
+
+.dest-help {
+  font-size: 13.5px;
+  margin-bottom: 10px;
+}
+
+.dest-shelf-rules,
+.dest-assignments,
+.dest-reviews {
+  display: grid;
+  gap: 10px;
+}
+
+.destinations-dialog .dest-shelf-card,
+.destinations-dialog .dest-assignment-card,
+.destinations-dialog .dest-review-card {
+  display: grid;
+  align-items: stretch;
+  justify-content: stretch;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+
+.dest-shelf-card-head,
+.dest-assignment-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin-bottom: 0;
+}
+
+.dest-shelf-card-head strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--pine);
+  font-size: 15px;
+}
+
+.dest-shelf-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 10px;
+}
+
+.dest-assignment-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 8px 12px;
+}
+
+.destinations-dialog .dest-review-card[data-state="conflict"] {
+  border-color: #d7b2a2;
+  background: #fbf2ee;
+}
+
+.dest-review-card p {
+  font-size: 13.5px;
+  margin-top: 2px;
+}
+
+.dest-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dest-review-actions button {
+  width: auto;
+  min-height: 44px;
+  padding: 8px 12px;
+  font-size: 13.5px;
+}
+
+.dest-arrivals-shelves {
+  margin-top: 12px;
+}
+
+.destinations-dialog .editor-row {
+  margin-top: 0;
+}
+
+.destinations-dialog .editor-row .shelf {
+  height: clamp(72px, 11vw, 108px);
+}
+
+.destinations-dialog .editor-row .spine bdi {
+  font-size: clamp(9px, 1.3vw, 12px);
+}
+
+.destinations-list {
+  margin-top: 12px;
+}
+
+.destinations-dialog .destinations-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 8px 0;
+  border-bottom: 1px dashed var(--line);
+  font-size: 14px;
+}
+
+.destinations-dialog .destinations-list li:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.destinations-dialog .destinations-list li::before {
+  content: none;
+}
+
+.destinations-dialog .organize-badge[data-status="manual"] {
+  background: #f4efdf;
+  color: #6a461b;
+}
+
+.destinations-dialog .collection-kind {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.destinations-dialog .collection-kind[data-kind="manual"] {
+  background: #e4ece4;
+  color: var(--pine);
+}
+
+.destinations-dialog .collection-kind[data-kind="smart"] {
+  background: #f4efdf;
+  color: #7c421e;
+}
+
+.destinations-dialog .history-actions {
+  margin-top: 18px;
+}
+
+@media (max-width: 640px) {
+  .destinations-dialog {
+    padding-bottom: 0;
+  }
+  .dest-mode-grid,
+  .dest-defaults-grid,
+  .dest-shelf-controls,
+  .dest-assignment-controls {
+    grid-template-columns: 1fr;
+  }
+  .destinations-dialog .editor-row .shelf {
+    height: clamp(56px, 16vw, 76px);
+  }
+  .destinations-dialog .editor-row .spine bdi {
+    font-size: 8.5px;
+  }
+  .destinations-dialog .collection-kind {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.destinations-dialog .collection-kind[data-kind="manual"] {
+  background: #e4ece4;
+  color: var(--pine);
+}
+
+.destinations-dialog .collection-kind[data-kind="smart"] {
+  background: #f4efdf;
+  color: #7c421e;
+}
+
+.destinations-dialog .history-actions {
+    position: sticky;
+    bottom: 0;
+    background: #fffef9;
+    margin: 16px calc(-1 * clamp(18px, 4vw, 32px)) 0;
+    padding: 12px clamp(18px, 4vw, 32px) clamp(16px, 4vw, 22px);
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -4px 12px #233d3512;
+    z-index: 3;
+  }
+}

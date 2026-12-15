@@ -587,3 +587,23 @@
   .group-editor { display: block; }
   .group-editor .placement { margin-top: 12px; }
 }
+
+.arrivals-bar {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #f4efdf;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+.arrivals-bar p {
+  font-size: 14px;
+  color: #233d35;
+}
+.arrivals-bar button {
+  flex-shrink: 0;
+}

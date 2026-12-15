@@ -303,6 +303,14 @@ export function OrganizeDialog({
           {preview.counts.skippedUnknownSeries === 1 ? 'title' : 'titles'} without a series remain included after grouped series.
         </p>
       )}
+      {!!preview.unresolvedConflicts?.length && (
+        <p className="organize-note">
+          <AlertTriangle size={16} aria-hidden />
+          {preview.unresolvedConflicts.length}{' '}
+          {preview.unresolvedConflicts.length === 1 ? 'book has' : 'books have'} competing collection destinations at equal priority. Resolve{' '}
+          {preview.unresolvedConflicts.length === 1 ? 'it' : 'them'} in Destinations &amp; arrivals to lock in preferred shelves.
+        </p>
+      )}
 
       <section className="organize-section" aria-label="Proposed shelf preview">
         <div className="organize-section-head">
