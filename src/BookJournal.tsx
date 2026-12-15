@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, LockKeyhole } from 'lucide-react'
 import type { Volume } from './inspection'
 import { attachments, type JournalEntry } from './journal'
 import { dateLabel, editionLabel, historyOf, overallRating } from './reading'
+import { PhotoPrint } from './MemoryPhoto'
 import { JournalText } from './JournalText'
 import './book-journal.css'
 
@@ -50,6 +51,7 @@ export function BookJournal({ volume, location }: { volume: Volume; location: st
         {pages.length === 1 && <h3>{section}</h3>}
         {entry ? <>
           <JournalText note={entry} label={section} openBook />
+          {entry.photo?.inserted && <PhotoPrint photo={entry.photo} inBook />}
           <p>Event · {dateLabel(entry.eventDate)}</p>
           <p>Written · <time dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleDateString()}</time></p>
           {entry.modifiedAt !== entry.createdAt && <p>Edited · <time dateTime={entry.modifiedAt}>

@@ -112,7 +112,7 @@ export function CatalogFiles({ empty, onSaved }: {
       </button>
       <h2 id="backup-title">Export &amp; restore</h2>
       <div>
-        <p>Download your saved books, reading progress, journal entries, revisions, recoverable trash and positions as a JSON file. Keep this unencrypted file private.</p>
+        <p>Download your saved books, reading progress, journal entries, original photos, revisions, recoverable trash and positions as a JSON file. Keep this unencrypted file private.</p>
         <ExportButton />
       </div>
       <div>

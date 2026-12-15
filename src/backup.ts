@@ -1,3 +1,4 @@
+import { packPhoto, unpackPhoto } from './photo'
 import { expireTrash, validateJournal, type JournalEntry } from './journal'
 import { historyOf, validateAttempts, validateHistory, validateImportRecord, listState } from './reading'
 import type { GuestLibrary } from './catalog'
@@ -20,13 +21,21 @@ export async function encodeCatalog(library: GuestLibrary) {
   // Older readers ignore unknown top-level fields, so require a newer
   // reader for reading lists, display choices, private notes, series and quotations.
   const books = [...library.books, ...(library.unfinished ?? [])]
-  const version = books.some(book => book.journal?.some(needsHistory)) ? 8
+  const photos = new Map<JournalEntry, Awaited<ReturnType<typeof packPhoto>>>()
+  for (const book of books) {
+    for (const entry of book.journal ?? []) {
+      if (entry.photo) photos.set(entry, await packPhoto(entry.photo))
+    }
+  }
+  const version = photos.size ? 9 : books.some(book => book.journal?.some(needsHistory)) ? 8
     : library.books.some(book => book.journal?.some(entry => entry.passage !== undefined)) ? 7
     : library.books.some(book => book.series !== undefined) ? 6
     : books.some(book => book.journal !== undefined) ? 5
     : library.books.some(book => book.display?.omnibus !== undefined) ? 4
     : library.books.some(book => book.display !== undefined) ? 3 : library.unfinished ? 2 : 1
-  return JSON.stringify({ format, version, library, sha256: await checksum(library) }, null, 2)
+  const portable = photos.size ? JSON.parse(JSON.stringify(library, (_, value) =>
+    photos.has(value) ? { ...value, photo: photos.get(value) } : value)) : library
+  return JSON.stringify({ format, version, library: portable, sha256: await checksum(portable) }, null, 2)
 }
 
 export async function verifyCatalog(file: string): Promise<GuestLibrary> {
@@ -34,7 +43,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ([3, 4, 5, 6, 7, 8].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ([3, 4, 5, 6, 7, 8, 9].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       data.sha256 !== await checksum(library)) {
@@ -81,6 +90,12 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
       validateAttempts(book.attempts, false, [])
     }
     if (book.journal !== undefined && data.version < 5) throw new Error('Unsupported journal.')
+    for (const entry of book.journal ?? []) {
+      if (entry.photo !== undefined) {
+        if (data.version < 9) throw new Error('Unsupported journal photo.')
+        entry.photo = await unpackPhoto(entry.photo)
+      }
+    }
     validateJournal(book)
     if (data.version < 7 && book.journal?.some(entry => entry.passage !== undefined)) {
       throw new Error('Unsupported quotation.')

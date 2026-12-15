@@ -101,3 +101,56 @@
   .journal .writing textarea { height: 108px; }
   .journal .writing .history-actions { margin-top: 0; }
 }
+.journal .photo-entry, .journal .photo-fields { grid-column: 1 / -1; min-width: 0; }
+.journal .photo-entry .note-text { margin-block: 4px; }
+.journal .photo-entry .attachment { color: #844022; font-weight: 600; }
+.journal .photo-fields #photo-help { font-size: 14px; }
+.photo-fields input[type=file] { display: block; width: 100%; font-weight: 400; margin-block: 6px; }
+.photo-fields input::file-selector-button {
+  padding: 10px 14px;
+  min-height: 44px;
+  margin-right: 10px;
+  font: inherit;
+  font-weight: 600;
+  background: #e4ece4;
+  color: var(--pine);
+  border: 1px solid #719082;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.photo-fields img, .memory-photo img {
+  display: block;
+  max-width: 100%;
+  max-height: min(28dvh, 230px);
+  margin: 12px auto 0;
+  border-radius: 3px;
+}
+.memory-photo { margin: 12px 0; text-align: center; }
+.memory-photo figcaption { margin-top: 7px; font: italic 16px/1.5 var(--serif); overflow-wrap: anywhere; }
+.memory-photo a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: var(--pine); text-underline-offset: 3px; }
+.leaf .memory-photo {
+  width: fit-content;
+  max-width: 96%;
+  margin: 14px auto;
+  padding: 8px 8px 12px;
+  background: #fffdf6;
+  box-shadow: 0 2px 5px #44281840, 0 0 0 1px #b18f6244;
+  transform: rotate(-1deg);
+}
+.leaf .memory-photo img { margin-top: 0; max-height: min(22dvh, 155px); border-radius: 0; }
+
+@media (min-width: 650px) and (max-height: 520px) {
+  .journal .photo-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 18px;
+  }
+  .photo-fields > div { grid-row: 1 / 3; min-width: 0; }
+  .photo-fields img { max-height: 72px; margin-block: 2px; }
+  .photo-fields > label { grid-area: 2 / 2; }
+}
+@media (max-height: 660px) {
+  .leaf .memory-photo { display: flex; align-items: center; gap: 10px; margin-block: 8px; padding: 6px; }
+  .leaf .memory-photo img { max-width: 46%; max-height: 74px; }
+  .leaf .memory-photo figcaption { font-size: 14px; margin: 0; }
+}

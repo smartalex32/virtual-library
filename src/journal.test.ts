@@ -239,3 +239,37 @@ test('damaged versions and trash are refused and v9 clients cannot expose delete
   }
   expect((await openLibrary()).books).toHaveLength(0)
 })
+
+test('an original stays with the memory through text recovery, insert removal, trash and portable restore', async () => {
+  const book = await addCompletedBook(work)
+  const target = `read:${historyOf(book).reads[0].id}` as const
+  const initial = await saveNote(book.id, null, { ...note, target })
+  const entry = initial.books[0].journal![0]
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const attach = new Blob([png], { type: 'image/png' })
+  const caption = 'At the station'
+  const change = async (library: typeof initial, action: Parameters<typeof changeJournalEntry>[2]) =>
+    changeJournalEntry(book.id, library.books[0].journal![0], action)
+  await expect(change(initial, { attach: new Blob(['<svg/>'], { type: 'image/png' }), caption })).rejects.toThrow(/JPEG/)
+  await expect(change(initial, { attach, caption: ' ' })).rejects.toThrow(/caption/)
+  expect(await openLibrary()).toEqual(initial)
+  const saved = await change(initial, { attach, caption })
+  await expect(saveNote(book.id, entry, note)).rejects.toThrow(/changed/)
+  await expect(change(saved, { attach, caption })).rejects.toThrow(/already/)
+  const edited = await saveNote(book.id, saved.books[0].journal![0], { ...note, text: 'Another draft' })
+  const removed = await change(edited, { insert: false })
+  await expect(change(edited, { restore: 0 })).rejects.toThrow(/changed/)
+  const restored = await change(removed, { restore: 0 })
+  const trash = await change(restored, 'trash')
+  await expect(change(trash, { insert: true })).rejects.toThrow(/Recover/)
+  const file = await exportCatalog()
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  await expect(restoreCatalog(JSON.stringify({ ...JSON.parse(file), version: 8 }))).rejects.toThrow()
+  await expect(restoreCatalog(file.replace(png.toString('base64'), 'AA=='))).rejects.toThrow()
+  const recovered = await change(await restoreCatalog(file), 'recover')
+  const memory = recovered.books[0].journal![0]
+  expect(memory).toMatchObject({ ...note, target, photo: { inserted: false, caption } })
+  expect(Buffer.from(await memory.photo!.original.arrayBuffer())).toEqual(png)
+  await change(recovered, { insert: true })
+  expect((await openLibrary()).books[0].journal![0].photo?.inserted).toBe(true)
+})
