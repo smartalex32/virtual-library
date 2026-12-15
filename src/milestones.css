@@ -1,0 +1,37 @@
+.milestones { border-bottom: 1px solid var(--line); }
+button.milestone-toggle {
+  min-height: 48px;
+  padding: 6px 2px;
+  gap: 8px;
+  color: var(--pine);
+  background: transparent;
+}
+button.milestone-toggle:hover { background: #e4ece4; }
+.milestone-toggle span { margin-left: auto; font-size: 14px; font-weight: 500; }
+.milestone-toggle[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.milestone-welcome { padding: 12px 16px; margin-bottom: 12px; border-radius: 8px; background: #f4ebd5; }
+.milestone-welcome strong { font: 600 18px var(--serif); color: #744020; }
+.milestone-welcome p { margin-top: 4px; color: #504533; }
+.milestones p { font-size: 15px; }
+.book-emblem {
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  vertical-align: middle;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--pine);
+  color: #ffe1a1;
+  border: 3px double #f5dda0;
+}
+h2 .book-emblem { margin-right: 10px; vertical-align: -8px; }
+.emblems > p { padding: 2px 0 12px; }
+.emblem-row { display: flex; gap: 12px; align-items: center; border-top: 1px solid var(--line); padding: 12px 0; }
+.emblem-row p { font-size: 14px; }
+.emblem-row button.secondary { flex-shrink: 0; margin-left: auto; }
+.emblem-row button.secondary.selected { background: var(--pine); color: white; }
+@media (max-width: 390px) {
+  .emblem-row { gap: 8px; }
+  .emblem-row button.secondary { padding-inline: 10px; }
+}
