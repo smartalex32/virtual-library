@@ -146,7 +146,7 @@
 .volume-settings strong, .omnibus .credit { color: var(--pine); }
 .omnibus .volume-details { display: grid; grid-template-columns: 3fr 2fr; gap: 12px; margin-bottom: 20px; }
 .omnibus .volume-details label, .omnibus .part label, .omnibus .part input, .omnibus .part button { margin: 0; }
-.omnibus input[type=number] {
+.omnibus input[type=number], .history .portions input[type=number] {
   width: 100%;
   min-height: 48px;
   margin-top: 5px;
@@ -193,3 +193,15 @@
 .history .protect-score input { flex-shrink: 0; }
 .history .protect-score + label + p { margin: 6px 0 0; }
 .history .source-details .stars { display: inline-block; white-space: normal; max-width: 100%; }
+
+.history .portions label + label {
+  display: flex;
+  gap: 8px;
+  min-height: 44px;
+  align-items: center;
+  margin-top: 0;
+  cursor: pointer;
+  font-weight: 500;
+}
+.history .portions { margin-bottom: 8px; }
+.history fieldset:has(.portions) { margin-top: 18px; }

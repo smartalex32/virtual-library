@@ -38,7 +38,7 @@ export type UnfinishedBook = Work & { completed: false; attempts: Attempt[]; rea
 export type CatalogBook = CompletedBook | UnfinishedBook
 
 // Keep the original stores and insertion keys. Older clients cannot safely
-// protect notes or series membership on undo, distinguish live entries from trash or open a journal without a reading attempt.
+// protect all reader edits, including pages and audio minutes, on import undo.
 const storeName = 'completed-books'
 const placementStore = 'nook-placements'
 const stageStore = 'csv-stage'
@@ -47,7 +47,7 @@ const preferences = 'journal-preferences'
 
 function openCatalog(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('virtual-library-guest', 13)
+    const request = indexedDB.open('virtual-library-guest', 14)
     request.onupgradeneeded = event => {
       if (!request.result.objectStoreNames.contains(preferences)) request.result.createObjectStore(preferences)
       if (event.oldVersion < 1) {
@@ -689,7 +689,7 @@ export function saveOverallRating(previous: CompletedBook, rating: number | null
   })
 }
 
-type ReadDetails = Pick<Read, 'started' | 'finished' | 'editionIds' | 'rating'>
+type ReadDetails = Pick<Read, 'started' | 'finished' | 'editionIds' | 'rating' | 'pages' | 'audioMinutes'>
 
 export function saveRead(bookId: string, previous: Read | null, details: ReadDetails, additions: Edition[],
   policy?: { override: boolean; preferred?: string }): Promise<GuestLibrary> {
@@ -697,11 +697,15 @@ export function saveRead(bookId: string, previous: Read | null, details: ReadDet
     if (!book.completed) throw new ReadingError('Confirm your first completion before editing reads.')
     const history = historyOf(book)
     const { started, finished, editionIds, rating } = details
-    const changes = { started, finished, editionIds, ...(rating !== undefined && { rating }) }
+    const changes = { started, finished, editionIds, ...(rating !== undefined && { rating }),
+      ...('pages' in details && { pages: details.pages }),
+      ...('audioMinutes' in details && { audioMinutes: details.audioMinutes }) }
     if (previous) {
       const saved = history.reads.find(read => read.id === previous.id)
       if (!saved || saved.started !== previous.started || saved.finished !== previous.finished ||
           saved.rating !== previous.rating ||
+          JSON.stringify(saved.pages) !== JSON.stringify(previous.pages) ||
+          JSON.stringify(saved.audioMinutes) !== JSON.stringify(previous.audioMinutes) ||
           (policy && JSON.stringify(ratingState(saved)) !== JSON.stringify(ratingState(previous))) ||
           saved.editionIds.length !== previous.editionIds.length ||
           saved.editionIds.some((id, i) => id !== previous.editionIds[i])) {

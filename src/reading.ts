@@ -39,12 +39,16 @@ export function evidence(read: Read) {
   return [...(read.csv ? [read.csv] : []), ...(read.links ?? [])]
 }
 
+export type Contribution = { amount: number; estimated: boolean }
+
 // Keep the reader's precision in the value. A tilde denotes an approximate year.
 export type Read = {
   id: string
   editionIds: string[]
   started: string | null
   finished: string | null
+  pages?: Contribution
+  audioMinutes?: Contribution
   rating?: number | null
   ratingOverride?: boolean
   preferredSource?: string
@@ -193,6 +197,12 @@ function validateReads(records: Read[], ids: Set<string>) {
       throw new ReadingError('Invalid reading experience.')
     }
     reads.add(read.id)
+    for (const portion of [read.pages, read.audioMinutes]) {
+      if (portion !== undefined && (!portion || !Number.isSafeInteger(portion.amount) ||
+          portion.amount < 1 || typeof portion.estimated !== 'boolean')) {
+        throw new ReadingError('Enter positive whole pages or minutes, or leave the amount blank.')
+      }
+    }
     if (read.rating != null) checkRating(read.rating)
     if (read.originalRatings !== undefined && (!Array.isArray(read.originalRatings) ||
         read.originalRatings.some(item => !item || [item.source, item.value, item.scale].some(

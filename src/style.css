@@ -223,7 +223,8 @@ button.secondary:hover { background: #e4ece4; }
 .layout button.plan { width: 100%; margin-top: 10px; }
 .reading-state { display: block; margin-top: 5px; font-size: 14px; color: #844022; }
 
-.display-counts { margin-top: 14px; font-size: 14px; }
+.catalog-totals { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; }
+.display-counts { font-size: 14px; }
 .layout .extra-copy {
   display: flex;
   flex-wrap: wrap;

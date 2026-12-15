@@ -1,0 +1,51 @@
+.history.audit { width: min(640px, 95vw); font-variant-numeric: tabular-nums; }
+.audit-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 0 32px 12px 0; }
+.audit-heading h2 { padding: 0; }
+.audit-heading select { width: auto; min-height: 44px; margin: 0; }
+.measures, .coverage { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 16px 0; gap: 8px; }
+.measures button {
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 4px;
+  background: #e4ece4;
+  color: var(--pine);
+  font-size: 15px;
+}
+.measures button:hover { box-shadow: inset 0 0 0 1px var(--pine); }
+.measures button[aria-pressed=true] { color: white; background: var(--pine); }
+.measures strong { font: 600 26px var(--serif); max-width: 100%; }
+.coverage { grid-template-columns: 1fr 1fr; background: #f4efdf; border-radius: 8px; padding: 14px; }
+.coverage strong { display: block; color: var(--pine); }
+.audit h3 { margin: 20px 0 4px; }
+.audit table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 12px; font-size: 15px; }
+.audit :is(th, td) { text-align: left; vertical-align: top; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.audit th:first-child { width: 45%; padding-right: 12px; }
+.audit tbody th { font-weight: 400; color: var(--muted); }
+.audit th button {
+  display: block;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  color: var(--pine);
+  background: transparent;
+  min-height: 44px;
+  padding: 0;
+  margin: -10px 0 -4px;
+}
+.audit th button:hover { color: #844022; }
+.audit table span { display: block; }
+.audit .no-reads { margin-top: 20px; }
+@media (max-width: 520px) {
+  .history.audit { padding: 18px 14px; }
+  .audit-heading { margin-right: 0; }
+  .audit-heading h2 { padding-right: 32px; }
+  .audit-heading select { width: 100%; }
+  .coverage { grid-template-columns: 1fr; padding: 12px; }
+  .measures { gap: 4px; }
+  .measures button { font-size: 14px; padding-inline: 2px; }
+}
+@media (max-width: 365px) {
+  .measures { grid-template-columns: 1fr; }
+  .measures button { flex-direction: row-reverse; justify-content: space-between; padding: 4px 14px; }
+  .measures strong { font-size: 22px; }
+}
