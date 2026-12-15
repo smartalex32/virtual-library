@@ -43,14 +43,18 @@
   .coverage { grid-template-columns: 1fr; padding: 12px; }
   .measures { gap: 4px; }
   .measures button { font-size: 14px; padding-inline: 2px; }
+  .audit-views { gap: 0 12px; }
+  .audit-views button { font-size: 14px; }
 }
 @media (max-width: 365px) {
   .measures { grid-template-columns: 1fr; }
   .measures button { flex-direction: row-reverse; justify-content: space-between; padding: 4px 14px; }
   .measures strong { font-size: 22px; }
+  .audit-views { gap: 0 7px; }
+  .audit-views button { font-size: 13px; }
 }
 
-.audit-views { display: flex; gap: 16px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.audit-views { display: flex; flex-wrap: wrap; gap: 0 16px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
 .audit-views button {
   width: auto;
   min-height: 44px;

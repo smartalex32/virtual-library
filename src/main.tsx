@@ -155,7 +155,7 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
               {counts.placed} placed + {counts.waiting} waiting · <strong>{counts.intended} intended</strong>
               <br />{counts.archived} archived · {counts.completions} {counts.completions === 1 ? 'completion' : 'completions'}
             </p>
-            <ReadingTotals books={books} onSaved={onSaved} />
+            <ReadingTotals library={library} onSaved={onSaved} />
           </div>
           <div className="catalog-search">
             <Search size={19} aria-hidden />
