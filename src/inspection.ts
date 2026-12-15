@@ -1,4 +1,5 @@
 import type { CompletedBook, GuestLibrary } from './catalog'
+import { collectionMembers, collectionsForWork } from './collections'
 import { volumes } from './display'
 import { isShelved, shelfRow, type DisplayPlacement } from './nook'
 import { editionLabel, historyOf, type Edition } from './reading'
@@ -48,6 +49,13 @@ export function relatedVolumes(library: GuestLibrary, index: Map<string, Volume>
       .map(other => ({ label: other.title, volume: index.get(other.id)! }))
       .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
     if (options.length) groups.push({ label: 'Series · ' + series, options })
+  }
+  for (const collection of collectionsForWork(library, work.id)) {
+    const options = collectionMembers(collection, library)
+      .filter((other): other is CompletedBook => other.completed && other.id !== work.id && index.has(other.id))
+      .map(other => ({ label: other.title, volume: index.get(other.id)! }))
+      .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
+    if (options.length) groups.push({ label: 'Collection · ' + collection.name, options })
   }
   const bindings = volumes(work)
   const parts = bindings.filter(v => !v.extra && (current.unbound || v.book.id !== book.id))

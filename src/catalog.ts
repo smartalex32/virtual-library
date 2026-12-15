@@ -13,11 +13,17 @@ import { recognize, validMilestones, type Milestones, type Threshold } from './m
 import { encodeCatalog, verifyCatalog } from './backup'
 import { completedEditions, intendedVolumes, validateDisplay, volumes, type Display } from './display'
 import {
+  allWorks, normalizeCollections, normalizeCriteria, sameCollections, validateCollections,
+  type CollectionCriteria, type ManualCollection, type ReaderCollection, type SmartCollection,
+} from './collections'
+import {
   emptyProtection, filterProtection, isShelved, isShelfLocked, normalizeGroups, normalizeProtection, occupiedHeight,
   PlacementConflict, planPlacement, planReservedGap, planShelfGroup, previewCompact, previewDesk,
   previewGroupMove, previewMove, sameGroups, sameProtection, settleShelfRemoval, shelfRow, shelves, splitSavedGroups, validateArrangement,
   type Destination, type DisplayPlacement, type GroupDestination, type Placement, type Position, type ShelfGroup, type ShelfProtection,
 } from './nook'
+
+export type { CollectionCriteria, ManualCollection, ReaderCollection, SmartCollection }
 
 type Work = {
   id: string
@@ -49,14 +55,16 @@ const historyStore = 'import-history'
 const preferences = 'journal-preferences'
 const awards = 'milestones'
 const protectionStore = 'shelf-protection'
+const collectionsStore = 'collections'
 
 function openCatalog(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('virtual-library-guest', 17)
+    const request = indexedDB.open('virtual-library-guest', 18)
     request.onupgradeneeded = event => {
       if (!request.result.objectStoreNames.contains(awards)) request.result.createObjectStore(awards)
       if (!request.result.objectStoreNames.contains(preferences)) request.result.createObjectStore(preferences)
       if (!request.result.objectStoreNames.contains(protectionStore)) request.result.createObjectStore(protectionStore)
+      if (!request.result.objectStoreNames.contains(collectionsStore)) request.result.createObjectStore(collectionsStore)
       if (event.oldVersion < 1) {
         // The generated key records insertion order independently of reading dates.
         request.result.createObjectStore(storeName, { autoIncrement: true })
@@ -89,7 +97,7 @@ async function transact<T>(
 ): Promise<T> {
   const database = await openCatalog()
   try {
-    const tx = database.transaction([storeName, placementStore, stageStore, historyStore, preferences, awards, protectionStore], mode)
+    const tx = database.transaction([storeName, placementStore, stageStore, historyStore, preferences, awards, protectionStore, collectionsStore], mode)
     const committed = new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve()
       tx.onabort = () => reject(tx.error ?? new Error('Library transaction aborted.'))
@@ -121,6 +129,7 @@ export type GuestLibrary = {
   placements: DisplayPlacement[]
   protection?: ShelfProtection
   groups?: ShelfGroup[]
+  collections?: ReaderCollection[]
 }
 
 async function award(books: IDBObjectStore, library: GuestLibrary) {
@@ -142,6 +151,11 @@ async function partition(books: IDBObjectStore, catalog: CatalogBook[], placemen
   if (protection) library.protection = protection
   const groups = normalizeGroups(await result(rules.get('groups')), placements)
   if (groups) library.groups = groups
+  const collections = normalizeCollections(
+    await result(books.transaction.objectStore(collectionsStore).get('list')),
+    new Set(catalog.map(book => book.id)),
+  )
+  if (collections) library.collections = collections
   for (const book of catalog.reverse()) {
     if (book.completed) library.books.push(book)
     else (library.unfinished ??= []).push(book)
@@ -285,6 +299,17 @@ export async function previewImportUndo(batchId: string) {
           const index = key.get(id)!
           if (book) await result(books.put(book, index))
           else await result(books.delete(index))
+        }
+        if ([...changes.values()].some(book => !book)) {
+          const validIds = new Set(
+            catalog.filter(book => !changes.has(book.id) || changes.get(book.id)).map(book => book.id),
+          )
+          const colStore = books.transaction.objectStore(collectionsStore)
+          const savedCollections: ReaderCollection[] | undefined = await result(colStore.get('list'))
+          const nextCollections = normalizeCollections(savedCollections, validIds)
+          if (!sameCollections(savedCollections, nextCollections)) {
+            await saveCollections(colStore, nextCollections)
+          }
         }
         receipt.undo = { revision: (receipt.undo?.revision ?? 0) + 1, remaining: items.length - changes.size }
         await result(history.put(receipt))
@@ -844,7 +869,9 @@ export async function restoreCatalog(file: string) {
   return transact('readwrite', async (books, placements) => {
     // Check under the write lock, even if the preview saw an empty browser.
     const rules = books.transaction.objectStore(protectionStore)
-    if (await result(books.count()) || await result(placements.count()) || await result(rules.count())) {
+    const colStore = books.transaction.objectStore(collectionsStore)
+    if (await result(books.count()) || await result(placements.count()) ||
+        await result(rules.count()) || await result(colStore.count())) {
       throw new CatalogOccupied('Restore in an empty guest library to protect your current books.')
     }
     // Undoing every imported book can leave decorations in an otherwise empty catalog.
@@ -864,6 +891,9 @@ export async function restoreCatalog(file: string) {
     if (normalizedProtection) await result(rules.put(normalizedProtection, 'rules'))
     const normalizedGroups = normalizeGroups(library.groups, library.placements)
     if (normalizedGroups) await result(rules.put(normalizedGroups, 'groups'))
+    const validWorkIds = new Set([...library.books, ...(library.unfinished ?? [])].map(book => book.id))
+    const normalizedCollections = normalizeCollections(library.collections, validWorkIds)
+    if (normalizedCollections) await result(colStore.put(normalizedCollections, 'list'))
     for (const book of library.books.reverse()) await result(books.add(book))
     for (const book of library.unfinished?.reverse() ?? []) await result(books.add(book))
     for (const copy of library.placements) await result(placements.add(copy))
@@ -897,6 +927,134 @@ async function saveProtectionRules(store: IDBObjectStore, protection: ShelfProte
 async function saveShelfGroups(store: IDBObjectStore, groups: ShelfGroup[] | undefined) {
   if (groups?.length) await result(store.put(groups, 'groups'))
   else await result(store.delete('groups'))
+}
+
+async function saveCollections(store: IDBObjectStore, collections: ReaderCollection[] | undefined) {
+  if (collections?.length) await result(store.put(collections, 'list'))
+  else await result(store.delete('list'))
+}
+
+function mutateCollections(
+  update: (current: ReaderCollection[], library: GuestLibrary, validWorkIds: Set<string>) => ReaderCollection[] | undefined,
+) {
+  return transact('readwrite', async (books, placements) => {
+    const library = await snapshot(books, placements)
+    const validWorkIds = new Set(allWorks(library).map(book => book.id))
+    const next = update(structuredClone(library.collections ?? []), library, validWorkIds)
+    validateCollections(next, validWorkIds)
+    await saveCollections(books.transaction.objectStore(collectionsStore), next)
+    return snapshot(books, placements)
+  })
+}
+
+export function createManualCollection(name: string, workIds: string[] = []): Promise<GuestLibrary> {
+  const trimmed = name.trim()
+  if (!trimmed) return Promise.reject(new ReadingError('Enter a collection name.'))
+  return mutateCollections((current, _, validWorkIds) => {
+    const uniqueIds = [...new Set(workIds)]
+    if (uniqueIds.some(id => !validWorkIds.has(id))) {
+      throw new ReadingError('Choose books from your library.')
+    }
+    current.push({ id: crypto.randomUUID(), kind: 'manual', name: trimmed, workIds: uniqueIds })
+    return current
+  })
+}
+
+export function createSmartCollection(name: string, criteria: CollectionCriteria): Promise<GuestLibrary> {
+  const trimmed = name.trim()
+  if (!trimmed) return Promise.reject(new ReadingError('Enter a collection name.'))
+  let normalized: CollectionCriteria
+  try {
+    normalized = normalizeCriteria(criteria)
+  } catch (error) {
+    return Promise.reject(error)
+  }
+  return mutateCollections(current => {
+    current.push({ id: crypto.randomUUID(), kind: 'smart', name: trimmed, criteria: normalized })
+    return current
+  })
+}
+
+export function updateCollection(
+  collectionId: string,
+  update: { name: string; criteria?: CollectionCriteria },
+): Promise<GuestLibrary> {
+  const trimmed = update.name.trim()
+  if (!trimmed) return Promise.reject(new ReadingError('Enter a collection name.'))
+  return mutateCollections(current => {
+    const index = current.findIndex(c => c.id === collectionId)
+    if (index < 0) throw new ReadingError('This collection is unavailable. Reload your library.')
+    const existing = current[index]
+    if (existing.kind === 'manual') {
+      if (update.criteria !== undefined) {
+        throw new ReadingError('Manual collections do not use filter rules.')
+      }
+      current[index] = { ...existing, name: trimmed }
+    } else {
+      const criteria = update.criteria !== undefined ? normalizeCriteria(update.criteria) : existing.criteria
+      current[index] = { ...existing, name: trimmed, criteria }
+    }
+    return current
+  })
+}
+
+export function deleteCollection(collectionId: string): Promise<GuestLibrary> {
+  return mutateCollections(current => {
+    if (!current.some(c => c.id === collectionId)) {
+      throw new ReadingError('This collection is unavailable. Reload your library.')
+    }
+    const remaining = current.filter(c => c.id !== collectionId)
+    return remaining.length ? remaining : undefined
+  })
+}
+
+export function addWorkToCollection(collectionId: string, workId: string): Promise<GuestLibrary> {
+  return mutateCollections((current, _, validWorkIds) => {
+    if (!validWorkIds.has(workId)) throw new ReadingError('This book is unavailable. Reload your library.')
+    const collection = current.find(c => c.id === collectionId)
+    if (!collection) throw new ReadingError('This collection is unavailable. Reload your library.')
+    if (collection.kind === 'manual') {
+      if (!collection.workIds.includes(workId)) collection.workIds.push(workId)
+    } else if (collection.excludedWorkIds?.includes(workId)) {
+      const next = collection.excludedWorkIds.filter(id => id !== workId)
+      if (next.length) collection.excludedWorkIds = next
+      else delete collection.excludedWorkIds
+    } else {
+      throw new ReadingError('Saved filters add matching titles automatically. Edit the filter rules or the book’s details instead.')
+    }
+    return current
+  })
+}
+
+export function removeWorkFromCollection(collectionId: string, workId: string): Promise<GuestLibrary> {
+  return mutateCollections((current, _, validWorkIds) => {
+    if (!validWorkIds.has(workId)) throw new ReadingError('This book is unavailable. Reload your library.')
+    const collection = current.find(c => c.id === collectionId)
+    if (!collection) throw new ReadingError('This collection is unavailable. Reload your library.')
+    if (collection.kind === 'manual') {
+      collection.workIds = collection.workIds.filter(id => id !== workId)
+    } else {
+      const excluded = collection.excludedWorkIds ?? []
+      if (!excluded.includes(workId)) collection.excludedWorkIds = [...excluded, workId]
+    }
+    return current
+  })
+}
+
+export function restoreWorkToSmartCollection(collectionId: string, workId: string): Promise<GuestLibrary> {
+  return mutateCollections((current, _, validWorkIds) => {
+    if (!validWorkIds.has(workId)) throw new ReadingError('This book is unavailable. Reload your library.')
+    const collection = current.find(c => c.id === collectionId)
+    if (!collection || collection.kind !== 'smart') {
+      throw new ReadingError('This saved filter is unavailable. Reload your library.')
+    }
+    if (collection.excludedWorkIds) {
+      const next = collection.excludedWorkIds.filter(id => id !== workId)
+      if (next.length) collection.excludedWorkIds = next
+      else delete collection.excludedWorkIds
+    }
+    return current
+  })
 }
 
 export function saveShelfGroup(bookIds: string[], name?: string) {

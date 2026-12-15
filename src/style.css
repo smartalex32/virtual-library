@@ -235,3 +235,29 @@ button.secondary:hover { background: #e4ece4; }
   padding-top: 14px;
 }
 .extra-copy p { margin: 0; }
+.book-collections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.collection-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  max-width: 100%;
+}
+.collection-badge[data-kind="manual"] {
+  background: #e4ece4;
+  color: var(--pine);
+  border: 1px solid #c3d5c5;
+}
+.collection-badge[data-kind="smart"] {
+  background: #f4efdf;
+  color: #7c421e;
+  border: 1px solid #dfd3b5;
+}
