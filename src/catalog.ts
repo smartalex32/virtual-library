@@ -23,6 +23,8 @@ type Work = {
   attempts?: Attempt[]
   listSource?: ImportRecord
   journal?: JournalEntry[]
+  // Labels for journal targets only. They carry no completion or source evidence.
+  journalReads?: { id: string; label: string }[]
   favorite?: boolean
   excludeAnniversaries?: boolean
   completionDate: null
@@ -32,11 +34,11 @@ type Work = {
 }
 
 export type CompletedBook = Work & { completed: true; readingHistory?: ReadingHistory; display?: Display; series?: string }
-export type UnfinishedBook = Work & { completed: false; attempts: Attempt[]; readingHistory?: never }
+export type UnfinishedBook = Work & { completed: false; attempts: Attempt[]; readingHistory?: never; journalEditions?: Edition[] }
 export type CatalogBook = CompletedBook | UnfinishedBook
 
 // Keep the original stores and insertion keys. Older clients cannot safely
-// protect notes or series membership on undo, distinguish live entries from trash or respect anniversary exclusions.
+// protect notes or series membership on undo, distinguish live entries from trash or open a journal without a reading attempt.
 const storeName = 'completed-books'
 const placementStore = 'nook-placements'
 const stageStore = 'csv-stage'
@@ -45,7 +47,7 @@ const preferences = 'journal-preferences'
 
 function openCatalog(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('virtual-library-guest', 12)
+    const request = indexedDB.open('virtual-library-guest', 13)
     request.onupgradeneeded = event => {
       if (!request.result.objectStoreNames.contains(preferences)) request.result.createObjectStore(preferences)
       if (event.oldVersion < 1) {
@@ -401,19 +403,11 @@ async function commitCsv(books: IDBObjectStore, placements: IDBObjectStore, hist
   }
   const existing = new Map(library.books.map(book => [book.id, book]))
   const changed = new Set<CompletedBook>()
+  let promoted = false
   const additions = new Map<number, CompletedBook>()
-  const newReadIds = new Map<number, string>()
+  const selectedReads = new Map<number, { book: CompletedBook; readId: string }>()
   for (const row of current) {
     const { selectionId, status, choices: options, defaultChoice, reason, imported, update, ...record } = row
-    if (status === 'list') {
-      const book = plannedBook(record)
-      book.attempts[0].state = listState(record)!
-      book.listSource = { ...record, batchId }
-      await result(books.add(book))
-      library.unfinished ??= []
-      library.unfinished.unshift(book)
-      continue
-    }
     if (update) {
       const book = existing.get(update.workId)!
       const read = historyOf(book).reads.find(read => read.id === update.readId)!
@@ -429,15 +423,38 @@ async function commitCsv(books: IDBObjectStore, placements: IDBObjectStore, hist
     const index = choices[selectionId] ?? defaultChoice
     const choice = index !== undefined && Number.isInteger(index) ? options?.[index] : undefined
     if (status === 'match' && !choice) throw new ReadingError('Choose how to save row ' + row.line + '.')
-    const readId = choice?.linkSelection ? newReadIds.get(choice.linkSelection) : choice?.readId
-    if (choice?.linkSelection && !readId) {
+    const local = choice?.workId && !existing.has(choice.workId)
+      ? library.unfinished?.find(book => book.id === choice.workId && !book.attempts.length) : undefined
+    const state = listState(record)
+    if (state) {
+      const book = local ?? plannedBook(record)
+      if (local) book.attempts.push({ id: crypto.randomUUID(), state, percent: 0 })
+      else book.attempts[0].state = state
+      book.listSource = { ...record, batchId }
+      if (local) await result(books.put(book, key.get(book.id)))
+      else {
+        await result(books.add(book))
+        library.unfinished ??= []
+        library.unfinished.unshift(book)
+      }
+      continue
+    }
+    const linked = choice?.linkSelection ? selectedReads.get(choice.linkSelection) : undefined
+    if (choice?.linkSelection && !linked) {
       throw new ReadingError('Select row ' + choice.afterLine + ' with the matching read before linking row ' + row.line + '.')
     }
     let book: CompletedBook
-    if (choice?.afterLine) {
+    if (linked) {
+      book = linked.book
+    } else if (choice?.afterLine) {
       const earlier = additions.get(choice.afterLine)
       if (!earlier) throw new ReadingError('Select row ' + choice.afterLine + ' before adding its reread.')
       book = earlier
+    } else if (local) {
+      book = firstCompletion(local)
+      existing.set(book.id, book)
+      promoted = true
+      changed.add(book)
     } else if (choice?.workId) {
       book = existing.get(choice.workId)!
       changed.add(book)
@@ -450,12 +467,14 @@ async function commitCsv(books: IDBObjectStore, placements: IDBObjectStore, hist
       additions.set(row.line, book)
     }
     book.readingHistory ??= historyOf(book)
+    const readId = linked?.readId ?? choice?.readId
     importRead(book.readingHistory, { ...record, batchId }, readId)
-    if (!readId) newReadIds.set(selectionId, book.readingHistory.reads.at(-1)!.id)
+    selectedReads.set(selectionId, { book, readId: readId ?? book.readingHistory.reads.at(-1)!.id })
   }
   for (const book of [...changed, ...additions.values()]) {
     validateHistory(book.readingHistory!)
     validateDisplay(book)
+    validateJournal(book)
   }
   for (const book of changed) await result(books.put(book, key.get(book.id)))
   for (const book of additions.values()) {
@@ -469,7 +488,8 @@ async function commitCsv(books: IDBObjectStore, placements: IDBObjectStore, hist
     total: csv.records.length,
   }
   await result(history.add(receipt))
-  return { library, added, updated }
+  // A journal-only work may now belong to the completed books.
+  return { library: promoted ? await snapshot(books, placements) : library, added, updated }
 }
 
 export function separateImport(previous: CompletedBook, action: Separation) {
@@ -516,7 +536,8 @@ function editBook(bookId: string, edit: (
     const book = edit(catalog[index], arrangement, remove)
     if (book.readingHistory) validateHistory(book.readingHistory)
     if (book.completed) validateDisplay(book)
-    validateAttempts(book.attempts ?? [], book.completed, book.completed ? historyOf(book).reads : [])
+    validateAttempts(book.attempts ?? [], book.completed, book.completed ? historyOf(book).reads : [],
+      !book.completed && !!book.journalEditions)
     validateJournal(book)
     catalog[index] = book
     for (const id of remove) await result(placements.delete(id))
@@ -632,6 +653,10 @@ export function changeDisplay(previous: GuestLibrary, workId: string, action: Di
   })
 }
 
+function firstCompletion({ journalEditions = [], ...book }: UnfinishedBook): CompletedBook {
+  return { ...book, completed: true, readingHistory: { editions: journalEditions, reads: [] } }
+}
+
 export function trackReading(previous: CatalogBook, action: ReadingAction) {
   return editBook(previous.id, book => {
     const attempts = book.attempts ?? []
@@ -644,9 +669,10 @@ export function trackReading(previous: CatalogBook, action: ReadingAction) {
     }
     const finished = updateAttempts(attempts, action)
     if (!finished) return { ...book, attempts }
-    const readingHistory = book.completed ? historyOf(book) : { editions: [], reads: [] }
+    const completed = book.completed ? book : firstCompletion(book)
+    const readingHistory = historyOf(completed)
     readingHistory.reads.push({ id: finished.id, editionIds: [], started: null, finished: null })
-    return { ...book, completed: true, readingHistory, attempts }
+    return { ...completed, readingHistory, attempts }
   })
 }
 

@@ -177,7 +177,18 @@ export function reviewCsv({ headers, records }: Csv, mapping: CsvMapping, librar
       }
     }
   }
-  for (const book of library.unfinished ?? []) blocked.set(workKey(book), 'Already on your reading list. Finish it there.')
+  const journals = new Map<string, Choice[]>()
+  for (const book of library.unfinished ?? []) {
+    const id = workKey(book)
+    if (book.attempts.length) blocked.set(id, 'Already on your reading list. Finish it there.')
+    else {
+      const options = journals.get(id) ?? []
+      const count = book.journal?.filter(entry => !entry.deletedAt).length ?? 0
+      const label = 'Journal ' + (options.length + 1) + ' · ' + count + (count === 1 ? ' entry' : ' entries')
+      options.push({ label, workId: book.id })
+      journals.set(id, options)
+    }
+  }
   // Look across the whole file before offering a change. A later row may
   // contradict the first one even when one matches the saved score exactly.
   const seen = new Map<string, Candidate>()
@@ -258,11 +269,26 @@ export function reviewCsv({ headers, records }: Csv, mapping: CsvMapping, librar
     const targets = pending.get(id) ?? []
     const first = targets[0]
     const group = books.get(id)
+    const local = journals.get(id)
     if (state) {
       if (first || group || completions.has(id)) return { ...candidate, status: 'skip',
         reason: 'Already in your catalog or listed elsewhere in this file. Check your reading history.' }
       pending.set(id, [candidate])
-      return { ...candidate, status: 'list' }
+      if (!local) return { ...candidate, status: 'list' }
+    }
+    if (local) {
+      // Picking a journal chooses the work. Another row can still describe
+      // the very same reading experience, including one in another format.
+      const match = group ? suggest(candidate, group).choices.slice(0, -1) : []
+      const earlier = first && first.line !== line ? suggestInFile(candidate, targets) : undefined
+      if (!state && !earlier) {
+        targets.push(candidate)
+        pending.set(id, targets)
+      }
+      const links = earlier?.choices.filter(choice => 'linkSelection' in choice) ?? []
+      const reason = group ? 'A completed book and a book journal match.' : 'A book journal has this title and author.'
+      return { ...candidate, status: 'match', reason: reason + ' ' + (earlier?.reason ?? 'Choose where to save this record.'),
+        choices: [...match, ...local, { label: 'Different work' }, ...links] }
     }
     // Keep the original mapper conservative for anonymous, imprecise repeats.
     if ((first || group) && !candidate.source && !format && !candidate.recordId && !rating && finishDate(candidate)?.length !== 10) {

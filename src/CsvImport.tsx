@@ -298,7 +298,7 @@ export function CsvImport({ onSaved, close }: {
         {!!changes.length && <h3 tabIndex={-1} id="undo-changes">Proposed changes</h3>}
         {changes.map((item, i) => <div className="undo-book" key={i}>
           <strong><bdi>{item.title}</bdi> · <bdi>{item.author}</bdi></strong>
-          {item.details.map((detail, j) => <p key={j}>{detail}</p>)}
+          {item.details.map((detail, j) => <p key={j}><KeepDates text={detail} /></p>)}
         </div>)}
       </section>}
       {progress && <div className="csv-progress">
@@ -506,7 +506,7 @@ function ReviewRow({ row, choice, choose, checked, toggle }: {
   const option = choice === undefined ? undefined : choices?.[choice]
   const reads = choices?.filter(item => item.readId) ?? []
   const state = listState(row)
-  const action = status === 'list' ? 'Save as ' + (state === 'planned' ? 'planned' : state === 'reading' ? 'reading' : 'abandoned')
+  const action = state ? 'Save as ' + (state === 'planned' ? 'planned' : state === 'reading' ? 'reading' : 'abandoned')
     : 'I finished this book'
   const confirm = (status === 'list' || status === 'add' || choices) && <label className="confirm-row">
     <input type="checkbox" checked={checked} disabled={!!choices && !option}
@@ -551,7 +551,7 @@ function ReviewRow({ row, choice, choose, checked, toggle }: {
         </label>
         {option?.read && reads.length > 1 && <p>{option.label} shows <DateText date={option.read.finished} /></p>}
         {option?.linkSelection && <p>Keep both records as one completion. Select {row.storygraph ? 'the matching read in ' : ''}row {option.afterLine} too.</p>}
-        {option && !option.readId && !option.linkSelection && <p>{option.workId || option.afterLine
+        {option && !state && !option.readId && !option.linkSelection && <p>{option.workId || option.afterLine
           ? 'Add a completion to the same work.' : 'Add a new work and one completion.'}</p>}
       </div>
       {confirm}
