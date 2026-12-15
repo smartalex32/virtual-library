@@ -40,7 +40,8 @@ export async function encodeCatalog(library: GuestLibrary) {
       if (entry.photo) photos.set(entry, await packPhoto(entry.photo))
     }
   }
-  const version = books.some(hasContributions) ? 12 : books.some(hasLocalContext) ? 11
+  const version = library.books.some(book => book.genre !== undefined) ? 13
+    : books.some(hasContributions) ? 12 : books.some(hasLocalContext) ? 11
     : library.anniversaries !== undefined || books.some(hasPreferences) ? 10
     : photos.size ? 9 : books.some(book => book.journal?.some(needsHistory)) ? 8
     : library.books.some(book => book.journal?.some(entry => entry.passage !== undefined)) ? 7
@@ -58,7 +59,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       (library.anniversaries !== undefined && (data.version < 10 || typeof library.anniversaries !== 'boolean')) ||
@@ -80,6 +81,8 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
     }
     if ('series' in book && (!book.completed || data.version < 6 || typeof book.series !== 'string' ||
         !book.series || book.series.trim() !== book.series)) throw new Error('Invalid series name.')
+    if ('genre' in book && (!book.completed || data.version < 13 || typeof book.genre !== 'string' ||
+        !book.genre || book.genre.trim() !== book.genre)) throw new Error('Invalid genre name.')
     if (book.listSource !== undefined) {
       validateImportRecord(book.listSource)
       if (!listState(book.listSource)) throw new Error('Invalid reading list source.')

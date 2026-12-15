@@ -671,3 +671,14 @@ test('undo cannot discard a reader’s page contribution on an imported read', a
   await expect(plan.apply()).rejects.toThrow(/No changes/)
   expect(historyOf((await openLibrary()).books[0]).reads[0].pages).toEqual(pages)
 })
+
+test('undo keeps a genre added after import until the reader clears it', async () => {
+  const library = await importRows('Log', first)
+  const book = library.books[0].id
+  const id = await batch('Log')
+  const tagged = await changeDisplay(library, book, { type: 'genre', name: 'Fantasy' })
+  expect((await previewImportUndo(id)).items[0].conflict).toMatch(/genre/)
+  expect(await openLibrary()).toEqual(tagged)
+  await changeDisplay(tagged, book, { type: 'genre', name: '' })
+  expect((await (await previewImportUndo(id)).apply()).books).toHaveLength(0)
+})

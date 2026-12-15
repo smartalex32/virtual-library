@@ -33,12 +33,12 @@ type Work = {
   cover: null
 }
 
-export type CompletedBook = Work & { completed: true; readingHistory?: ReadingHistory; display?: Display; series?: string }
+export type CompletedBook = Work & { completed: true; readingHistory?: ReadingHistory; display?: Display; series?: string; genre?: string }
 export type UnfinishedBook = Work & { completed: false; attempts: Attempt[]; readingHistory?: never; journalEditions?: Edition[] }
 export type CatalogBook = CompletedBook | UnfinishedBook
 
 // Keep the original stores and insertion keys. Older clients cannot safely
-// protect all reader edits, including pages and audio minutes, on import undo.
+// protect all reader edits, including genre, on import undo.
 const storeName = 'completed-books'
 const placementStore = 'nook-placements'
 const stageStore = 'csv-stage'
@@ -47,7 +47,7 @@ const preferences = 'journal-preferences'
 
 function openCatalog(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('virtual-library-guest', 14)
+    const request = indexedDB.open('virtual-library-guest', 15)
     request.onupgradeneeded = event => {
       if (!request.result.objectStoreNames.contains(preferences)) request.result.createObjectStore(preferences)
       if (event.oldVersion < 1) {
@@ -582,7 +582,7 @@ export async function changeJournalEntry(bookId: string, previous: JournalEntry,
 
 export type DisplayAction =
   | { type: 'archive' | 'restore' }
-  | { type: 'series'; name: string }
+  | { type: 'series' | 'genre'; name: string }
   | { type: 'omnibus'; draft: OmnibusDraft | null }
   | { type: 'add'; editionId: string }
   | { type: 'remove' | 'unshelve'; bookId: string }
@@ -595,13 +595,14 @@ export function changeDisplay(previous: GuestLibrary, workId: string, action: Di
         JSON.stringify(completedEditions(book)) !== JSON.stringify(completedEditions(seen))) {
       throw new ReadingError('Display choices changed in another tab. Reload your library.')
     }
-    // Series membership belongs to the work. Creating a binding here
+    // Classification belongs to the work. Creating a binding here
     // would change the copy identity retained by a pending shelf redo.
-    if (action.type === 'series') {
-      if (seen.series !== book.series) throw new ReadingError('The series changed in another tab. Reload your library.')
+    if (action.type === 'series' || action.type === 'genre') {
+      const field = action.type
+      if (seen[field] !== book[field]) throw new ReadingError('The ' + field + ' changed in another tab. Reload your library.')
       const name = action.name.trim()
-      if (name) book.series = name
-      else delete book.series
+      if (name) book[field] = name
+      else delete book[field]
       return book
     }
     const copies = volumes(book)

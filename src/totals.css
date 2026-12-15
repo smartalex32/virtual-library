@@ -49,3 +49,53 @@
   .measures button { flex-direction: row-reverse; justify-content: space-between; padding: 4px 14px; }
   .measures strong { font-size: 22px; }
 }
+
+.audit-views { display: flex; gap: 16px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.audit-views button {
+  width: auto;
+  min-height: 44px;
+  color: var(--muted);
+  padding: 4px 0;
+  background: transparent;
+  border-radius: 0;
+  border-bottom: 3px solid transparent;
+}
+.audit-views button:hover, .audit-views button[aria-pressed=true] { color: var(--pine); border-color: var(--pine); }
+.pattern-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 12px; }
+.pattern-controls { display: flex; align-items: end; gap: 12px; margin-top: 6px; }
+.pattern-controls label { flex: 1; margin: 0; }
+.pattern-selection { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }
+.pattern-selection span { display: block; }
+.pattern-selection button { flex-shrink: 0; }
+.pattern-controls button.secondary { min-height: 48px; }
+.patterns th:last-child { text-align: right; }
+.pattern-row { position: relative; }
+.pattern-row:hover, .pattern-row:has([aria-expanded=true]) { background: #edf3eb; }
+.patterns .pattern-row :is(th, td) { vertical-align: middle; padding-block: 2px; }
+.patterns .pattern-row button { display: flex; justify-content: start; gap: 6px; margin: 0; text-decoration: none; }
+.pattern-row button::after { content: ''; position: absolute; inset: 0; }
+.pattern-row svg { flex-shrink: 0; }
+.pattern-row [aria-expanded=true] svg { transform: rotate(180deg); }
+.pattern-count { display: flex; align-items: center; gap: 8px; }
+.pattern-count > span { flex: 1; background: #e1e8de; }
+.pattern-count span { height: 12px; border-radius: 3px; }
+.pattern-count span span { min-width: 2px; background: var(--pine); }
+.pattern-count strong { text-align: right; }
+.pattern-books button {
+  min-height: 44px;
+  justify-content: start;
+  padding: 0;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: transparent;
+  color: var(--pine);
+}
+.pattern-books button:hover { background: #edf3eb; }
+.pattern-books span, .pattern-help { color: var(--muted); }
+.pattern-help { margin-top: 16px; }
+@media (max-width: 520px) {
+  .pattern-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 8px; }
+  .pattern-controls { gap: 8px; }
+  .pattern-controls button.secondary { padding-inline: 10px; }
+}
