@@ -17,6 +17,12 @@ import {
   type CollectionCriteria, type ManualCollection, type ReaderCollection, type SmartCollection,
 } from './collections'
 import {
+  isValidShelfNumber, normalizePlacementRules, previewArrivals, resolveWorkDestination,
+  samePlacementRules, validatePlacementRules,
+  type CollectionAssignment, type DestinationDecision, type DestinationLocation,
+  type OrganizationMode, type PlacementRules, type ShelfPlacementRule,
+} from './destinations'
+import {
   emptyProtection, filterProtection, isShelved, isShelfLocked, normalizeGroups, normalizeProtection, occupiedHeight,
   PlacementConflict, planPlacement, planReservedGap, planShelfGroup, previewCompact, previewDesk,
   previewGroupMove, previewMove, sameGroups, sameProtection, settleShelfRemoval, shelfRow, shelves, splitSavedGroups, validateArrangement,
@@ -26,8 +32,10 @@ import {
   maxLayoutSnapshots, normalizeLayoutSnapshots, orderLabel, sameLayoutSnapshots,
   type LayoutSnapshot, type OrganizationPreview,
 } from './organize'
+import type { DensityPresetId, OrganizationOrder } from './organizePresets'
 
 export type { CollectionCriteria, ManualCollection, ReaderCollection, SmartCollection }
+export type { CollectionAssignment, DestinationDecision, DestinationLocation, OrganizationMode, PlacementRules, ShelfPlacementRule }
 export type { LayoutSnapshot }
 
 type Work = {
@@ -108,14 +116,18 @@ async function transact<T>(
       tx.onabort = () => reject(tx.error ?? new Error('Library transaction aborted.'))
     })
     // A successful request can still be rolled back before the transaction commits.
-    const [value] = await Promise.all([
-      run(tx.objectStore(storeName), tx.objectStore(placementStore), tx.objectStore(stageStore), tx.objectStore(historyStore)).catch(error => {
-        // A later write can throw synchronously after an earlier one succeeded.
-        try { tx.abort() } catch { /* already aborted */ }
-        throw error
-      }),
-      committed,
-    ])
+    const runPromise = run(
+      tx.objectStore(storeName),
+      tx.objectStore(placementStore),
+      tx.objectStore(stageStore),
+      tx.objectStore(historyStore),
+    ).catch(error => {
+      // A later write can throw synchronously after an earlier one succeeded.
+      try { tx.abort() } catch { /* already aborted */ }
+      throw error
+    })
+    runPromise.catch(() => {})
+    const [value] = await Promise.all([runPromise, committed])
     return value
   } finally {
     database.close()
@@ -135,6 +147,7 @@ export type GuestLibrary = {
   protection?: ShelfProtection
   groups?: ShelfGroup[]
   collections?: ReaderCollection[]
+  placementRules?: PlacementRules
   layoutSnapshots?: LayoutSnapshot[]
 }
 
@@ -168,6 +181,12 @@ async function partition(books: IDBObjectStore, catalog: CatalogBook[], placemen
   }
   const snapshots = normalizeLayoutSnapshots(await result(rules.get('snapshots')), library.books)
   if (snapshots) library.layoutSnapshots = snapshots
+  const placementRules = normalizePlacementRules(
+    await result(rules.get('placement-rules')),
+    library.collections,
+    new Set(allWorks(library).map(book => book.id)),
+  )
+  if (placementRules) library.placementRules = placementRules
   return award(books, library)
 }
 
@@ -243,11 +262,47 @@ function plannedBook(input: Pick<BookInput, 'title' | 'author'>): UnfinishedBook
   }
 }
 
+async function autoPlaceFromLibrary(
+  books: IDBObjectStore,
+  placements: IDBObjectStore,
+  library: GuestLibrary,
+  arrivingVolumeIds: string[],
+): Promise<GuestLibrary> {
+  if (!library.placementRules || !arrivingVolumeIds.length) return library
+  const plan = previewArrivals(library, { onlyBookIds: arrivingVolumeIds, modeFilter: 'automatic' })
+  const toPlace = plan.items
+    .filter((item): item is typeof item & { suggested: Placement } => item.action === 'automatic' && !!item.suggested)
+    .map(item => ({
+      ...item.suggested,
+      copyId: item.suggested.copyId.startsWith('arr-') ? crypto.randomUUID() : item.suggested.copyId,
+    }))
+  if (!toPlace.length) return library
+  const nextPlacements = [...library.placements, ...toPlace]
+  const intendedIds = new Set(intendedVolumes(library.books).map(volume => volume.book.id))
+  validateArrangement(nextPlacements, intendedIds, library.protection, library.groups)
+  for (const copy of toPlace) {
+    await result(placements.add(copy))
+  }
+  return snapshot(books, placements)
+}
+
+async function autoPlaceArrivals(
+  books: IDBObjectStore,
+  placements: IDBObjectStore,
+  arrivingVolumeIds: string[],
+): Promise<GuestLibrary> {
+  const library = await snapshot(books, placements)
+  return autoPlaceFromLibrary(books, placements, library, arrivingVolumeIds)
+}
+
 function saveNewBook(book: CatalogBook) {
   return transact('readwrite', async (books, placements) => {
     // IndexedDB executes these requests in order. Return the grants and
     // catalog from this write, even when another tab is also adding books.
     const [, library] = await Promise.all([result(books.add(book)), snapshot(books, placements)])
+    if (book.completed && library.placementRules) {
+      return autoPlaceFromLibrary(books, placements, library, intendedVolumes([book]).map(volume => volume.book.id))
+    }
     return library
   })
 }
@@ -326,6 +381,11 @@ export async function previewImportUndo(batchId: string) {
           const nextSnapshots = normalizeLayoutSnapshots(savedSnapshots, remainingCompleted)
           if (!sameLayoutSnapshots(savedSnapshots, nextSnapshots)) {
             await saveLayoutSnapshots(rulesStore, nextSnapshots)
+          }
+          const savedRules: PlacementRules | undefined = await result(rulesStore.get('placement-rules'))
+          const nextRules = normalizePlacementRules(savedRules, nextCollections, validIds)
+          if (!samePlacementRules(savedRules, nextRules)) {
+            await savePlacementRulesStore(rulesStore, nextRules)
           }
         }
         receipt.undo = { revision: (receipt.undo?.revision ?? 0) + 1, remaining: items.length - changes.size }
@@ -490,6 +550,7 @@ async function commitCsv(books: IDBObjectStore, placements: IDBObjectStore, hist
   const existing = new Map(library.books.map(book => [book.id, book]))
   const changed = new Set<CompletedBook>()
   let promoted = false
+  const arrivingIds: string[] = []
   const additions = new Map<number, CompletedBook>()
   const selectedReads = new Map<number, { book: CompletedBook; readId: string }>()
   for (const row of current) {
@@ -541,6 +602,7 @@ async function commitCsv(books: IDBObjectStore, placements: IDBObjectStore, hist
       existing.set(book.id, book)
       promoted = true
       changed.add(book)
+      arrivingIds.push(...intendedVolumes([book]).map(volume => volume.book.id))
     } else if (choice?.workId) {
       book = existing.get(choice.workId)!
       changed.add(book)
@@ -566,6 +628,7 @@ async function commitCsv(books: IDBObjectStore, placements: IDBObjectStore, hist
   for (const book of additions.values()) {
     await result(books.add(book))
     library.books.unshift(book)
+    arrivingIds.push(...intendedVolumes([book]).map(volume => volume.book.id))
   }
   const updated = current.filter(row => row.update).length
   const added = current.length - updated
@@ -574,6 +637,9 @@ async function commitCsv(books: IDBObjectStore, placements: IDBObjectStore, hist
     total: csv.records.length,
   }
   await result(history.add(receipt))
+  if (arrivingIds.length) {
+    return { library: await autoPlaceArrivals(books, placements, arrivingIds), added, updated }
+  }
   // A journal-only work may now belong to the completed books.
   return { library: promoted ? await snapshot(books, placements) : await award(books, library), added, updated }
 }
@@ -589,6 +655,7 @@ export function separateImport(previous: CompletedBook, action: Separation) {
     const split = separate(book.readingHistory, action)
     validateHistory(book.readingHistory)
     validateDisplay(book)
+    let splitId: string | undefined
     if (split) {
       const other = completedBook({ ...split.record, completed: true })
       // A whole reread can move to a different work. Its notes travel with it.
@@ -601,16 +668,20 @@ export function separateImport(previous: CompletedBook, action: Separation) {
       validateHistory(split.history)
       validateJournal({ ...other, readingHistory: split.history })
       await result(books.add({ ...other, readingHistory: split.history }))
+      splitId = other.id
     }
     validateJournal(book)
     await result(books.put(book, keys[index]))
+    if (splitId) {
+      return autoPlaceArrivals(books, placements, [splitId])
+    }
     return snapshot(books, placements)
   })
 }
 
 function editBook(bookId: string, edit: (
   book: CatalogBook, arrangement: DisplayPlacement[], remove: Set<string>, protection: ShelfProtection | undefined,
-) => CatalogBook) {
+) => CatalogBook, options?: { autoPlaceNewVolumes?: boolean }) {
   return transact('readwrite', async (books, placements) => {
     // Keep the insertion key and check the edited record under the write lock.
     const [catalog, keys, arrangement, savedProtection] = await Promise.all([
@@ -619,8 +690,10 @@ function editBook(bookId: string, edit: (
     ])
     const index = catalog.findIndex(book => book.id === bookId)
     if (index < 0) throw new ReadingError('This book is unavailable. Reload your library.')
+    const prevBook = catalog[index]
+    const beforeIntended = new Set(prevBook.completed ? intendedVolumes([prevBook]).map(v => v.book.id) : [])
     const remove = new Set<string>()
-    const book = edit(catalog[index], arrangement, remove, normalizeProtection(savedProtection))
+    const book = edit(prevBook, arrangement, remove, normalizeProtection(savedProtection))
     if (book.readingHistory) validateHistory(book.readingHistory)
     if (book.completed) validateDisplay(book)
     validateAttempts(book.attempts ?? [], book.completed, book.completed ? historyOf(book).reads : [],
@@ -647,6 +720,14 @@ function editBook(bookId: string, edit: (
       const savedSnapshots: LayoutSnapshot[] | undefined = await result(store.get('snapshots'))
       const nextSnapshots = normalizeLayoutSnapshots(savedSnapshots, completedBooks)
       if (!sameLayoutSnapshots(savedSnapshots, nextSnapshots)) await saveLayoutSnapshots(store, nextSnapshots)
+    }
+    if (options?.autoPlaceNewVolumes && book.completed) {
+      const newVolumeIds = intendedVolumes([book])
+        .map(volume => volume.book.id)
+        .filter(id => !beforeIntended.has(id))
+      if (newVolumeIds.length) {
+        return autoPlaceArrivals(books, placements, newVolumeIds)
+      }
     }
     return partition(books, catalog, next)
   })
@@ -784,7 +865,7 @@ export function changeDisplay(previous: GuestLibrary, workId: string, action: Di
       }
     }
     return { ...book, display }
-  })
+  }, { autoPlaceNewVolumes: action.type === 'restore' || action.type === 'add' || action.type === 'omnibus' })
 }
 
 function firstCompletion({ journalEditions = [], ...book }: UnfinishedBook): CompletedBook {
@@ -807,7 +888,7 @@ export function trackReading(previous: CatalogBook, action: ReadingAction) {
     const readingHistory = historyOf(completed)
     readingHistory.reads.push({ id: finished.id, editionIds: [], started: null, finished: null })
     return { ...completed, readingHistory, attempts }
-  })
+  }, { autoPlaceNewVolumes: !previous.completed })
 }
 
 export function saveOverallRating(previous: CompletedBook, rating: number | null) {
@@ -917,6 +998,8 @@ export async function restoreCatalog(file: string) {
     const validWorkIds = new Set([...library.books, ...(library.unfinished ?? [])].map(book => book.id))
     const normalizedCollections = normalizeCollections(library.collections, validWorkIds)
     if (normalizedCollections) await result(colStore.put(normalizedCollections, 'list'))
+    const normalizedRules = normalizePlacementRules(library.placementRules, normalizedCollections, validWorkIds)
+    if (normalizedRules) await result(rules.put(normalizedRules, 'placement-rules'))
     for (const book of library.books.reverse()) await result(books.add(book))
     for (const book of library.unfinished?.reverse() ?? []) await result(books.add(book))
     for (const copy of library.placements) await result(placements.add(copy))
@@ -962,6 +1045,11 @@ async function saveCollections(store: IDBObjectStore, collections: ReaderCollect
   else await result(store.delete('list'))
 }
 
+async function savePlacementRulesStore(store: IDBObjectStore, rules: PlacementRules | undefined) {
+  if (rules) await result(store.put(rules, 'placement-rules'))
+  else await result(store.delete('placement-rules'))
+}
+
 function mutateCollections(
   update: (current: ReaderCollection[], library: GuestLibrary, validWorkIds: Set<string>) => ReaderCollection[] | undefined,
 ) {
@@ -971,7 +1059,141 @@ function mutateCollections(
     const next = update(structuredClone(library.collections ?? []), library, validWorkIds)
     validateCollections(next, validWorkIds)
     await saveCollections(books.transaction.objectStore(collectionsStore), next)
+    const rulesStore = books.transaction.objectStore(protectionStore)
+    const savedRules: PlacementRules | undefined = await result(rulesStore.get('placement-rules'))
+    const nextRules = normalizePlacementRules(savedRules, next, validWorkIds)
+    if (!samePlacementRules(savedRules, nextRules)) {
+      await savePlacementRulesStore(rulesStore, nextRules)
+    }
     return snapshot(books, placements)
+  })
+}
+
+function mutatePlacementRules(
+  update: (current: PlacementRules, library: GuestLibrary, validWorkIds: Set<string>) => PlacementRules | undefined,
+) {
+  return transact('readwrite', async (books, placements) => {
+    const library = await snapshot(books, placements)
+    const validWorkIds = new Set(allWorks(library).map(book => book.id))
+    const draft = update(structuredClone(library.placementRules ?? {}), library, validWorkIds)
+    const normalized = normalizePlacementRules(draft, library.collections, validWorkIds)
+    validatePlacementRules(normalized, library.collections, validWorkIds)
+    await savePlacementRulesStore(books.transaction.objectStore(protectionStore), normalized)
+    return snapshot(books, placements)
+  })
+}
+
+export function savePlacementRules(rules: PlacementRules | undefined): Promise<GuestLibrary> {
+  return mutatePlacementRules((_, library, validWorkIds) => {
+    validatePlacementRules(rules, library.collections, validWorkIds)
+    return rules
+  })
+}
+
+export function setBookcasePlacementRule(rule: {
+  mode?: OrganizationMode
+  order?: OrganizationOrder
+  density?: DensityPresetId
+}): Promise<GuestLibrary> {
+  return mutatePlacementRules(current => {
+    const next = { ...current }
+    if (rule.mode !== undefined) next.bookcaseMode = rule.mode
+    if (rule.order !== undefined) next.bookcaseOrder = rule.order
+    if (rule.density !== undefined) next.bookcaseDensity = rule.density
+    return next
+  })
+}
+
+export function setShelfPlacementRule(
+  shelf: number,
+  rule: { mode?: OrganizationMode; order?: OrganizationOrder; density?: DensityPresetId } | null,
+): Promise<GuestLibrary> {
+  if (!isValidShelfNumber(shelf)) {
+    return Promise.reject(new PlacementConflict('Choose a shelf on the bookcase.'))
+  }
+  return mutatePlacementRules(current => {
+    const existing = (current.shelfRules ?? []).find(entry => entry.shelf === shelf)
+    const others = (current.shelfRules ?? []).filter(entry => entry.shelf !== shelf)
+    if (rule === null) {
+      return { ...current, shelfRules: others }
+    }
+    const mode = 'mode' in rule ? rule.mode : existing?.mode
+    const order = 'order' in rule ? rule.order : existing?.order
+    const density = 'density' in rule ? rule.density : existing?.density
+    const merged: ShelfPlacementRule = {
+      shelf,
+      ...(mode !== undefined ? { mode } : {}),
+      ...(order !== undefined ? { order } : {}),
+      ...(density !== undefined ? { density } : {}),
+    }
+    const hasOverride = merged.mode !== undefined || merged.order !== undefined || merged.density !== undefined
+    return {
+      ...current,
+      shelfRules: hasOverride ? [...others, merged] : others,
+    }
+  })
+}
+
+export function assignCollectionDestination(
+  collectionId: string,
+  target: DestinationLocation | null,
+  priority = 1,
+): Promise<GuestLibrary> {
+  return mutatePlacementRules((current, library) => {
+    if (!(library.collections ?? []).some(col => col.id === collectionId)) {
+      throw new ReadingError('This collection is unavailable. Reload your library.')
+    }
+    const others = (current.assignments ?? []).filter(entry => entry.collectionId !== collectionId)
+    if (target === null) {
+      return { ...current, assignments: others }
+    }
+    if (!Number.isInteger(priority) || priority < 1 || priority > 99) {
+      throw new ReadingError('Collection priority must be a whole number from 1 to 99.')
+    }
+    if (target.scope === 'shelf' && !isValidShelfNumber(target.shelf)) {
+      throw new ReadingError('Choose a valid shelf destination.')
+    }
+    return {
+      ...current,
+      assignments: [...others, { collectionId, target, priority }],
+    }
+  })
+}
+
+export function resolveDestinationReview(workId: string, collectionId: string | null): Promise<GuestLibrary> {
+  return mutatePlacementRules((current, library) => {
+    if (!library.books.some(book => book.id === workId)) {
+      throw new ReadingError('Choose a completed book from your library.')
+    }
+    const decisions = (current.decisions ?? []).filter(entry => entry.workId !== workId)
+    if (collectionId === null) {
+      return { ...current, decisions }
+    }
+    const resolution = resolveWorkDestination(library, workId)
+    if (resolution.tied.length < 2) {
+      throw new ReadingError('This book does not currently have competing collection destinations.')
+    }
+    if (!resolution.tied.some(entry => entry.collectionId === collectionId)) {
+      throw new ReadingError('Choose one of the competing collections for this book.')
+    }
+    decisions.push({
+      workId,
+      collectionId,
+      competingIds: resolution.tied.map(entry => entry.collectionId).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    })
+    return { ...current, decisions }
+  })
+}
+
+export function applyAutomaticPlacements(bookIds?: string[]): Promise<GuestLibrary> {
+  return transact('readwrite', async (books, placements) => {
+    const library = await snapshot(books, placements)
+    const placed = new Set(library.placements.map(copy => copy.bookId))
+    const filterSet = bookIds ? new Set(bookIds) : undefined
+    const waitingIds = intendedVolumes(library.books)
+      .map(volume => volume.book.id)
+      .filter(id => !placed.has(id) && (!filterSet || filterSet.has(id)))
+    return autoPlaceArrivals(books, placements, waitingIds)
   })
 }
 
@@ -1532,6 +1754,28 @@ export class ShelfHistory {
       protectionAfter: filterProtection(normalized.protection, allShelves),
       groupsBefore: library.groups ?? [],
       groupsAfter: normalized.groups ?? [],
+    })
+  }
+
+  async confirmArrivals(library: GuestLibrary, selectedBookIds?: string[]) {
+    const plan = previewArrivals(library, { onlyBookIds: selectedBookIds, modeFilter: 'all' })
+    const ready = plan.items.filter((item): item is typeof item & { suggested: Placement } => !!item.suggested)
+    if (!ready.length) {
+      throw new PlacementConflict('No arrivals are ready to place right now.')
+    }
+    const affectedShelves = [...new Set(ready.map(item => item.suggested.shelf))].sort((a, b) => a - b)
+    const before = affectedShelves.flatMap(s => shelfRow(library.placements, s))
+    const additions = ready.map(item => ({
+      ...item.suggested,
+      copyId: item.suggested.copyId.startsWith('arr-') ? crypto.randomUUID() : item.suggested.copyId,
+    }))
+    const after = [...before, ...additions]
+    return this.accept({
+      shelves: affectedShelves,
+      bookIds: ready.map(item => item.bookId),
+      before,
+      after,
+      protection: filterProtection(library.protection, affectedShelves),
     })
   }
 

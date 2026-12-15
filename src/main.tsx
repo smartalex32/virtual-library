@@ -7,6 +7,7 @@ import { ShelfHistory, addToLibrary, matchingVolume, openLibrary, searchComplete
 import { CatalogFiles, ExportButton } from './CatalogBackup'
 import { CollectionsDialog } from './CollectionsDialog'
 import { collectionsForWork } from './collections'
+import { resolveWorkDestination } from './destinations'
 import { Demonstration } from './Demonstration'
 import { CatalogInspection } from './ShelfFocus'
 import { JournalDialog } from './JournalDialog'
@@ -46,9 +47,22 @@ function BookForm({ onAdded }: { onAdded: (library: GuestLibrary) => void }) {
       completed: !planning && data.has('completed'),
     }
     try {
-      onAdded(await addToLibrary(input))
+      const saved = await addToLibrary(input)
+      onAdded(saved)
       form.reset()
-      setNotice('Added “' + input.title.trim() + (planning ? '” to your reading list.' : '” to your library.'))
+      if (planning) {
+        setNotice(`Added “${input.title.trim()}” to your reading list.`)
+      } else {
+        const added = saved.books[0]
+        const copy = added ? saved.placements.find(p => p.bookId === added.id) : undefined
+        if (copy) {
+          setNotice(`Added “${added.title}” and placed automatically on ${locationName(copy)}.`)
+        } else if (added && resolveWorkDestination(saved, added.id).effectiveMode === 'manual') {
+          setNotice(`Added “${added.title}” to your library (waiting in Manual mode).`)
+        } else {
+          setNotice(`Added “${input.title.trim()}” to your library.`)
+        }
+      }
       titleInput.current?.focus()
     } catch {
       setUnsaved(input)

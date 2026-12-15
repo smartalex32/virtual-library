@@ -9,6 +9,7 @@ import {
   allWorks, collectFilterOptions, collectionKey, collectionMembers, collectionsForWork,
   describeCriteria, excludedWorks, matchesCriteria, normalizeCriteria, type CollectionStatus,
 } from './collections'
+import { formatDestination } from './destinations'
 import { volumes } from './display'
 import { locationName, type DisplayPlacement } from './nook'
 import { formats, ReadingError, type Edition } from './reading'
@@ -229,6 +230,7 @@ function CollectionsListPanel({
     </div> : collections.map(col => {
       const members = collectionMembers(col, library)
       const excludedCount = col.kind === 'smart' ? (col.excludedWorkIds?.length ?? 0) : 0
+      const assignment = library.placementRules?.assignments?.find(entry => entry.collectionId === col.id)
       return <article key={col.id} className="collection-card">
         <div>
           <h3><bdi>{col.name}</bdi></h3>
@@ -239,6 +241,11 @@ function CollectionsListPanel({
             </span>
             <span>{titleCount(members.length)}</span>
             {excludedCount > 0 && <span>{excludedCount} excluded</span>}
+            {assignment && (
+              <span className="collection-dest-pill">
+                Destination: {formatDestination(assignment.target)} · Priority {assignment.priority}
+              </span>
+            )}
           </div>
         </div>
         <div className="collection-actions">
@@ -287,6 +294,7 @@ function CollectionDetailPanel({
   const memberIds = new Set(members.map(b => b.id))
   const available = collection.kind === 'manual' ? works.filter(b => !memberIds.has(b.id)) : []
   const excluded = collection.kind === 'smart' ? excludedWorks(collection, library) : []
+  const assignment = library.placementRules?.assignments?.find(entry => entry.collectionId === collection.id)
 
   return <>
     <div className="collection-nav">
@@ -315,6 +323,11 @@ function CollectionDetailPanel({
           {collection.kind === 'manual' ? 'Manual list' : 'Saved filter'}
         </span>
         <span>{titleCount(members.length)}</span>
+        {assignment && (
+          <span className="collection-dest-pill">
+            Destination: {formatDestination(assignment.target)} · Priority {assignment.priority}
+          </span>
+        )}
       </div>
       {collection.kind === 'smart'
         ? <p><strong>Rules:</strong> <bdi>{describeCriteria(collection.criteria)}</bdi>. Changes to eligibility update this filter automatically.</p>

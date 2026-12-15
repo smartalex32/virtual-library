@@ -6,6 +6,7 @@ import type { CatalogBook, GuestLibrary } from './catalog'
 import { isShelved, validateArrangement } from './nook'
 import { validateLayoutSnapshots } from './organize'
 import { validateCollections } from './collections'
+import { validatePlacementRules } from './destinations'
 import { validateDisplay, volumes } from './display'
 
 const format = 'virtual-library-guest'
@@ -47,7 +48,8 @@ export async function encodeCatalog(library: GuestLibrary) {
     library.placements.some(p => isShelved(p) && p.locked === true)
   const hasArrangements = library.placements.some(p =>
     isShelved(p) && (p.orientation !== 'upright' || p.elevation !== undefined))
-  const version = library.layoutSnapshots !== undefined ? 19
+  const version = library.placementRules !== undefined ? 20
+    : library.layoutSnapshots !== undefined ? 19
     : library.collections !== undefined ? 18
     : library.groups !== undefined ? 17
     : hasArrangements ? 16
@@ -72,7 +74,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       (library.anniversaries !== undefined && (data.version < 10 || typeof library.anniversaries !== 'boolean')) ||
@@ -159,7 +161,11 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   if (data.version < 19 && library.layoutSnapshots !== undefined) {
     throw new Error('Unsupported layout snapshots.')
   }
+  if (data.version < 20 && library.placementRules !== undefined) {
+    throw new Error('Unsupported placement rules.')
+  }
   validateCollections(library.collections, ids)
+  validatePlacementRules(library.placementRules, library.collections, ids)
   validateArrangement(library.placements, intended, library.protection, library.groups)
   validateLayoutSnapshots(library.layoutSnapshots, intended, bindings)
   const managed = new Set(bindings.values())

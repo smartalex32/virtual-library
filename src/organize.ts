@@ -1,97 +1,24 @@
 import type { CompletedBook, GuestLibrary } from './catalog'
-import { collectionKey } from './collections'
+import { formatDestination, resolveWorkDestination, workIdForVolume } from './destinations'
 import { intendedVolumes } from './display'
 import {
   emptyProtection, isShelved, isShelfLocked, normalizeGroups,
   normalizeProtection, occupiedHeight, occupiedWidth, PlacementConflict,
   shelfGaps, shelfRow, shelves, shelfUnits, shelfWidth,
   validateArrangement,
-  type Dimensions, type DisplayPlacement, type Placement, type ReservedGap, type ShelfGroup, type ShelfProtection,
+  type DisplayPlacement, type Placement, type ShelfGroup, type ShelfProtection,
 } from './nook'
-import { historyOf, overallRating, ReadingError } from './reading'
+import {
+  buildOpenSegments, compareSortCandidates, createSortCandidate, defaultBookDimensions,
+  defaultOrganizationOptions, densityPreset, densityPresets, orderLabel, organizationOrders,
+  type DensityPreset, type DensityPresetId, type OrganizationOptions, type OrganizationOrder,
+  type SegmentCursor, type SortCandidate,
+} from './organizePresets'
+import { ReadingError } from './reading'
 
-const defaultDimensions: Dimensions = { thickness: 30, height: 220, depth: 150 }
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
-
-export type OrganizationOrder = 'genre' | 'author' | 'series' | 'title' | 'rating' | 'completed'
-
-export type DensityPresetId = 'exhibition' | 'spacious' | 'balanced' | 'dense' | 'maximum'
-
-export type DensityPreset = {
-  id: DensityPresetId
-  label: string
-  rangeLabel: string
-  minRatio: number
-  maxRatio: number
-  description: string
-}
-
-export const organizationOrders: readonly {
-  id: OrganizationOrder
-  label: string
-  summary: string
-}[] = [
-  { id: 'genre', label: 'Genre, author & series', summary: 'Genres A–Z, then author and series; skips missing genres.' },
-  { id: 'author', label: 'Author', summary: 'Authors A–Z, keeping each author’s series together.' },
-  { id: 'series', label: 'Series', summary: 'Series grouped in volume order, followed by standalone books.' },
-  { id: 'title', label: 'Title', summary: 'Book titles A–Z across unlocked shelves.' },
-  { id: 'rating', label: 'Rating', summary: 'Highest-rated books first, with unrated titles kept after.' },
-  { id: 'completed', label: 'Completion date', summary: 'Most recently finished books first, undated titles kept after.' },
-]
-
-export const densityPresets: readonly DensityPreset[] = [
-  {
-    id: 'exhibition',
-    label: 'Exhibition',
-    rangeLabel: '40–55%',
-    minRatio: 0.40,
-    maxRatio: 0.55,
-    description: 'Airy museum spacing with wide breathing room.',
-  },
-  {
-    id: 'spacious',
-    label: 'Spacious',
-    rangeLabel: '55–70%',
-    minRatio: 0.55,
-    maxRatio: 0.70,
-    description: 'Relaxed shelves with open space for additions.',
-  },
-  {
-    id: 'balanced',
-    label: 'Balanced',
-    rangeLabel: '70–85%',
-    minRatio: 0.70,
-    maxRatio: 0.85,
-    description: 'Default everyday fit with comfortable shelf clearance.',
-  },
-  {
-    id: 'dense',
-    label: 'Dense',
-    rangeLabel: '85–95%',
-    minRatio: 0.85,
-    maxRatio: 0.95,
-    description: 'Tightly packed rows leaving only narrow gaps.',
-  },
-  {
-    id: 'maximum',
-    label: 'Maximum',
-    rangeLabel: 'Physical fit',
-    minRatio: 0.95,
-    maxRatio: 1.0,
-    description: 'Fills every available millimetre on unlocked shelves.',
-  },
-]
-
-export type OrganizationOptions = {
-  order?: OrganizationOrder
-  density?: DensityPresetId
-  includeUnshelved?: boolean
-}
-
-export const defaultOrganizationOptions: Required<OrganizationOptions> = {
-  order: 'genre',
-  density: 'balanced',
-  includeUnshelved: true,
+export {
+  defaultOrganizationOptions, densityPreset, densityPresets, orderLabel, organizationOrders,
+  type DensityPreset, type DensityPresetId, type OrganizationOptions, type OrganizationOrder,
 }
 
 export type LayoutSnapshot = {
@@ -191,6 +118,7 @@ export type OrganizationPreview = {
   overflow: OverflowItem[]
   protectedSpace: ProtectedItemSummary[]
   shelves: ShelfCapacitySummary[]
+  unresolvedConflicts?: { bookId: string; title: string; author: string; competing: string[] }[]
   capacity: {
     usableMm: number
     targetBudgetMm: number
@@ -223,118 +151,7 @@ export type OrganizationComparison = {
   }[]
 }
 
-export function densityPreset(id: DensityPresetId = defaultOrganizationOptions.density): DensityPreset {
-  return densityPresets.find(preset => preset.id === id) ?? densityPresets[2]
-}
-
-export function orderLabel(order: OrganizationOrder): string {
-  return organizationOrders.find(entry => entry.id === order)?.label ?? 'Genre, author & series'
-}
-
-function explicitVolumeNumber(title: string): number | null {
-  const match = title.match(/(?:#|\b(?:book|vol(?:ume)?|part|no)\.?\s*)(\d+(?:\.\d+)?)\b/i)
-  return match ? Number(match[1]) : null
-}
-
-function latestCompletionKey(book: CompletedBook): string {
-  const { reads } = historyOf(book)
-  let latest = ''
-  for (const read of reads) {
-    const clean = read.finished?.replace(/^~/, '') ?? ''
-    if (clean > latest) latest = clean
-  }
-  return latest
-}
-
-type Candidate = {
-  book: CompletedBook
-  copyId: string
-  dimensions: Dimensions
-  current?: Placement
-  orderIndex: number
-  genreKey: string
-  authorKey: string
-  seriesKey: string
-  titleKey: string
-  volumeNumber: number | null
-  rating: number | null
-  completedKey: string
-}
-
-function compareTextKeys(a: string, b: string) {
-  return collator.compare(a, b)
-}
-
-function compareWithinSeries(a: Candidate, b: Candidate) {
-  if (a.volumeNumber !== null && b.volumeNumber !== null && a.volumeNumber !== b.volumeNumber) {
-    return a.volumeNumber - b.volumeNumber
-  }
-  if ((a.volumeNumber !== null) !== (b.volumeNumber !== null)) {
-    return a.volumeNumber !== null ? -1 : 1
-  }
-  const byTitle = compareTextKeys(a.titleKey, b.titleKey)
-  return byTitle || a.orderIndex - b.orderIndex
-}
-
-function compareCandidates(order: OrganizationOrder) {
-  return (a: Candidate, b: Candidate): number => {
-    switch (order) {
-      case 'genre': {
-        if (Boolean(a.genreKey) !== Boolean(b.genreKey)) return a.genreKey ? -1 : 1
-        const byGenre = compareTextKeys(a.genreKey, b.genreKey)
-        if (byGenre) return byGenre
-        const byAuthor = compareTextKeys(a.authorKey, b.authorKey)
-        if (byAuthor) return byAuthor
-        if (Boolean(a.seriesKey) !== Boolean(b.seriesKey)) return a.seriesKey ? -1 : 1
-        const bySeries = compareTextKeys(a.seriesKey, b.seriesKey)
-        if (bySeries) return bySeries
-        return a.seriesKey ? compareWithinSeries(a, b) : compareTextKeys(a.titleKey, b.titleKey) || a.orderIndex - b.orderIndex
-      }
-      case 'author': {
-        const byAuthor = compareTextKeys(a.authorKey, b.authorKey)
-        if (byAuthor) return byAuthor
-        if (Boolean(a.seriesKey) !== Boolean(b.seriesKey)) return a.seriesKey ? -1 : 1
-        const bySeries = compareTextKeys(a.seriesKey, b.seriesKey)
-        if (bySeries) return bySeries
-        return a.seriesKey ? compareWithinSeries(a, b) : compareTextKeys(a.titleKey, b.titleKey) || a.orderIndex - b.orderIndex
-      }
-      case 'series': {
-        if (Boolean(a.seriesKey) !== Boolean(b.seriesKey)) return a.seriesKey ? -1 : 1
-        if (a.seriesKey) {
-          const bySeries = compareTextKeys(a.seriesKey, b.seriesKey)
-          if (bySeries) return bySeries
-          return compareWithinSeries(a, b)
-        }
-        const byAuthor = compareTextKeys(a.authorKey, b.authorKey)
-        if (byAuthor) return byAuthor
-        return compareTextKeys(a.titleKey, b.titleKey) || a.orderIndex - b.orderIndex
-      }
-      case 'title': {
-        const byTitle = compareTextKeys(a.titleKey, b.titleKey)
-        if (byTitle) return byTitle
-        return compareTextKeys(a.authorKey, b.authorKey) || a.orderIndex - b.orderIndex
-      }
-      case 'rating': {
-        if ((a.rating !== null) !== (b.rating !== null)) return a.rating !== null ? -1 : 1
-        if (a.rating !== null && b.rating !== null && a.rating !== b.rating) return b.rating - a.rating
-        const byAuthor = compareTextKeys(a.authorKey, b.authorKey)
-        if (byAuthor) return byAuthor
-        return compareTextKeys(a.titleKey, b.titleKey) || a.orderIndex - b.orderIndex
-      }
-      case 'completed': {
-        if (Boolean(a.completedKey) !== Boolean(b.completedKey)) return a.completedKey ? -1 : 1
-        if (a.completedKey && b.completedKey && a.completedKey !== b.completedKey) {
-          return b.completedKey.localeCompare(a.completedKey)
-        }
-        const byAuthor = compareTextKeys(a.authorKey, b.authorKey)
-        if (byAuthor) return byAuthor
-        return compareTextKeys(a.titleKey, b.titleKey) || a.orderIndex - b.orderIndex
-      }
-    }
-  }
-}
-
-type SegmentCursor = { start: number; end: number; cursor: number }
+type Candidate = SortCandidate
 
 type ShelfSlotState = {
   shelf: number
@@ -346,26 +163,6 @@ type ShelfSlotState = {
   remainingBudgetMm: number
   segments: SegmentCursor[]
   placed: Placement[]
-}
-
-function buildOpenSegments(fixedRow: Placement[], gaps: ReservedGap[]): SegmentCursor[] {
-  const fixedUnits = shelfUnits(fixedRow)
-  const barriers = [
-    ...fixedUnits.map(unit => ({ start: unit.offset, end: unit.offset + unit.width })),
-    ...gaps.map(gap => ({ start: gap.offset, end: gap.offset + gap.width })),
-  ].sort((a, b) => a.start - b.start)
-  const segments: SegmentCursor[] = []
-  let cursor = 0
-  for (const barrier of barriers) {
-    if (barrier.start > cursor) {
-      segments.push({ start: cursor, end: barrier.start, cursor })
-    }
-    cursor = Math.max(cursor, barrier.end)
-  }
-  if (cursor < shelfWidth) {
-    segments.push({ start: cursor, end: shelfWidth, cursor })
-  }
-  return segments
 }
 
 type OrganizationBlock =
@@ -566,23 +363,16 @@ export function previewOrganization(
     if (existing && fixedBookIds.has(existing.bookId)) continue
     if (!existing && !includeUnshelved) continue
     const shelvedExisting = existing && isShelved(existing) ? existing : undefined
-    candidates.push({
-      book: volume.book,
-      copyId: existing?.copyId ?? volume.copyId ?? `org-${volume.book.id}`,
-      dimensions: existing ? { ...existing.dimensions } : { ...defaultDimensions },
-      current: shelvedExisting,
-      orderIndex: index,
-      genreKey: volume.book.genre ? collectionKey(volume.book.genre) : '',
-      authorKey: collectionKey(volume.book.author),
-      seriesKey: volume.book.series ? collectionKey(volume.book.series) : '',
-      titleKey: collectionKey(volume.book.title),
-      volumeNumber: explicitVolumeNumber(volume.book.title),
-      rating: overallRating(historyOf(volume.book)),
-      completedKey: latestCompletionKey(volume.book),
-    })
+    candidates.push(createSortCandidate(
+      volume.book,
+      existing?.copyId ?? volume.copyId ?? `org-${volume.book.id}`,
+      existing ? existing.dimensions : defaultBookDimensions,
+      index,
+      shelvedExisting,
+    ))
   }
 
-  const sorted = [...candidates].sort(compareCandidates(order))
+  const sorted = [...candidates].sort(compareSortCandidates(order))
   const blocks = buildBlocks(sorted, normalizedGroups, order)
 
   const shelfStates: ShelfSlotState[] = shelves.map(([first]) => {
@@ -651,7 +441,75 @@ export function previewOrganization(
     }
   }
 
-  for (const block of blocks) {
+  const unresolvedConflicts: { bookId: string; title: string; author: string; competing: string[] }[] = []
+  let remainingBlocks = blocks
+
+  if (library.placementRules?.assignments?.length) {
+    const collectionsById = new Map((library.collections ?? []).map(col => [col.id, col]))
+    const resolutions = new Map(candidates.map(c => [
+      c.book.id,
+      resolveWorkDestination(library, workIdForVolume(c.book.id)),
+    ]))
+    for (const candidate of candidates) {
+      const resolution = resolutions.get(candidate.book.id)
+      if (resolution?.status === 'review-required') {
+        unresolvedConflicts.push({
+          bookId: candidate.book.id,
+          title: candidate.book.title,
+          author: candidate.book.author,
+          competing: resolution.tied.map(entry => {
+            const name = collectionsById.get(entry.collectionId)?.name ?? 'Collection'
+            return `${name} (${formatDestination(entry.target)})`
+          }),
+        })
+      }
+    }
+
+    const deferred: OrganizationBlock[] = []
+    for (const block of blocks) {
+      const targets = block.items.map(item => resolutions.get(item.book.id)?.target)
+      const first = targets[0]
+      const assignedShelf = first?.scope === 'shelf' &&
+        targets.every(t => t?.scope === 'shelf' && t.shelf === first.shelf)
+        ? first.shelf
+        : undefined
+      const targetState = assignedShelf !== undefined
+        ? shelfStates.find(state => state.shelf === assignedShelf)
+        : undefined
+      const segment = targetState ? canFitBlockContiguous(targetState, block.items) : undefined
+      if (targetState && segment) {
+        for (const item of block.items) {
+          const nextCopy = placeInSegment(targetState, segment, item)
+          placedByBookId.set(item.book.id, nextCopy)
+        }
+        const bookIds = block.items.map(item => item.book.id)
+        if (block.kind === 'series') {
+          groupedSeries.push({
+            name: block.name,
+            bookIds,
+            shelves: [targetState.shelf],
+            overflowIds: [],
+            keptIntactOnNextShelf: false,
+            status: 'intact',
+          })
+        } else if (block.kind === 'saved-group') {
+          movedGroups.push({
+            id: block.group.id,
+            name: block.group.name,
+            bookIds,
+            shelves: [targetState.shelf],
+            overflowIds: [],
+            status: 'intact',
+          })
+        }
+      } else {
+        deferred.push(block)
+      }
+    }
+    remainingBlocks = deferred
+  }
+
+  for (const block of remainingBlocks) {
     if (block.kind === 'single') {
       placeSequentially(
         block.items,
@@ -855,6 +713,7 @@ export function previewOrganization(
     overflow: overflowItems,
     protectedSpace,
     shelves: shelfSummaries,
+    ...(unresolvedConflicts.length ? { unresolvedConflicts } : {}),
     capacity: {
       usableMm: totalUsable,
       targetBudgetMm: totalTargetBudget,

@@ -3,11 +3,13 @@ import { intendedVolumes, volumes } from './display'
 import { FocusButton } from './ShelfFocus'
 import { Carry, type Carrying } from './Carry'
 import { Explore } from './Explore'
-import { Layers, Lock, Plus, Redo2, SlidersHorizontal, Undo2 } from 'lucide-react'
+import { Layers, Lock, Plus, Redo2, Route, SlidersHorizontal, Undo2 } from 'lucide-react'
 import { saveShelfGroup, ShelfHistory, ungroupCopies, type CompletedBook, type GuestLibrary } from './catalog'
+import { previewArrivals } from './destinations'
 import { ReservedGaps, ShelfEditor, Spines } from './ShelfEditor'
 import { GroupEditor } from './GroupEditor'
 import { OrganizeDialog } from './OrganizeDialog'
+import { DestinationsDialog } from './DestinationsDialog'
 import { ShelfProtectionDialog } from './ShelfProtectionDialog'
 import { ReadingError } from './reading'
 import {
@@ -57,9 +59,12 @@ export function ReadingNook({
   const [precise, setPrecise] = useState(false)
   const [protecting, setProtecting] = useState(false)
   const [organizing, setOrganizing] = useState(false)
+  const [destinationsSection, setDestinationsSection] = useState<'rules' | 'arrivals' | null>(null)
   const protectTrigger = useRef<HTMLButtonElement>(null)
   const organizeTrigger = useRef<HTMLButtonElement>(null)
+  const destinationsTrigger = useRef<HTMLButtonElement>(null)
   const groupTrigger = useRef<HTMLButtonElement>(null)
+  const arrivals = useMemo(() => (demo ? undefined : previewArrivals(catalog, { modeFilter: 'all' })), [catalog, demo])
   const current = placements.find(p => p.bookId === selected?.id)
   const desk = placements.find(p => !isShelved(p))
   const deskBook = books.find(b => b.id === desk?.bookId)
@@ -258,6 +263,15 @@ export function ReadingNook({
           {!demo && !carrying && <button ref={protectTrigger} className="secondary protect-trigger" onClick={() => setProtecting(true)}>
             <Lock size={17} aria-hidden />Protect shelves
           </button>}
+          {!demo && !carrying && (books.length > 0 || !!catalog.collections?.length || !!catalog.placementRules) && (
+            <button ref={destinationsTrigger} className="secondary destinations-trigger" aria-haspopup="dialog" onClick={() => {
+              setError('')
+              setNotice(undefined)
+              setDestinationsSection('rules')
+            }}>
+              <Route size={17} aria-hidden />Destinations &amp; arrivals
+            </button>
+          )}
           {!demo && !carrying && books.length > 0 && (
             <button ref={organizeTrigger} className="secondary organize-trigger" aria-haspopup="dialog" onClick={() => {
               setError('')
@@ -356,6 +370,38 @@ export function ReadingNook({
             </button>
           </>}
         </div>}
+        {!demo && !selected && !grouping && !carrying && arrivals &&
+          (arrivals.readyCount > 0 || arrivals.reviewRequiredCount > 0) && (
+          <div className="arrivals-bar">
+            <p>
+              {arrivals.readyCount > 0 && (
+                <>
+                  <strong>{arrivals.readyCount}</strong>{' '}
+                  {arrivals.readyCount === 1 ? 'waiting copy has' : 'waiting copies have'} a suggested shelf placement.
+                </>
+              )}
+              {arrivals.readyCount > 0 && arrivals.reviewRequiredCount > 0 && ' '}
+              {arrivals.reviewRequiredCount > 0 && (
+                <>
+                  <strong>{arrivals.reviewRequiredCount}</strong>{' '}
+                  {arrivals.reviewRequiredCount === 1 ? 'book needs' : 'books need'} destination review.
+                </>
+              )}
+            </p>
+            <button
+              type="button"
+              className="secondary"
+              aria-haspopup="dialog"
+              onClick={() => {
+                setError('')
+                setNotice(undefined)
+                setDestinationsSection('arrivals')
+              }}
+            >
+              Review arrivals
+            </button>
+          </div>
+        )}
       </>}
       {!carrying && error && <div role="alert">{error}</div>}
       {protecting && !demo && !selected && !grouping && !carrying && (
@@ -385,6 +431,25 @@ export function ReadingNook({
           exit={() => {
             setOrganizing(false)
             requestAnimationFrame(() => organizeTrigger.current?.focus())
+          }}
+        />
+      )}
+      {destinationsSection && !demo && !selected && !grouping && !carrying && (
+        <DestinationsDialog
+          library={catalog}
+          history={history}
+          initialSection={destinationsSection}
+          onSaved={(saved, text, close) => {
+            if (text) setNotice({ library: saved, text })
+            onSaved?.(saved)
+            if (close) {
+              setDestinationsSection(null)
+              room.current?.focus()
+            }
+          }}
+          exit={() => {
+            setDestinationsSection(null)
+            requestAnimationFrame(() => destinationsTrigger.current?.focus())
           }}
         />
       )}
