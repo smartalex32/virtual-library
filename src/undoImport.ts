@@ -87,7 +87,7 @@ function reverseRead(read: Read, editions: Edition[], batchId: string) {
       if (reader.size || (original && !read.editionIds.includes(original))) read.readerEditionIds = [...reader]
       const next = retained.shift()
       if (!next) {
-        if (override || read.startedOverride || read.finishedOverride || read.readerEditionIds || read.originalRatings?.length) {
+        if (override || read.pages || read.audioMinutes || read.startedOverride || read.finishedOverride || read.readerEditionIds || read.originalRatings?.length) {
           throw new ReadingError('Your edits depend on this read.')
         }
         return null

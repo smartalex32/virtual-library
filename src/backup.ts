@@ -26,6 +26,10 @@ function hasLocalContext(book: CatalogBook) {
   return book.journalReads !== undefined || 'journalEditions' in book
 }
 
+function hasContributions(book: CatalogBook) {
+  return book.readingHistory?.reads.some(read => read.pages !== undefined || read.audioMinutes !== undefined)
+}
+
 export async function encodeCatalog(library: GuestLibrary) {
   // Older readers ignore unknown top-level fields, so require a newer
   // reader for reading lists, display choices, private notes, series and quotations.
@@ -36,7 +40,7 @@ export async function encodeCatalog(library: GuestLibrary) {
       if (entry.photo) photos.set(entry, await packPhoto(entry.photo))
     }
   }
-  const version = books.some(hasLocalContext) ? 11
+  const version = books.some(hasContributions) ? 12 : books.some(hasLocalContext) ? 11
     : library.anniversaries !== undefined || books.some(hasPreferences) ? 10
     : photos.size ? 9 : books.some(book => book.journal?.some(needsHistory)) ? 8
     : library.books.some(book => book.journal?.some(entry => entry.passage !== undefined)) ? 7
@@ -54,7 +58,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ([3, 4, 5, 6, 7, 8, 9, 10, 11].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       (library.anniversaries !== undefined && (data.version < 10 || typeof library.anniversaries !== 'boolean')) ||
@@ -82,6 +86,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
     }
     if (book.completed) {
       if (book.readingHistory !== undefined) validateHistory(book.readingHistory)
+      if (data.version < 12 && hasContributions(book)) throw new Error('Unsupported reading contributions.')
       if (book.attempts !== undefined) validateAttempts(book.attempts, true, historyOf(book).reads)
       if (book.display !== undefined && data.version < (book.display?.omnibus !== undefined ? 4 : 3)) {
         throw new Error('Unsupported display choices.')

@@ -226,6 +226,8 @@ export function ReadingHistoryDialog({ book, onSaved, exit }: {
             <strong>{editions.filter(e => read.editionIds.includes(e.id)).map(editionLabel).join(' + ') || 'Unknown edition'}</strong>
             <p>Started · {dateLabel(read.started)}</p>
             <p>Finished · {dateLabel(read.finished)}</p>
+            {read.pages && <p>{read.pages.amount} pages{read.pages.estimated && ' (estimated)'}</p>}
+            {read.audioMinutes && <p>{read.audioMinutes.amount} min at 1×{read.audioMinutes.estimated && ' (estimated)'}</p>}
           </div>
           <button className="secondary" disabled={busy} aria-label={'Edit read ' + (i + 1)} onClick={() => openEditor(i)}>Edit</button>
         </article>
@@ -291,6 +293,11 @@ function SourceDetails({ record }: { record: ImportRecord }) {
         <span className="stars"><bdi>{item.rating}</bdi> / <bdi>{item.scale}</bdi></span> : 'Unrated'}
     </p>)}
   </div>
+}
+
+function contribution(data: FormData, field: string) {
+  const value = data.get(field)
+  if (value) return { amount: Number(value), estimated: data.has(field + 'Estimate') }
 }
 
 function ReadEditor({ book, previous, busy, setBusy, cancel, saved }: {
@@ -363,6 +370,8 @@ function ReadEditor({ book, previous, busy, setBusy, cancel, saved }: {
         finished: String(data.get('finished')).trim() || null,
         rating: shown ?? null,
         editionIds: selected,
+        pages: contribution(data, 'pages'),
+        audioMinutes: contribution(data, 'audioMinutes'),
       }, additions, sources.length && (policyChanged || override) ? { preferred, override } : undefined))
     } catch (cause) {
       setError(cause instanceof ReadingError ? cause.message : 'Read not saved. Keep this open, free up space and try again.')
@@ -399,6 +408,20 @@ function ReadEditor({ book, previous, busy, setBusy, cancel, saved }: {
       <div className="dates">
         <label>Started<input name="started" aria-describedby="date-help" defaultValue={previous?.started ?? ''} /></label>
         <label>Finished<input name="finished" aria-describedby="date-help" defaultValue={previous?.finished ?? ''} /></label>
+      </div>
+    </fieldset>
+    <fieldset hidden={naming} disabled={busy}>
+      <legend>How much did you read?</legend>
+      <p>Count only the part you read in each format. Use the audio length at normal speed. Leave unknown amounts blank.</p>
+      <div className="dates portions">
+        <div>
+          <label>Pages read<input name="pages" type="number" inputMode="numeric" min="1" defaultValue={previous?.pages?.amount} /></label>
+          <label><input name="pagesEstimate" type="checkbox" defaultChecked={previous?.pages?.estimated} />Estimated pages</label>
+        </div>
+        <div>
+          <label>Audio minutes at 1×<input name="audioMinutes" type="number" inputMode="numeric" min="1" defaultValue={previous?.audioMinutes?.amount} /></label>
+          <label><input name="audioMinutesEstimate" type="checkbox" defaultChecked={previous?.audioMinutes?.estimated} />Estimated audio</label>
+        </div>
       </div>
     </fieldset>
     <fieldset hidden={naming} disabled={busy}>

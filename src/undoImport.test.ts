@@ -660,3 +660,14 @@ test('re-importing two formats can link both rows to one read on the retained jo
   expect(reads[0].editionIds).toHaveLength(2)
   expect(evidence(reads[0]).map(record => record.recordId)).toEqual(['a', 'c'])
 })
+
+test('undo cannot discard a reader’s page contribution on an imported read', async () => {
+  const { books: [book] } = await importRows('Log', first)
+  const read = historyOf(book).reads[0]
+  const pages = { amount: 115, estimated: true }
+  await saveRead(book.id, read, { ...read, pages }, [])
+  const plan = await previewImportUndo(await batch('Log'))
+  expect(plan.items[0].conflict).toMatch(/edits/)
+  await expect(plan.apply()).rejects.toThrow(/No changes/)
+  expect(historyOf((await openLibrary()).books[0]).reads[0].pages).toEqual(pages)
+})

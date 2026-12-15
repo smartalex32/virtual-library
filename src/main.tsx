@@ -8,6 +8,7 @@ import { CatalogFiles, ExportButton } from './CatalogBackup'
 import { Demonstration } from './Demonstration'
 import { CatalogInspection } from './ShelfFocus'
 import { JournalDialog } from './JournalDialog'
+import { ReadingTotals } from './ReadingTotalsDialog'
 import { ReadingHistoryDialog } from './ReadingHistoryDialog'
 import { DisplayOptions } from './DisplayOptions'
 import { displayCounts, volumes } from './display'
@@ -146,10 +147,13 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
         </div>
       ) : (
         <>
-          <p className="display-counts" aria-live="polite">
-            {counts.placed} placed + {counts.waiting} waiting · <strong>{counts.intended} intended</strong>
-            <br />{counts.archived} archived · {counts.completions} {counts.completions === 1 ? 'completion' : 'completions'}
-          </p>
+          <div className="catalog-totals">
+            <p className="display-counts" aria-live="polite">
+              {counts.placed} placed + {counts.waiting} waiting · <strong>{counts.intended} intended</strong>
+              <br />{counts.archived} archived · {counts.completions} {counts.completions === 1 ? 'completion' : 'completions'}
+            </p>
+            <ReadingTotals books={books} onSaved={onSaved} />
+          </div>
           <div className="catalog-search">
             <Search size={19} aria-hidden />
             <input ref={search} type="search" dir="auto" aria-label="Search completed books" aria-description="Search by title or author"
