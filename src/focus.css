@@ -195,6 +195,60 @@ dialog.shelf-focus button {
   line-height: 1.3;
 }
 
+/* Stacked, leaning, face-out and angled copies share the shelf height in proportion
+   to their footprints. A stack grows upward from the shelf. */
+.walnut .binding-stack {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: stretch;
+  justify-content: flex-start;
+  flex: none;
+}
+.walnut .binding-stack > button.binding {
+  width: 100%;
+  min-height: 0;
+  flex: none;
+  padding: 0;
+  font-size: min(calc(var(--scale) * clamp(14px, 1.4vw, 18px)), 3.2dvh, 25px);
+}
+.binding-stack > .binding::after { display: none; }
+.binding[data-orientation="leaning"] { border-radius: 0; box-shadow: none; }
+.binding[data-orientation="leaning"] bdi { transform: rotate(-18deg); }
+.binding[data-orientation="stacked"], .binding[data-orientation="face-out"], .binding[data-orientation="angled"] {
+  border-radius: 3px;
+}
+.binding[data-orientation="face-out"] {
+  box-shadow: inset 0 0 0 .25em #0003, inset 0 2px 2px #ffefb34d, -4px 0 8px #13080380;
+}
+.binding[data-orientation="angled"] {
+  background:
+    linear-gradient(90deg, #0008 0 22%, #e7bc6c 22% 25%, transparent 25%),
+    linear-gradient(90deg, transparent 25%, #fff2 40%, transparent 90%, #0003),
+    var(--cloth);
+}
+.binding[data-orientation="angled"] bdi { padding-inline: 30% 0; }
+.binding[data-orientation="stacked"] bdi, .binding[data-orientation="face-out"] bdi, .binding[data-orientation="angled"] bdi {
+  writing-mode: horizontal-tb;
+  height: auto;
+  max-height: 100%;
+  padding-block: 0;
+  white-space: normal;
+  text-wrap: balance;
+  line-height: 1.15;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.walnut .binding-stack .binding[data-orientation="stacked"] bdi {
+  -webkit-line-clamp: 1;
+  border-inline-width: .2em;
+  padding-bottom: 0;
+}
+.binding-stack .binding[data-orientation="stacked"][data-locked] bdi { padding-top: 0; }
+.binding[data-orientation="stacked"] .binding-lock { top: 50%; left: .9em; transform: translate(-50%, -50%); }
+.walnut .binding-stack button.binding[aria-current] { transform: translateX(7px); }
+
 .inspect {
   display: grid;
   grid-template-columns: 3fr 2fr;

@@ -8,9 +8,10 @@ import { BookJournal } from './BookJournal'
 import { inspectionVolumes, relatedVolumes, type Volume } from './inspection'
 import { editionLabel, historyOf, overallRating } from './reading'
 import {
-  gapLabel, isShelved, isShelfLocked, locationName, shelfGaps, shelfRow, shelves, shelfWidth,
-  type Placement, type ReservedGap,
+  footprint, gapLabel, isShelved, isShelfLocked, locationName, shelfGaps, shelfHeight, shelfRow, shelfUnits,
+  shelves, shelfWidth, type Placement, type ReservedGap, type ShelfUnit,
 } from './nook'
+import { leaningClip } from './ShelfEditor'
 import './focus.css'
 
 type Props = {
@@ -63,13 +64,13 @@ function ShelfFocus({ library, selected, exit, onCarry }: Props & { exit: () => 
   const shelfLocked = isShelfLocked(library.protection, shelf)
   const gaps = shelfGaps(library.protection, shelf)
   const entries: (
-    | { kind: 'book'; offset: number; width: number; copy: Placement }
+    | { kind: 'book'; offset: number; width: number; unit: ShelfUnit }
     | { kind: 'gap'; offset: number; width: number; gap: ReservedGap }
   )[] = [
-    ...filled.map(copy => ({ kind: 'book' as const, offset: copy.offset, width: copy.dimensions.thickness, copy })),
+    ...shelfUnits(filled).map(unit => ({ kind: 'book' as const, offset: unit.offset, width: unit.width, unit })),
     ...gaps.map(gap => ({ kind: 'gap' as const, offset: gap.offset, width: gap.width, gap })),
   ].sort((a, b) => a.offset - b.offset)
-  const [index, setIndex] = useState(() => selected ? filled.indexOf(selected) : 0)
+  const [index, setIndex] = useState(() => Math.max(0, selected ? filled.findIndex(p => p.copyId === selected.copyId) : 0))
   const active = filled[index]
   const indexById = useMemo(() => inspectionVolumes(library), [library])
   const volume = active && indexById.get(active.bookId)
@@ -129,24 +130,39 @@ function ShelfFocus({ library, selected, exit, onCarry }: Props & { exit: () => 
                 <bdi>{entry.gap.label ?? 'Reserved'}</bdi>
               </span>
             }
-            const copy = entry.copy
-            const volume = indexById.get(copy.bookId)!.book
-            const copyLocked = !!(copy.locked || shelfLocked)
-            return <button className="binding" key={copy.copyId}
-              style={margins}
-              aria-label={`Inspect ${volume.title} by ${volume.author} · ${locationName(copy)}${copyLocked ? ' · Locked' : ''}`}
-              aria-current={active === copy || undefined}
-              ref={active === copy ? spine : null}
-              onFocus={event => {
-                // A pointer needs the spine to stay under it until click.
-                if (event.currentTarget.matches(':focus-visible')) setIndex(filled.indexOf(copy))
-              }}
-              onClick={() => { setIndex(filled.indexOf(copy)); inspect(true) }}
-              data-binding={parseInt(copy.bookId[0], 16) % 3}
-              data-locked={copy.locked || undefined}>
-              <bdi>{volume.title}</bdi>
-              {copy.locked && <Lock className="binding-lock" size={13} aria-hidden />}
-            </button>
+            const { unit } = entry
+            const binding = (copy: Placement) => {
+              const volume = indexById.get(copy.bookId)!.book
+              const copyLocked = !!(copy.locked || shelfLocked)
+              const plain = unit.items.length === 1 && copy.orientation === 'upright'
+              const fp = footprint(copy.dimensions, copy.orientation)
+              return <button className="binding" key={copy.copyId}
+                style={plain ? margins : {
+                  height: `${fp.height / shelfHeight * 100}%`,
+                  ...(copy.orientation === 'leaning' ? { clipPath: leaningClip(copy) } : {}),
+                }}
+                aria-label={`Inspect ${volume.title} by ${volume.author} · ${locationName(copy)}${copyLocked ? ' · Locked' : ''}`}
+                aria-current={active === copy || undefined}
+                ref={active === copy ? spine : null}
+                onFocus={event => {
+                  // A pointer needs the spine to stay under it until click.
+                  if (event.currentTarget.matches(':focus-visible')) setIndex(filled.indexOf(copy))
+                }}
+                onClick={() => { setIndex(filled.indexOf(copy)); inspect(true) }}
+                data-binding={parseInt(copy.bookId[0], 16) % 3}
+                data-orientation={copy.orientation}
+                data-locked={copy.locked || undefined}>
+                <bdi>{volume.title}</bdi>
+                {copy.locked && <Lock className="binding-lock" size={13} aria-hidden />}
+              </button>
+            }
+            const first = unit.items[0]
+            if (unit.items.length === 1 && first.orientation === 'upright') return binding(first)
+            return <div className="binding-stack" key={first.copyId} role={unit.items.length > 1 ? 'group' : undefined}
+              aria-label={unit.items.length > 1 ? `Stack of ${unit.items.length} books` : undefined}
+              style={{ ...margins, width: `calc(var(--run) * ${unit.width / shelfWidth})` }}>
+              {unit.items.map(binding)}
+            </div>
           })}
         </div>
       </div>

@@ -71,9 +71,9 @@ export function ShelfProtectionDialog({
   const gaps = shelfGaps(protection, shelf)
   const shelfLocked = isShelfLocked(protection, shelf)
   const compacted = !shelfLocked ? previewCompact(placements, shelf, protection) : row
-  const compactShifts = row.flatMap((copy, index) => {
-    const next = compacted[index]
-    if (next.offset === copy.offset) return []
+  const compactShifts = row.flatMap(copy => {
+    const next = compacted.find(p => p.copyId === copy.copyId)
+    if (!next || next.offset === copy.offset) return []
     const book = books.find(b => b.id === copy.bookId)!
     return [{ copyId: copy.copyId, bookId: copy.bookId, title: book.title, from: copy.offset, to: next.offset }]
   })

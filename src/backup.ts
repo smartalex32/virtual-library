@@ -43,7 +43,10 @@ export async function encodeCatalog(library: GuestLibrary) {
   }
   const hasProtection = library.protection !== undefined ||
     library.placements.some(p => isShelved(p) && p.locked === true)
-  const version = hasProtection ? 15
+  const hasArrangements = library.placements.some(p =>
+    isShelved(p) && (p.orientation !== 'upright' || p.elevation !== undefined))
+  const version = hasArrangements ? 16
+    : hasProtection ? 15
     : library.milestones !== undefined ? 14
     : library.books.some(book => book.genre !== undefined) ? 13
     : books.some(hasContributions) ? 12 : books.some(hasLocalContext) ? 11
@@ -64,7 +67,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       (library.anniversaries !== undefined && (data.version < 10 || typeof library.anniversaries !== 'boolean')) ||
@@ -137,6 +140,10 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   if (data.version < 15 && (library.protection !== undefined ||
       library.placements.some(p => 'locked' in p))) {
     throw new Error('Unsupported shelf protection.')
+  }
+  if (data.version < 16 && library.placements.some(p =>
+      isShelved(p) && (p.orientation !== 'upright' || p.elevation !== undefined))) {
+    throw new Error('Unsupported shelf arrangements.')
   }
   validateArrangement(library.placements, intended, library.protection)
   const managed = new Set(bindings.values())

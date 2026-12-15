@@ -13,9 +13,9 @@ import { recognize, validMilestones, type Milestones, type Threshold } from './m
 import { encodeCatalog, verifyCatalog } from './backup'
 import { completedEditions, intendedVolumes, validateDisplay, volumes, type Display } from './display'
 import {
-  emptyProtection, filterProtection, isShelved, isShelfLocked, normalizeProtection,
+  emptyProtection, filterProtection, isShelved, isShelfLocked, normalizeProtection, occupiedHeight,
   PlacementConflict, planPlacement, planReservedGap, previewCompact, previewDesk,
-  previewMove, sameProtection, shelfRow, shelves, validateArrangement,
+  previewMove, sameProtection, settleShelfRemoval, shelfRow, shelves, validateArrangement,
   type Destination, type DisplayPlacement, type Position, type ShelfProtection,
 } from './nook'
 
@@ -581,9 +581,18 @@ function editBook(bookId: string, edit: (
       !book.completed && !!book.journalEditions)
     validateJournal(book)
     catalog[index] = book
+    // Copies stacked above a removed volume settle onto the one below it.
+    const settled = remove.size ? settleShelfRemoval(arrangement, remove, normalizeProtection(savedProtection)) : []
     for (const id of remove) await result(placements.delete(id))
     await result(books.put(book, keys[index]))
-    return partition(books, catalog, arrangement.filter(p => !remove.has(p.bookId)))
+    for (const copy of settled) {
+      const saved = arrangement.find(p => p.copyId === copy.copyId)!
+      if (!samePlacement(saved, copy)) await result(placements.put(copy))
+    }
+    const next = remove.size
+      ? [...settled, ...arrangement.filter(p => !isShelved(p) && !remove.has(p.bookId))]
+      : arrangement
+    return partition(books, catalog, next)
   })
 }
 
@@ -954,7 +963,8 @@ function samePlacement(a: DisplayPlacement, b: DisplayPlacement) {
   return a.copyId === b.copyId && a.bookId === b.bookId &&
     a.dimensions.thickness === b.dimensions.thickness && a.dimensions.height === b.dimensions.height &&
     a.dimensions.depth === b.dimensions.depth && (isShelved(a)
-      ? isShelved(b) && a.shelf === b.shelf && a.offset === b.offset && Boolean(a.locked) === Boolean(b.locked)
+      ? isShelved(b) && a.shelf === b.shelf && a.offset === b.offset && Boolean(a.locked) === Boolean(b.locked) &&
+        a.orientation === b.orientation && (a.elevation ?? 0) === (b.elevation ?? 0)
       : !isShelved(b))
 }
 
@@ -1016,8 +1026,9 @@ export class ShelfHistory {
     const before: DisplayPlacement[] = targetShelves.flatMap(s => shelfRow(placements, s))
     if (current && !isShelved(current)) before.push(current)
     const movedRow = previewMove(placements, bookId, target, crypto.randomUUID(), protection)
+    // Leaving a stack settles whatever rested above the volume.
     const after: DisplayPlacement[] = current && isShelved(current) && current.shelf !== target.shelf
-      ? [...shelfRow(placements, current.shelf).filter(p => p !== current), ...movedRow]
+      ? [...shelfRow(settleShelfRemoval(placements, [bookId], protection), current.shelf), ...movedRow]
       : movedRow
     return this.accept({
       shelves: targetShelves,
@@ -1051,9 +1062,9 @@ export class ShelfHistory {
     bookId: string,
     protection: ShelfProtection = emptyProtection,
   ) {
-    const { source, desk } = previewDesk(placements, bookId, protection)
+    const { source, desk, settled } = previewDesk(placements, bookId, protection)
     const before = shelfRow(placements, source.shelf)
-    const after = [...before.filter(p => p !== source), desk]
+    const after = [...shelfRow(settled, source.shelf), desk]
     return this.accept({
       shelves: [source.shelf],
       bookId,
@@ -1073,10 +1084,18 @@ export class ShelfHistory {
       // Keep any neighbors another tab placed before the transaction.
       const after = shelf ? shelfRow(saved.placements, shelf) : []
       const targetShelves = shelf ? [shelf] : []
+      // Undo must lift the settled stack back above the restored volume, so shift
+      // back copies that rested above it. Concurrent neighbors stay as saved.
+      const lifted = !shelf || !isShelved(source) || source.orientation !== 'stacked' ? after : after.map(p => (
+        p.orientation === 'stacked' && p.shelf === source.shelf && p.offset === source.offset &&
+        (p.elevation ?? 0) >= (source.elevation ?? 0)
+          ? { ...p, elevation: (p.elevation ?? 0) + occupiedHeight(source) }
+          : p
+      ))
       this.past.push(structuredClone({
         shelves: targetShelves,
         bookId,
-        before: [...after, source],
+        before: [...lifted, source],
         after,
         protection: filterProtection(saved.protection, targetShelves),
       }))

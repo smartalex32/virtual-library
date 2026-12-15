@@ -1,4 +1,4 @@
-import type { Placement } from '../nook'
+import { occupiedWidth, type Placement } from '../nook'
 
 // Reading Nook × Dark Academia floor plan. Metres, Y up, the entrance looks toward −Z.
 // Kept free of Three.js so movement, collision and tests can use it without graphics.
@@ -56,7 +56,7 @@ export function bookend(placed: Placement[], shelf: number) {
   if (!row.length) return
   const start = bookcase.slotMargin - bookcase.innerWidth / 2
   const left = start + Math.min(...row.map(p => p.offset)) / 1000
-  const right = start + Math.max(...row.map(p => p.offset + p.dimensions.thickness)) / 1000
+  const right = start + Math.max(...row.map(p => p.offset + occupiedWidth(p))) / 1000
   return left + right > 0 ? { x: left, side: -1 } : { x: right, side: 1 }
 }
 
