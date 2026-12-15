@@ -4,6 +4,7 @@ import {
 } from './reading'
 import { importRead, separate, type Separation } from './reconcile'
 import { changeEntry, expireTrash, validateJournal, writeNote, type JournalAction, type JournalEntry, type Note } from './journal'
+import { checkOriginal } from './photo'
 import { planUndo } from './undoImport'
 import { protectedRating, ratingState, resolveRating } from './importRatings'
 import { mapCsv, type Csv, type ReviewedRow, parseCsv, proposedRating, reviewCsv, type CsvMapping } from './csv'
@@ -33,7 +34,7 @@ export type UnfinishedBook = Work & { completed: false; attempts: Attempt[]; rea
 export type CatalogBook = CompletedBook | UnfinishedBook
 
 // Keep the original stores and insertion keys. Older clients cannot safely
-// protect notes or series membership on undo, or distinguish live entries from trash.
+// protect notes or series membership on undo, distinguish live entries from trash or export original photos.
 const storeName = 'completed-books'
 const placementStore = 'nook-placements'
 const stageStore = 'csv-stage'
@@ -41,7 +42,7 @@ const historyStore = 'import-history'
 
 function openCatalog(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('virtual-library-guest', 10)
+    const request = indexedDB.open('virtual-library-guest', 11)
     request.onupgradeneeded = event => {
       if (event.oldVersion < 1) {
         // The generated key records insertion order independently of reading dates.
@@ -525,7 +526,13 @@ export function saveNote(bookId: string, previous: JournalEntry | null, note: No
   })
 }
 
-export function changeJournalEntry(bookId: string, previous: JournalEntry, action: JournalAction) {
+export async function changeJournalEntry(bookId: string, previous: JournalEntry, action: JournalAction) {
+  if (typeof action === 'object' && 'attach' in action) {
+    // Detach the original from the file on disk and omit the local filename.
+    const original = new Blob([await action.attach.arrayBuffer()], { type: action.attach.type })
+    await checkOriginal(original)
+    action = { attach: original, caption: action.caption }
+  }
   return editBook(bookId, book => {
     changeEntry(book, previous, action)
     return book

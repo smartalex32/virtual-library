@@ -1,14 +1,15 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { BookOpenText, Feather, LockKeyhole, PenLine, Quote, Trash2, X } from 'lucide-react'
+import { BookOpenText, Feather, ImagePlus, LockKeyhole, PenLine, Quote, Trash2, X } from 'lucide-react'
 import { changeJournalEntry, saveNote, type CatalogBook, type GuestLibrary } from './catalog'
 import { attachments, expiresAt, referenceKinds, type JournalAction, type Revision, type Writing, type Attachment, type JournalEntry, type Passage } from './journal'
 import { dateLabel, editionLabel, historyOf, ReadingError } from './reading'
+import { PhotoFields, PhotoPrint } from './MemoryPhoto'
 import { JournalText } from './JournalText'
 import { WritingEditor } from './WritingEditor'
 import './history.css'
 import './journal.css'
 
-type Editor = { book: CatalogBook; entry: JournalEntry | null; quote?: boolean; writing?: Writing }
+type Editor = { book: CatalogBook; entry: JournalEntry | null; quote?: boolean; writing?: Writing; photo?: boolean }
 
 const examples = {
   Page: '42 or 42–45', Chapter: 'The Crossing', 'Ebook location': '1240–1256',
@@ -115,7 +116,9 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
     try {
       onSaved(await changeJournalEntry(book.id, entry, action))
       if (action === 'recover') showTrash(false)
-      setNotice(action === 'trash' ? 'Moved to Trash for 30 days.' :
+      setNotice(typeof action === 'object' && 'insert' in action ?
+        (action.insert ? 'Photo inserted in the book.' : 'Insert removed. Your original photo is still in the journal.') :
+        action === 'trash' ? 'Moved to Trash for 30 days.' :
         action === 'recover' ? 'Entry recovered.' : 'Revision restored. Your previous version is in History.')
     } catch (cause) {
       setError(cause instanceof ReadingError ? cause.message : 'Change not saved. Please try again.')
@@ -132,6 +135,14 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
     const data = new FormData(event.currentTarget)
     setSaving(true)
     try {
+      if (editor.photo && editor.entry) {
+        onSaved(await changeJournalEntry(editor.book.id, editor.entry, {
+          attach: data.get('photo') as File, caption: String(data.get('caption')),
+        }))
+        changeEditor()
+        setNotice('Photo saved and inserted in the book.')
+        return
+      }
       const library = await saveNote(editor.book.id, editor.entry, {
         text: String(data.get('text')),
         eventDate: String(data.get('eventDate')).trim() || null,
@@ -145,7 +156,8 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
       changeEditor()
       setNotice(editor.quote ? 'Quote saved.' : 'Note saved.')
     } catch (cause) {
-      setError(cause instanceof ReadingError ? cause.message : 'Entry not saved. Copy your text or free up space and retry.')
+      setError(cause instanceof ReadingError ? cause.message : editor.photo ?
+        'Photo not saved. Check the file or free up space and try again.' : 'Entry not saved. Copy your text or free up space and retry.')
       requestAnimationFrame(() => alert.current?.scrollIntoView({ block: 'nearest' }))
     } finally {
       setSaving(false)
@@ -162,29 +174,36 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
     }}>
     {!editor && <button className="dismiss" aria-label="Close journal" disabled={saving} onClick={exit}><X size={20} aria-hidden /></button>}
     <h2 id="journal-heading" ref={heading} tabIndex={-1}>
-      {editor ? (editor.entry ? 'Edit ' : 'New ') + noun : trash ? 'Journal trash' : work ? 'Book journal' : 'Reading journal'}
+      {editor?.photo ? 'Add a photo' : editor ? (editor.entry ? 'Edit ' : 'New ') + noun : trash ? 'Journal trash' : work ? 'Book journal' : 'Reading journal'}
     </h2>
     {context && <p className="journal-book"><bdi>{context.title}</bdi> · <bdi>{context.author}</bdi></p>}
     <p className="privacy"><LockKeyhole size={15} aria-hidden />Private · This browser only</p>
     {editor?.writing ? <WritingEditor book={editor.book} entry={editor.entry} writing={editor.writing}
       onSaved={onSaved} done={() => changeEditor()} /> : editor ? <form onSubmit={save}>
       <fieldset disabled={saving}>
-        {editor.quote ? <PassageFields book={editor.book} entry={editor.entry} /> : <label>Attach to
-          <select name="target" defaultValue={editor.entry?.target ?? 'work'}>
-            {[...attachments(editor.book)].map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-          </select>
-        </label>}
-        <label>{editor.quote ? 'Quotation' : 'Note'}
-          <textarea dir="auto" name="text" rows={4} required defaultValue={editor.entry?.text} />
-        </label>
-        <label>Event date
-          <input name="eventDate" aria-describedby="date-help" defaultValue={editor.entry?.eventDate ?? ''} />
-        </label>
-        <p id="date-help">Use <span>2010-05-12</span>, <span>2010-05</span>, 2010 or ~2010. Leave blank if unknown.</p>
+        {editor.photo && editor.entry ? <>
+          <div className="photo-entry">
+            <JournalText note={editor.entry} label={attachments(editor.book).get(editor.entry.target)!} />
+          </div>
+          <PhotoFields setError={setError} />
+        </> : <>
+          {editor.quote ? <PassageFields book={editor.book} entry={editor.entry} /> : <label>Attach to
+            <select name="target" defaultValue={editor.entry?.target ?? 'work'}>
+              {[...attachments(editor.book)].map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+          </label>}
+          <label>{editor.quote ? 'Quotation' : 'Note'}
+            <textarea dir="auto" name="text" rows={4} required defaultValue={editor.entry?.text} />
+          </label>
+          <label>Event date
+            <input name="eventDate" aria-describedby="date-help" defaultValue={editor.entry?.eventDate ?? ''} />
+          </label>
+          <p id="date-help">Use <span>2010-05-12</span>, <span>2010-05</span>, 2010 or ~2010. Leave blank if unknown.</p>
+        </>}
         <div ref={alert} role="alert">{error}</div>
         <div className="history-actions">
           <button type="button" className="secondary" onClick={() => changeEditor()}>Cancel</button>
-          <button>{saving ? 'Saving…' : 'Save ' + noun}</button>
+          <button>{saving ? 'Saving…' : editor.photo ? 'Save photo' : 'Save ' + noun}</button>
         </div>
       </fieldset>
     </form> : <>
@@ -213,6 +232,7 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
       {entries.map(({ book, entry, targets }) => <article key={book.id + ':' + entry.id}>
         {!work && <h3><bdi>{book.title}</bdi> · <bdi>{book.author}</bdi></h3>}
         <JournalText note={entry} label={targets.get(entry.target)!} />
+        {entry.photo && <PhotoPrint photo={entry.photo} />}
         <p>Event · {dateLabel(entry.eventDate)}</p>
         <p>Written · <Written at={entry.createdAt} /></p>
         {entry.modifiedAt !== entry.createdAt && <p>Edited · <Written at={entry.modifiedAt} /></p>}
@@ -225,6 +245,13 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
               onClick={() => changeEditor({ book, entry, quote: !!entry.passage, writing: entry.writing })}>
               Edit {entry.writing?.toLowerCase() ?? (entry.passage ? 'quote' : 'note')}
             </button>
+            {entry.photo ? <button className="secondary" disabled={saving}
+              onClick={() => change(book, entry, { insert: !entry.photo!.inserted })}>
+              {entry.photo.inserted ? 'Remove book insert' : 'Insert in book'}
+            </button> : <button className="secondary" disabled={saving}
+              onClick={() => changeEditor({ book, entry, photo: true })}>
+              <ImagePlus size={16} aria-hidden />Add photo
+            </button>}
             <button className="secondary" disabled={saving} onClick={() => change(book, entry, 'trash')}>
               <Trash2 size={16} aria-hidden />Trash
             </button>

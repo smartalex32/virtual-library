@@ -1,3 +1,4 @@
+import type { MemoryPhoto } from './photo'
 import type { CatalogBook } from './catalog'
 import { checkDate, dateLabel, editionLabel, historyOf, ReadingError } from './reading'
 
@@ -10,6 +11,7 @@ export type Revision = Note & { modifiedAt: string }
 export type JournalEntry = Revision & {
   id: string
   createdAt: string
+  photo?: MemoryPhoto
   revisions?: Revision[]
   deletedAt?: string
 }
@@ -84,6 +86,9 @@ export function validateJournal(book: CatalogBook) {
     if (!entry || typeof entry.id !== 'string' || !entry.id.trim() || ids.has(entry.id) ||
         !timestamp(entry.createdAt) || !timestamp(entry.modifiedAt)) throw new ReadingError('Invalid journal entry.')
     ids.add(entry.id)
+    if (entry.photo !== undefined && (!entry.photo || !(entry.photo.original instanceof Blob) ||
+        typeof entry.photo.caption !== 'string' || !entry.photo.caption.trim() ||
+        typeof entry.photo.inserted !== 'boolean')) throw new ReadingError('Enter a caption for your photo.')
     if (entry.deletedAt !== undefined && (!timestamp(entry.deletedAt) || !new Date(expiresAt(entry.deletedAt)).toJSON()) ||
         entry.revisions !== undefined && !Array.isArray(entry.revisions)) {
       throw new ReadingError('Invalid journal history.')
@@ -139,6 +144,7 @@ export function writeNote(book: CatalogBook, previous: JournalEntry | null, note
 }
 
 export type JournalAction = 'trash' | 'recover' | { restore: number }
+  | { attach: Blob; caption: string } | { insert: boolean }
 
 export function changeEntry(book: CatalogBook, previous: JournalEntry, action: JournalAction) {
   const saved = current(book, previous)
@@ -148,6 +154,15 @@ export function changeEntry(book: CatalogBook, previous: JournalEntry, action: J
   } else if (action === 'trash') {
     if (saved.deletedAt) throw new ReadingError('This entry is already in Trash.')
     saved.deletedAt = new Date().toISOString()
+  } else if ('attach' in action || 'insert' in action) {
+    if (saved.deletedAt) throw new ReadingError('Recover this entry before editing it.')
+    if ('attach' in action) {
+      if (saved.photo) throw new ReadingError('This entry already has a photo.')
+      saved.photo = { original: action.attach, caption: action.caption.trim(), inserted: true }
+    } else {
+      if (!saved.photo) throw new ReadingError('Photo unavailable.')
+      saved.photo.inserted = action.insert
+    }
   } else {
     const version = saved.revisions?.[action.restore]
     if (!Number.isInteger(action.restore) || !version) throw new ReadingError('Revision unavailable.')
