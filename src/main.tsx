@@ -121,6 +121,7 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
             <div>
               <h3><bdi>{book.title}</bdi></h3>
               <p><bdi>{book.author}</bdi></p>
+              {book.favorite && <strong className="reading-state">Favorite</strong>}
               <strong className="reading-state">{last.state === 'planned' ? 'Planned' :
                 (last.state === 'reading' ? 'Reading' : 'Abandoned') + ' · ' + last.percent + '%'}</strong>
             </div>
@@ -184,6 +185,7 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
                     <span className="completed"><Check size={16} aria-hidden /> Finished · {location}</span>
                     {omnibus && <p><Credit volume={omnibus} /></p>}
                     {extras.length > 0 && !book.display?.archived && <p><bdi>{primary.label}</bdi></p>}
+                    {book.favorite && <strong className="reading-state">Favorite</strong>}
                     {rating !== null && <strong className="reading-state">Overall · {rating} / 5</strong>}
                     {book.attempts?.at(-1)?.state === 'reading' &&
                       <strong className="reading-state">Rereading · {book.attempts.at(-1)!.percent}%</strong>}

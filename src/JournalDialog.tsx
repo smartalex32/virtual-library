@@ -1,15 +1,17 @@
-import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { BookOpenText, Feather, ImagePlus, LockKeyhole, PenLine, Quote, Trash2, X } from 'lucide-react'
-import { changeJournalEntry, saveNote, type CatalogBook, type GuestLibrary } from './catalog'
-import { attachments, expiresAt, referenceKinds, type JournalAction, type Revision, type Writing, type Attachment, type JournalEntry, type Passage } from './journal'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { BookOpenText, Feather, Heart, ImagePlus, Tags, LockKeyhole, PenLine, Quote, Trash2, X } from 'lucide-react'
+import { changeJournalEntry, openLibrary, saveNote, setAnniversaries, setBookPreference, type CatalogBook, type GuestLibrary } from './catalog'
+import { personalTags, attachments, expiresAt, referenceKinds, type JournalAction, type Revision, type Writing, type Attachment, type JournalEntry, type Passage } from './journal'
 import { dateLabel, editionLabel, historyOf, ReadingError } from './reading'
 import { PhotoFields, PhotoPrint } from './MemoryPhoto'
 import { JournalText } from './JournalText'
+import { JournalBrowse, TagFields } from './JournalBrowse'
+import { journalTimeline, type JournalFilter } from './journalTimeline'
 import { WritingEditor } from './WritingEditor'
 import './history.css'
 import './journal.css'
 
-type Editor = { book: CatalogBook; entry: JournalEntry | null; quote?: boolean; writing?: Writing; photo?: boolean }
+type Editor = { book: CatalogBook; entry: JournalEntry | null; quote?: boolean; writing?: Writing; photo?: boolean; tags?: boolean }
 
 const examples = {
   Page: '42 or 42–45', Chapter: 'The Crossing', 'Ebook location': '1240–1256',
@@ -73,6 +75,7 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const alert = useRef<HTMLDivElement>(null)
+  const channel = useRef<BroadcastChannel | null>(null)
   const [editor, edit] = useState<Editor>()
   const [trash, showTrash] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -83,14 +86,10 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
   const context = editor?.book ?? work
   const canQuote = work?.completed && historyOf(work).editions.length > 0
   const noun = editor?.writing?.toLowerCase() ?? (editor?.quote ? 'quote' : 'note')
-  const all = (work ? [work] : books).flatMap(book => {
-    if (!book.journal?.length) return []
-    const targets = attachments(book)
-    return book.journal.map(entry => ({ book, entry, targets }))
-  }).sort((a, b) => b.entry.modifiedAt.localeCompare(a.entry.modifiedAt))
-
-  const removed = all.filter(({ entry }) => entry.deletedAt && expiresAt(entry.deletedAt) > Date.now())
-  const entries = trash ? removed : all.filter(({ entry }) => !entry.deletedAt)
+  const [filter, setFilter] = useState<JournalFilter>({})
+  const timeline = journalTimeline(library, filter, work)
+  const { removed } = timeline
+  const entries = trash ? removed : timeline.entries
 
   useLayoutEffect(() => {
     const modal = dialog.current!
@@ -103,10 +102,66 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
     dialog.current!.scrollTop = 0
   }, [editor, trash])
 
+  // Notify other open journals without putting any journal content on the channel.
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return
+    const updates = new BroadcastChannel('journal-changes')
+    channel.current = updates
+    return () => { channel.current = null; updates.close() }
+  }, [])
+
+  useEffect(() => {
+    if (editor || saving || workId) return
+    let active = true
+    function refresh() {
+      openLibrary().then(saved => {
+        if (!active) return
+        onSaved(saved)
+        if (!saved.anniversaries) setFilter(current => current.today ? {} : current)
+      }, () => {
+        if (active) {
+          setFilter({})
+          setError('Couldn’t refresh your journal. Reopen your library to try again.')
+        }
+      })
+    }
+    const updates = channel.current
+    updates?.addEventListener('message', refresh)
+    refresh()
+    return () => { active = false; updates?.removeEventListener('message', refresh) }
+  }, [editor, saving, workId, onSaved])
+
+  function publish(saved: GuestLibrary) {
+    onSaved(saved)
+    channel.current?.postMessage('refresh')
+  }
+
   function changeEditor(next?: Editor) {
     setNotice('')
     setError('')
     edit(next)
+  }
+
+  function updateFilter(next: JournalFilter) {
+    setNotice('')
+    setFilter(next)
+  }
+
+  async function preference(request: Promise<GuestLibrary>) {
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      const saved = await request
+      publish(saved)
+      if (!saved.anniversaries && filter.today) setFilter({})
+    } catch (cause) {
+      setError(cause instanceof ReadingError ? cause.message : 'Preference not saved. Please try again.')
+      heading.current?.focus()
+      dialog.current!.scrollTop = 0
+    } finally {
+      setSaving(false)
+    }
   }
 
   async function change(book: CatalogBook, entry: JournalEntry, action: JournalAction) {
@@ -114,8 +169,11 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
     setError('')
     setNotice('')
     try {
-      onSaved(await changeJournalEntry(book.id, entry, action))
-      if (action === 'recover') showTrash(false)
+      publish(await changeJournalEntry(book.id, entry, action))
+      if (action === 'recover') {
+        showTrash(false)
+        setFilter({})
+      }
       setNotice(typeof action === 'object' && 'insert' in action ?
         (action.insert ? 'Photo inserted in the book.' : 'Insert removed. Your original photo is still in the journal.') :
         action === 'trash' ? 'Moved to Trash for 30 days.' :
@@ -135,8 +193,14 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
     const data = new FormData(event.currentTarget)
     setSaving(true)
     try {
+      if (editor.tags && editor.entry) {
+        publish(await changeJournalEntry(editor.book.id, editor.entry, { tags: String(data.get('tags')).split(',') }))
+        changeEditor()
+        setNotice('Tags saved.')
+        return
+      }
       if (editor.photo && editor.entry) {
-        onSaved(await changeJournalEntry(editor.book.id, editor.entry, {
+        publish(await changeJournalEntry(editor.book.id, editor.entry, {
           attach: data.get('photo') as File, caption: String(data.get('caption')),
         }))
         changeEditor()
@@ -152,7 +216,7 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
           value: String(data.get('reference') ?? '').trim(),
         } }),
       })
-      onSaved(library)
+      publish(library)
       changeEditor()
       setNotice(editor.quote ? 'Quote saved.' : 'Note saved.')
     } catch (cause) {
@@ -174,14 +238,16 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
     }}>
     {!editor && <button className="dismiss" aria-label="Close journal" disabled={saving} onClick={exit}><X size={20} aria-hidden /></button>}
     <h2 id="journal-heading" ref={heading} tabIndex={-1}>
-      {editor?.photo ? 'Add a photo' : editor ? (editor.entry ? 'Edit ' : 'New ') + noun : trash ? 'Journal trash' : work ? 'Book journal' : 'Reading journal'}
+      {editor?.tags ? 'Edit tags' : editor?.photo ? 'Add a photo' : editor ? (editor.entry ? 'Edit ' : 'New ') + noun : trash ? 'Journal trash' : work ? 'Book journal' : 'Reading journal'}
     </h2>
     {context && <p className="journal-book"><bdi>{context.title}</bdi> · <bdi>{context.author}</bdi></p>}
     <p className="privacy"><LockKeyhole size={15} aria-hidden />Private · This browser only</p>
     {editor?.writing ? <WritingEditor book={editor.book} entry={editor.entry} writing={editor.writing}
-      onSaved={onSaved} done={() => changeEditor()} /> : editor ? <form onSubmit={save}>
+      onSaved={publish} done={() => changeEditor()} /> : editor ? <form onSubmit={save}>
       <fieldset disabled={saving}>
-        {editor.photo && editor.entry ? <>
+        {editor.tags && editor.entry ? <TagFields entry={editor.entry}
+          tags={personalTags(books.flatMap(book => book.journal?.flatMap(e => e.deletedAt ? [] : e.tags ?? []) ?? []))} />
+          : editor.photo && editor.entry ? <>
           <div className="photo-entry">
             <JournalText note={editor.entry} label={attachments(editor.book).get(editor.entry.target)!} />
           </div>
@@ -203,12 +269,26 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
         <div ref={alert} role="alert">{error}</div>
         <div className="history-actions">
           <button type="button" className="secondary" onClick={() => changeEditor()}>Cancel</button>
-          <button>{saving ? 'Saving…' : editor.photo ? 'Save photo' : 'Save ' + noun}</button>
+          <button>{saving ? 'Saving…' : editor.tags ? 'Save tags' : editor.photo ? 'Save photo' : 'Save ' + noun}</button>
         </div>
       </fieldset>
     </form> : <>
       <div role="status">{notice}</div>
       <div role="alert">{error}</div>
+      {!work && !trash && <JournalBrowse filter={filter} update={updateFilter} tags={timeline.tags}
+        enabled={!!library.anniversaries} toggle={enabled => preference(setAnniversaries(enabled))}
+        saving={saving} anniversaries={timeline.anniversaries} count={entries.length} total={timeline.total} />}
+      {work && !trash && <div className="journal-preferences">
+        <button className="secondary" aria-pressed={!!work.favorite} disabled={saving}
+          onClick={() => preference(setBookPreference(work.id, 'favorite', !work.favorite))}>
+          <Heart size={17} fill={work.favorite ? 'currentColor' : 'none'} aria-hidden />Favorite
+        </button>
+        <label className="journal-check">
+          <input type="checkbox" checked={!!work.excludeAnniversaries} disabled={saving}
+            onChange={e => preference(setBookPreference(work.id, 'excludeAnniversaries', e.target.checked))} />
+          Exclude book from anniversaries
+        </label>
+      </div>}
       {work && !trash && <fieldset disabled={saving} className="journal-actions">
         <button onClick={() => changeEditor({ book: work, entry: null, writing: 'Review' })}>
           <BookOpenText size={18} aria-hidden />Write a review
@@ -228,10 +308,12 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
         {trash ? 'Back to journal' : 'Trash (' + removed.length + ')'}
       </button>}
       {trash && <p>Entries stay here for 30 days after deletion.</p>}
-      {!trash && !entries.length && <p>{work ? 'No notes for this book yet.' : 'Choose Journal beside a book to write your first note.'}</p>}
+      {!trash && !entries.length && <p>{filter.today && !timeline.anniversaries ? 'No anniversaries today.' :
+        timeline.total ? 'No matching entries. Try clearing the filters.' : work ? 'No notes for this book yet.' : 'Choose Journal beside a book to write your first note.'}</p>}
       {entries.map(({ book, entry, targets }) => <article key={book.id + ':' + entry.id}>
         {!work && <h3><bdi>{book.title}</bdi> · <bdi>{book.author}</bdi></h3>}
         <JournalText note={entry} label={targets.get(entry.target)!} />
+        {!!entry.tags?.length && <p className="entry-tags">{entry.tags.map(tag => <bdi key={tag}>{tag}</bdi>)}</p>}
         {entry.photo && <PhotoPrint photo={entry.photo} />}
         <p>Event · {dateLabel(entry.eventDate)}</p>
         <p>Written · <Written at={entry.createdAt} /></p>
@@ -240,10 +322,19 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
           <p>Recover before <Written at={new Date(expiresAt(entry.deletedAt)).toISOString()} /></p>
           <button className="secondary" disabled={saving} onClick={() => change(book, entry, 'recover')}>Recover entry</button>
         </> : <>
+          <label className="journal-check">
+            <input type="checkbox" checked={!!entry.excludeAnniversaries} disabled={saving}
+              onChange={e => preference(changeJournalEntry(book.id, entry, { excludeAnniversaries: e.target.checked }))} />
+            Exclude entry from anniversaries
+          </label>
+          {book.excludeAnniversaries && <p>This book is excluded from anniversaries.</p>}
           <div className="entry-actions">
             <button className="secondary" disabled={saving}
               onClick={() => changeEditor({ book, entry, quote: !!entry.passage, writing: entry.writing })}>
               Edit {entry.writing?.toLowerCase() ?? (entry.passage ? 'quote' : 'note')}
+            </button>
+            <button className="secondary" disabled={saving} onClick={() => changeEditor({ book, entry, tags: true })}>
+              <Tags size={16} aria-hidden />Tags
             </button>
             {entry.photo ? <button className="secondary" disabled={saving}
               onClick={() => change(book, entry, { insert: !entry.photo!.inserted })}>
