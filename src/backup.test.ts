@@ -6,6 +6,7 @@ import {
   removeWorkFromCollection, reserveGap, restoreCatalog, saveShelfGroup, setBookLocked, setShelfLocked, ShelfHistory, type GuestLibrary,
 } from './catalog'
 import { isShelved, shelves } from './nook'
+import { previewOrganization } from './organize'
 
 const input = { title: '雪国', author: '川端 康成', completed: true }
 
@@ -275,6 +276,39 @@ test('version 18 export and restore preserve manual and saved-filter collections
   ]
   for (const invalid of [
     JSON.stringify({ ...JSON.parse(exported), version: 17 }),
+    ...await Promise.all(invalidEdits.map(edit => rewrite(exported, edit))),
+  ]) {
+    await expect(restoreCatalog(invalid)).rejects.toThrow()
+    expect(await openLibrary()).toEqual({ books: [], placements: [] })
+  }
+})
+
+test('version 19 export and restore preserve layout snapshots and reject invalid snapshot payloads', async () => {
+  const base = await example()
+  expect(JSON.parse(await exportCatalog()).version).toBeLessThan(19)
+
+  const history = new ShelfHistory()
+  const preview = previewOrganization(base, { order: 'title', density: 'balanced' })
+  const organized = await history.confirmOrganization(base, preview)
+  expect(organized.layoutSnapshots).toHaveLength(1)
+
+  const exported = await exportCatalog()
+  expect(JSON.parse(exported).version).toBe(19)
+
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  expect(await restoreCatalog(exported)).toEqual(organized)
+  expect(await openLibrary()).toEqual(organized)
+  await expect(restoreCatalog(exported)).rejects.toThrow(/empty guest library/)
+
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  const invalidEdits: ((data: GuestLibrary) => void)[] = [
+    data => { data.layoutSnapshots![0].name = '  ' },
+    data => { data.layoutSnapshots![0].createdAt = 'not-a-date' },
+    data => { data.layoutSnapshots![0].placements[0].bookId = 'missing-book' },
+    data => { data.layoutSnapshots = [] },
+  ]
+  for (const invalid of [
+    JSON.stringify({ ...JSON.parse(exported), version: 18 }),
     ...await Promise.all(invalidEdits.map(edit => rewrite(exported, edit))),
   ]) {
     await expect(restoreCatalog(invalid)).rejects.toThrow()

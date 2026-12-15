@@ -4,6 +4,7 @@ import { expireTrash, validateJournal, type JournalEntry } from './journal'
 import { historyOf, validateAttempts, validateHistory, validateImportRecord, listState } from './reading'
 import type { CatalogBook, GuestLibrary } from './catalog'
 import { isShelved, validateArrangement } from './nook'
+import { validateLayoutSnapshots } from './organize'
 import { validateCollections } from './collections'
 import { validateDisplay, volumes } from './display'
 
@@ -46,7 +47,8 @@ export async function encodeCatalog(library: GuestLibrary) {
     library.placements.some(p => isShelved(p) && p.locked === true)
   const hasArrangements = library.placements.some(p =>
     isShelved(p) && (p.orientation !== 'upright' || p.elevation !== undefined))
-  const version = library.collections !== undefined ? 18
+  const version = library.layoutSnapshots !== undefined ? 19
+    : library.collections !== undefined ? 18
     : library.groups !== undefined ? 17
     : hasArrangements ? 16
     : hasProtection ? 15
@@ -70,7 +72,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       (library.anniversaries !== undefined && (data.version < 10 || typeof library.anniversaries !== 'boolean')) ||
@@ -154,8 +156,12 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   if (data.version < 18 && library.collections !== undefined) {
     throw new Error('Unsupported collections.')
   }
+  if (data.version < 19 && library.layoutSnapshots !== undefined) {
+    throw new Error('Unsupported layout snapshots.')
+  }
   validateCollections(library.collections, ids)
   validateArrangement(library.placements, intended, library.protection, library.groups)
+  validateLayoutSnapshots(library.layoutSnapshots, intended, bindings)
   const managed = new Set(bindings.values())
   for (const { bookId, copyId } of library.placements) {
     if ((managed.has(bookId) || bindings.has(copyId)) && bindings.get(copyId) !== bookId) {

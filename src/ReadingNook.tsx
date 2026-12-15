@@ -3,10 +3,11 @@ import { intendedVolumes, volumes } from './display'
 import { FocusButton } from './ShelfFocus'
 import { Carry, type Carrying } from './Carry'
 import { Explore } from './Explore'
-import { Layers, Lock, Plus, Redo2, Undo2 } from 'lucide-react'
+import { Layers, Lock, Plus, Redo2, SlidersHorizontal, Undo2 } from 'lucide-react'
 import { saveShelfGroup, ShelfHistory, ungroupCopies, type CompletedBook, type GuestLibrary } from './catalog'
 import { ReservedGaps, ShelfEditor, Spines } from './ShelfEditor'
 import { GroupEditor } from './GroupEditor'
+import { OrganizeDialog } from './OrganizeDialog'
 import { ShelfProtectionDialog } from './ShelfProtectionDialog'
 import { ReadingError } from './reading'
 import {
@@ -55,7 +56,9 @@ export function ReadingNook({
   const { books, placements } = library
   const [precise, setPrecise] = useState(false)
   const [protecting, setProtecting] = useState(false)
+  const [organizing, setOrganizing] = useState(false)
   const protectTrigger = useRef<HTMLButtonElement>(null)
+  const organizeTrigger = useRef<HTMLButtonElement>(null)
   const groupTrigger = useRef<HTMLButtonElement>(null)
   const current = placements.find(p => p.bookId === selected?.id)
   const desk = placements.find(p => !isShelved(p))
@@ -255,6 +258,15 @@ export function ReadingNook({
           {!demo && !carrying && <button ref={protectTrigger} className="secondary protect-trigger" onClick={() => setProtecting(true)}>
             <Lock size={17} aria-hidden />Protect shelves
           </button>}
+          {!demo && !carrying && books.length > 0 && (
+            <button ref={organizeTrigger} className="secondary organize-trigger" aria-haspopup="dialog" onClick={() => {
+              setError('')
+              setNotice(undefined)
+              setOrganizing(true)
+            }}>
+              <SlidersHorizontal size={17} aria-hidden />Organize shelves
+            </button>
+          )}
           {!demo && !carrying && shelvedCount >= 2 && (
             <button ref={groupTrigger} className="secondary group-trigger" onClick={() => {
               setError('')
@@ -357,6 +369,22 @@ export function ReadingNook({
           exit={() => {
             setProtecting(false)
             requestAnimationFrame(() => protectTrigger.current?.focus())
+          }}
+        />
+      )}
+      {organizing && !demo && !selected && !grouping && !carrying && (
+        <OrganizeDialog
+          library={catalog}
+          history={history}
+          onSaved={(saved, text) => {
+            setNotice({ library: saved, text })
+            onSaved?.(saved)
+            setOrganizing(false)
+            room.current?.focus()
+          }}
+          exit={() => {
+            setOrganizing(false)
+            requestAnimationFrame(() => organizeTrigger.current?.focus())
           }}
         />
       )}
