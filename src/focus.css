@@ -82,6 +82,7 @@ dialog.shelf-focus button {
 .walnut {
   --scale: 1;
   --run: calc(var(--scale) * clamp(440px, 60vw, 600px));
+  --shelf-h: min(calc(41dvh * var(--scale)), 49dvh, 440px);
   --grain: repeating-linear-gradient(3deg, #ffbf6410 0 1px, #17070620 3px, transparent 6px 10px);
   width: max-content;
   min-width: 100%;
@@ -98,7 +99,7 @@ dialog.shelf-focus button {
 .walnut[data-zoom="1"] { --scale: 1.5; }
 .walnut[data-zoom="2"] { --scale: 2; }
 .walnut > * {
-  height: min(calc(41dvh * var(--scale)), 49dvh, 440px);
+  height: var(--shelf-h);
   min-height: 150px;
 }
 [data-binding="0"] { --cloth: var(--pine); }
@@ -109,15 +110,68 @@ dialog.shelf-focus button {
   display: grid;
   place-items: center;
   grid-template-rows: minmax(0, 1fr);
-  color: #fff2d1;
+  color: var(--binding-ink, #fff2d1);
   border: 0;
   border-radius: 8% 8% 4% 4%;
   background:
     linear-gradient(90deg, #0008, #fff1 13%, #fff2 24%, transparent 42%, #0003 85%, #0009),
     repeating-linear-gradient(0deg, transparent 0 2px, #21100918 3px),
-    var(--cloth);
+    var(--binding-color, var(--cloth));
   box-shadow: inset 0 2px 2px #ffefb34d, -4px 0 8px #13080380;
   padding: 6% 0;
+  overflow: hidden;
+}
+.shelf-focus .binding[data-spine-type="modern-sans"] bdi { font-family: 'DM Sans Variable', sans-serif; }
+.shelf-focus .binding[data-spine-type="italic-literary"] bdi { font-style: italic; }
+.shelf-focus .binding[data-spine-type="bold-display"] { background-color: var(--binding-secondary, #1c2f3d); }
+.shelf-focus .binding[data-spine-type="ink-stamped"] bdi { border-inline-color: var(--binding-ink, #fff2d1); }
+.shelf-focus .binding[data-material="paperback"] { border-radius: 3% 3% 2% 2%; }
+.shelf-focus .binding[data-material="linen"] {
+  background-image:
+    repeating-linear-gradient(0deg, #fff1 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, #0001 0 1px, transparent 1px 3px);
+}
+.shelf-focus .binding[data-wear="light"],
+.shelf-focus .binding[data-wear="well-loved"] { filter: sepia(.14); }
+.binding-art-img, .binding-cover-art {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.binding-art-img, .binding-cover-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.binding-art-img { opacity: .45; }
+.binding-cover-art {
+  display: grid;
+  place-items: center;
+  background: var(--binding-secondary, #1a120d);
+  opacity: .56;
+}
+.binding-cover-art[data-square="true"] { padding: 8%; }
+.binding-cover-art[data-square="true"] img { width: 100%; height: auto; aspect-ratio: 1; }
+.binding-format-mark {
+  position: absolute;
+  bottom: 7%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  color: var(--binding-foil, #efc275);
+  pointer-events: none;
+}
+.shelf-focus .binding[data-format] bdi { padding-bottom: 1.8em; }
+.binding[data-orientation="stacked"] .binding-format-mark {
+  bottom: 50%;
+  left: auto;
+  right: .55em;
+  transform: translateY(50%);
+}
+.walnut .binding-stack .binding[data-orientation="stacked"][data-format] bdi {
+  padding-bottom: 0;
+  padding-right: 1.8em;
 }
 .walnut button.binding {
   grid-template-columns: minmax(0, 1fr);
@@ -130,10 +184,12 @@ dialog.shelf-focus button {
     content: '✦';
     position: absolute;
     bottom: 8%;
-    color: #efc275;
+    color: var(--binding-foil, #efc275);
     font-size: .8em;
     text-shadow: 0 1px #55311c;
   }
+  .binding[data-format]::after,
+  .binding[data-material="paperback"]::after { content: none; }
   .shelf-focus .binding bdi { padding-bottom: 1.6em; }
 }
 .walnut button.binding[data-locked] {
@@ -174,10 +230,12 @@ dialog.shelf-focus button {
   z-index: 1;
 }
 .binding bdi {
+  position: relative;
+  z-index: 1;
   writing-mode: vertical-rl;
   font: 600 1em var(--serif);
   text-shadow: 1px 1px 1px #100802;
-  border-inline: .26em double #e7bc6c;
+  border-inline: .26em double var(--binding-foil, #e7bc6c);
   text-align: center;
   padding: .4em 0;
   width: 100%;
@@ -224,7 +282,7 @@ dialog.shelf-focus button {
   background:
     linear-gradient(90deg, #0008 0 22%, #e7bc6c 22% 25%, transparent 25%),
     linear-gradient(90deg, transparent 25%, #fff2 40%, transparent 90%, #0003),
-    var(--cloth);
+    var(--binding-color, var(--cloth));
 }
 .binding[data-orientation="angled"] bdi { padding-inline: 30% 0; }
 .binding[data-orientation="stacked"] bdi, .binding[data-orientation="face-out"] bdi, .binding[data-orientation="angled"] bdi {
@@ -275,8 +333,8 @@ dialog.shelf-focus button {
 /* One em represents 10 mm. Rotate each face about the middle of the volume. */
 .volume {
   font-size: min(2.9cqw, 2.95cqh);
-  width: 15em;
-  height: 22em;
+  width: var(--vol-d, 15em);
+  height: var(--vol-h, 22em);
   transform-style: preserve-3d;
   pointer-events: none;
 }
@@ -291,14 +349,54 @@ dialog.shelf-focus button {
   gap: 1em;
   background:
     linear-gradient(90deg, #0b030349, #fff2 2%, #0005 5%, #fff1 6%, transparent 10%, #0002),
-    repeating-linear-gradient(40deg, #fff1 0 .05em, transparent .08em .22em), var(--cloth);
+    repeating-linear-gradient(40deg, #fff1 0 .05em, transparent .08em .22em), var(--binding-color, var(--cloth));
   box-shadow: inset 0 0 1em #14070299, inset .12em .16em .16em #ffecbf88;
   border-radius: .08em;
-  color: #ffdfa1;
+  color: var(--binding-ink, #ffdfa1);
   text-shadow: 0 .06em .04em #190c05;
+  overflow: hidden;
 }
-.cover::before { content: ''; position: absolute; inset: .8em; border: .26em double #dfb573; }
+.cover::before { content: ''; position: absolute; inset: .8em; border: .26em double var(--binding-foil, #dfb573); }
+.cover-art {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  background: var(--binding-secondary, #1c120d);
+}
+.cover-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.cover-art[data-square="true"] {
+  padding: 1.4em;
+}
+.cover-art[data-square="true"] img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border: .2em solid var(--binding-foil, #dfb573);
+}
+.cover-format-mark {
+  position: absolute;
+  bottom: 1.1em;
+  right: 1.1em;
+  z-index: 2;
+  color: var(--binding-foil, #dfb573);
+}
+.volume[data-cover-style="minimal"] .cover::before { border-width: .12em; }
+.volume[data-cover-style="framed"] .cover::before { inset: 1.1em; border-width: .35em double var(--binding-foil, #dfb573); }
+.volume[data-cover-style="typographic"] .cover bdi:first-child { text-transform: uppercase; letter-spacing: .04em; }
+.volume[data-material="paperback"] .cover::before { border-width: .12em; }
+.volume[data-wear="light"] .cover,
+.volume[data-wear="well-loved"] .cover { filter: sepia(.14); }
 .cover bdi {
+  position: relative;
+  z-index: 1;
   font: 500 1.05em/1.25 var(--serif);
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -308,17 +406,17 @@ dialog.shelf-focus button {
 }
 .cover bdi:first-child { font-size: 1.6em; -webkit-line-clamp: 4; }
 .cover bdi.long-title { font-size: 1.2em; -webkit-line-clamp: 5; }
-.cover span { font: 3em/1 Georgia, serif; }
-.front { transform: translateZ(1.5em); }
-.back { transform: rotateY(180deg) translateZ(1.5em); }
-.volume .binding, .pages { width: 3em; height: 100%; left: 6em; }
-.volume .binding { position: absolute; border-radius: 0; transform: rotateY(-90deg) translateZ(7.5em); }
-.pages { transform: rotateY(90deg) translateZ(7.5em); }
-.head, .tail { width: 100%; height: 3em; top: 9.5em; }
-.head { transform: rotateX(90deg) translateZ(11em); }
-.tail { transform: rotateX(-90deg) translateZ(11em); }
+.cover span { position: relative; z-index: 1; font: 3em/1 Georgia, serif; color: var(--binding-foil, #ffdfa1); }
+.front { transform: translateZ(calc(var(--vol-t, 3em) / 2)); }
+.back { transform: rotateY(180deg) translateZ(calc(var(--vol-t, 3em) / 2)); }
+.volume .binding, .pages { width: var(--vol-t, 3em); height: 100%; left: calc((var(--vol-d, 15em) - var(--vol-t, 3em)) / 2); }
+.volume .binding { position: absolute; border-radius: 0; transform: rotateY(-90deg) translateZ(calc(var(--vol-d, 15em) / 2)); }
+.pages { transform: rotateY(90deg) translateZ(calc(var(--vol-d, 15em) / 2)); }
+.head, .tail { width: 100%; height: var(--vol-t, 3em); top: calc((var(--vol-h, 22em) - var(--vol-t, 3em)) / 2); }
+.head { transform: rotateX(90deg) translateZ(calc(var(--vol-h, 22em) / 2)); }
+.tail { transform: rotateX(-90deg) translateZ(calc(var(--vol-h, 22em) / 2)); }
 .head, .tail, .pages {
-  border: .22em solid var(--cloth);
+  border: .22em solid var(--binding-color, var(--cloth));
   background: repeating-linear-gradient(var(--grain-angle, 0deg), #c4a371, #f7e8c1 .08em, #e2c999 .13em);
   box-shadow: inset 0 0 .45em #4f2c17;
 }
@@ -333,7 +431,7 @@ dialog.shelf-focus button {
   .metadata { max-height: min(30dvh, 160px); }
   .book-details { gap: 8px; }
   .shelf-nav .book-zoom { margin: auto; }
-  .walnut > * { height: min(calc(39dvh * var(--scale)), 100dvh - 340px, 420px); }
+  .walnut { --shelf-h: min(calc(39dvh * var(--scale)), 100dvh - 340px, 420px); }
   .browse-caption { font-size: 14px; }
   .walnut button.binding { font-size: clamp(15px, calc(var(--scale) * 2.5dvh), 24px); }
   .shelf-nav { margin-block: 0 10px; }
@@ -345,8 +443,8 @@ dialog.shelf-focus button {
   .shelf-focus { padding-block: 8px; }
   .shelf-nav { margin: 0 0 8px; }
   .walnut button.binding { font-size: clamp(13px, calc(var(--scale) * 3.4dvh), 17px); padding-block: 6px; }
-  .walnut { padding-top: 12px; border-width: 5px 10px 12px; }
-  .walnut > * { height: calc(100dvh - 224px); min-height: 106px; }
+  .walnut { padding-top: 12px; border-width: 5px 10px 12px; --shelf-h: calc(100dvh - 224px); }
+  .walnut > * { min-height: 106px; }
   .browse-caption { margin-top: 4px; font-size: 14px; }
   .book-details { gap: 6px; }
 }
@@ -356,7 +454,7 @@ dialog.shelf-focus button {
 @media (max-height: 530px) and (min-width: 510px) {
   .focus-bar { gap: 20px; margin-bottom: 8px; }
   .shelf-nav { order: 0; flex: 1; margin: 0; }
-  .walnut > * { height: calc(96dvh - 158px); }
+  .walnut { --shelf-h: calc(96dvh - 158px); }
 }
 @media (max-height: 530px) and (510px <= width < 680px) {
   .focus-bar h2 { display: none; }

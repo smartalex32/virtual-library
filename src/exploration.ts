@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { resolveBinding } from './binding'
 import { shelfTops } from './scene/furniture'
 import type { GuestLibrary } from './catalog'
 import { distance, route, walk } from './navigation'
@@ -63,6 +64,68 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
   const mobile = matchMedia('(pointer: coarse)').matches
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   let nook: ReturnType<typeof buildNook>
+  const bitmaps = new Map<Blob, ImageBitmap>()
+  let activeLibrary = library
+  let disposed = false
+
+  function bindingBlobs(saved: GuestLibrary): Set<Blob> {
+    const placedIds = new Set(saved.placements.map(p => p.bookId))
+    const blobs = new Set<Blob>()
+    for (const book of saved.books) {
+      if (!placedIds.has(book.id)) continue
+      const resolved = resolveBinding(book)
+      if (resolved.coverImage) blobs.add(resolved.coverImage)
+      if (resolved.spineImage) blobs.add(resolved.spineImage)
+    }
+    return blobs
+  }
+
+  function syncBitmaps(saved: GuestLibrary) {
+    const needed = bindingBlobs(saved)
+    for (const [blob, bitmap] of bitmaps.entries()) {
+      if (!needed.has(blob)) {
+        bitmap.close()
+        bitmaps.delete(blob)
+      }
+    }
+    const missing = [...needed].filter(blob => !bitmaps.has(blob))
+    if (!missing.length || typeof createImageBitmap !== 'function') return
+    void Promise.all(
+      missing.map(async blob => {
+        try {
+          const decoded = await createImageBitmap(blob)
+          return [blob, decoded] as const
+        } catch {
+          return undefined
+        }
+      }),
+    ).then(results => {
+      if (disposed) {
+        for (const entry of results) entry?.[1].close()
+        return
+      }
+      let added = false
+      const currentNeeded = bindingBlobs(activeLibrary)
+      for (const entry of results) {
+        if (!entry) continue
+        const [blob, decoded] = entry
+        if (!currentNeeded.has(blob)) {
+          decoded.close()
+          continue
+        }
+        bitmaps.set(blob, decoded)
+        added = true
+      }
+      if (added) {
+        try {
+          nook.refresh(activeLibrary, bitmaps)
+          update(0)
+        } catch {
+          events.failed()
+        }
+      }
+    })
+  }
 
   function resize() {
     const { clientWidth: width, clientHeight: height } = canvas
@@ -157,6 +220,9 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
 
   const observer = new ResizeObserver(resize)
   function dispose() {
+    disposed = true
+    for (const bitmap of bitmaps.values()) bitmap.close()
+    bitmaps.clear()
     abort.abort()
     cancelAnimationFrame(frame)
     observer.disconnect()
@@ -165,9 +231,10 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
   }
 
   try {
-    nook = buildNook(scene, library, { detail: mobile ? 'low' : 'high' })
+    nook = buildNook(scene, library, { detail: mobile ? 'low' : 'high', bitmaps })
     face('Entrance')
     update(0)
+    syncBitmaps(library)
   } catch (error) {
     dispose()
     throw error
@@ -267,8 +334,10 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
     dispose, travel, look, face,
     // Keep camera, route, key bindings and WebGL context across an accepted move.
     refresh(saved: GuestLibrary) {
+      activeLibrary = saved
+      syncBitmaps(saved)
       try {
-        nook.refresh(saved)
+        nook.refresh(saved, bitmaps)
         update(0)
       } catch {
         events.failed()

@@ -148,12 +148,12 @@ li::before {
   content: '';
   flex: 0 0 40px;
   height: 58px;
-  background: linear-gradient(to right, #0002 10%, #fff3 11%, transparent 15%), var(--pine);
-  border: 3px double #fcf5da;
+  background: linear-gradient(to right, #0002 10%, #fff3 11%, transparent 15%), var(--binding-color, var(--pine));
+  border: 3px double var(--binding-foil, #fcf5da);
   outline: 1px solid #62523433;
   border-radius: 4px 2px 2px 4px;
 }
-.layout li::before { background-color: var(--cloth); }
+.layout li::before { background-color: var(--binding-color, var(--cloth)); }
 .catalog-search {
   display: flex;
   align-items: center;

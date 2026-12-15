@@ -1,12 +1,13 @@
+import { recordedDimensionsFor } from './binding'
 import type { CompletedBook, GuestLibrary } from './catalog'
 import { formatDestination, resolveWorkDestination, workIdForVolume } from './destinations'
 import { intendedVolumes } from './display'
 import {
-  emptyProtection, isShelved, isShelfLocked, normalizeGroups,
+  emptyProtection, isShelved, isShelfLocked, maxDepthOverhang, normalizeGroups,
   normalizeProtection, occupiedHeight, occupiedWidth, PlacementConflict,
-  shelfGaps, shelfRow, shelves, shelfUnits, shelfWidth,
+  shelfDepth, shelfGaps, shelfHeight, shelfRow, shelves, shelfUnits, shelfWidth,
   validateArrangement,
-  type DisplayPlacement, type Placement, type ShelfGroup, type ShelfProtection,
+  type Dimensions, type DisplayPlacement, type Placement, type ShelfGroup, type ShelfProtection,
 } from './nook'
 import {
   buildOpenSegments, compareSortCandidates, createSortCandidate, defaultBookDimensions,
@@ -233,8 +234,15 @@ function buildBlocks(
   return blocks
 }
 
+function fitsUpright(dimensions: Dimensions): boolean {
+  return dimensions.thickness <= shelfWidth &&
+    dimensions.height <= shelfHeight &&
+    dimensions.depth <= shelfDepth + maxDepthOverhang
+}
+
 function canFitBlockContiguous(state: ShelfSlotState, items: Candidate[]) {
   if (state.locked) return undefined
+  if (items.some(item => !fitsUpright(item.dimensions))) return undefined
   const width = items.reduce((sum, item) => sum + item.dimensions.thickness, 0)
   if (width > state.remainingBudgetMm) return undefined
   return state.segments.find(segment => segment.end - segment.cursor >= width)
@@ -366,7 +374,7 @@ export function previewOrganization(
     candidates.push(createSortCandidate(
       volume.book,
       existing?.copyId ?? volume.copyId ?? `org-${volume.book.id}`,
-      existing ? existing.dimensions : defaultBookDimensions,
+      existing ? existing.dimensions : (recordedDimensionsFor(volume.book, volume.book.id) ?? defaultBookDimensions),
       index,
       shelvedExisting,
     ))
@@ -408,6 +416,19 @@ export function previewOrganization(
     const placedShelves = new Set<number>()
     const overflowIds: string[] = []
     for (const item of items) {
+      if (!fitsUpright(item.dimensions)) {
+        overflowIds.push(item.book.id)
+        overflowItems.push({
+          bookId: item.book.id,
+          title: item.book.title,
+          author: item.book.author,
+          series: item.book.series,
+          genre: item.book.genre,
+          fromShelf: item.current?.shelf,
+          reason: `Dimensions (${item.dimensions.thickness} × ${item.dimensions.height} × ${item.dimensions.depth} mm) exceed upright shelf clearance.`,
+        })
+        continue
+      }
       let placed = false
       for (let idx = currentShelfIndex; idx < shelfStates.length; idx++) {
         const state = shelfStates[idx]

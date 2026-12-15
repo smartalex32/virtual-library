@@ -1,6 +1,7 @@
 // Saved copies on the bookcase. Each copy gets a stable generated binding in one shared
 // atlas; all copies merge into a single mesh and triangle ranges map hits back to copyIds.
 import * as THREE from 'three'
+import { resolveBinding, type ResolvedBinding, type ResolvedFormat, type ResolvedWear } from '../binding'
 import type { GuestLibrary } from '../catalog'
 import { angledYawDeg, footprint, isShelved, leanAngleDeg, type Placement } from '../nook'
 import { bookcase } from './layout'
@@ -21,13 +22,130 @@ const COLS = 15
 
 type Cell = { spine: [number, number, number, number]; cover: [number, number, number, number]; pages: [number, number, number, number] }
 
-export function fitTitle(ctx: CanvasRenderingContext2D, title: string, length: number, maxSize: number, minSize: number) {
+/** Draw an uploaded bitmap cropped (`cover`) into `rect`, preserving aspect ratio. */
+export function drawCroppedBitmap(
+  ctx: CanvasRenderingContext2D,
+  bitmap: ImageBitmap,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+) {
+  const srcRatio = bitmap.width / bitmap.height
+  const dstRatio = w / h
+  let sx = 0, sy = 0, sw = bitmap.width, sh = bitmap.height
+  if (srcRatio > dstRatio) {
+    sw = bitmap.height * dstRatio
+    sx = (bitmap.width - sw) / 2
+  } else {
+    sh = bitmap.width / dstRatio
+    sy = (bitmap.height - sh) / 2
+  }
+  ctx.drawImage(bitmap, sx, sy, sw, sh, x, y, w, h)
+}
+
+/** Crisp vector format emblem for print, ebook, or audiobook bindings. */
+export function drawFormatEmblem(
+  ctx: CanvasRenderingContext2D,
+  format: ResolvedFormat,
+  cx: number,
+  cy: number,
+  size: number,
+) {
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.lineWidth = Math.max(1.4, size * 0.14)
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  if (format === 'audiobook') {
+    const r = size * 0.42
+    ctx.beginPath()
+    ctx.arc(0, 0, r, Math.PI, 0)
+    ctx.stroke()
+    ctx.fillRect(-r - size * 0.08, -size * 0.02, size * 0.18, size * 0.34)
+    ctx.fillRect(r - size * 0.1, -size * 0.02, size * 0.18, size * 0.34)
+  } else if (format === 'ebook') {
+    const w = size * 0.66, h = size * 0.86
+    ctx.strokeRect(-w / 2, -h / 2, w, h)
+    ctx.beginPath()
+    ctx.arc(0, h * 0.32, size * 0.07, 0, Math.PI * 2)
+    ctx.fill()
+  } else {
+    const w = size * 0.44, h = size * 0.62
+    ctx.beginPath()
+    ctx.moveTo(0, -h * 0.38)
+    ctx.lineTo(-w, -h * 0.5)
+    ctx.lineTo(-w, h * 0.42)
+    ctx.lineTo(0, h * 0.52)
+    ctx.lineTo(w, h * 0.42)
+    ctx.lineTo(w, -h * 0.5)
+    ctx.closePath()
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.moveTo(0, -h * 0.38)
+    ctx.lineTo(0, h * 0.52)
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+
+function spineFont(spineType: ResolvedBinding['spineType'], size: number) {
+  if (spineType === 'modern-sans') return `600 ${size}px 'DM Sans Variable', system-ui, sans-serif`
+  if (spineType === 'italic-literary') return `italic 600 ${size}px Georgia, 'Times New Roman', serif`
+  if (spineType === 'bold-display') return `700 ${size}px Georgia, 'Times New Roman', serif`
+  return `600 ${size}px Georgia, 'Times New Roman', serif`
+}
+
+function materialRoughness(material: ResolvedBinding['material']) {
+  switch (material) {
+    case 'leather': return { spine: 'rgb(0,125,0)', board: 'rgb(0,135,0)' }
+    case 'linen': return { spine: 'rgb(0,195,0)', board: 'rgb(0,200,0)' }
+    case 'velvet': return { spine: 'rgb(0,225,0)', board: 'rgb(0,228,0)' }
+    case 'paperback': return { spine: 'rgb(0,152,0)', board: 'rgb(0,156,0)' }
+    default: return { spine: 'rgb(0,165,0)', board: 'rgb(0,175,0)' }
+  }
+}
+
+export function paintWearOverlay(
+  c: CanvasRenderingContext2D,
+  rm: CanvasRenderingContext2D,
+  rng: () => number,
+  wear: ResolvedWear,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  k: number,
+) {
+  if (wear === 'none') return
+  const strength = wear === 'well-loved' ? 1 : 0.45
+  c.fillStyle = `rgba(38,24,14,${0.18 * strength})`
+  c.fillRect(x, y, w, 12 * k)
+  c.fillRect(x, y + h - 12 * k, w, 12 * k)
+  const count = wear === 'well-loved' ? 28 : 10
+  for (let i = 0; i < count; i++) {
+    const sy = y + rng() * h
+    c.fillStyle = `rgba(${rng() < 0.5 ? '20,12,6' : '245,222,185'},${(0.05 + rng() * 0.08) * strength})`
+    c.fillRect(x + rng() * w * 0.25, sy, w * (0.4 + rng() * 0.5), (1 + rng() * 2) * k)
+  }
+  rm.fillStyle = `rgba(0,225,0,${0.45 * strength})`
+  rm.fillRect(x, y, w, 16 * k)
+  rm.fillRect(x, y + h - 16 * k, w, 16 * k)
+}
+
+export function fitTitle(
+  ctx: CanvasRenderingContext2D,
+  title: string,
+  length: number,
+  maxSize: number,
+  minSize: number,
+  fontForSize = (s: number) => `600 ${s}px Georgia, 'Times New Roman', serif`,
+) {
   let size = maxSize
-  const font = (s: number) => `600 ${s}px Georgia, 'Times New Roman', serif`
-  ctx.font = font(size)
+  ctx.font = fontForSize(size)
   while (size > minSize && ctx.measureText(title).width > length) {
     size -= 1
-    ctx.font = font(size)
+    ctx.font = fontForSize(size)
   }
   let text = title
   if (ctx.measureText(text).width > length) {
@@ -45,16 +163,29 @@ export function fitTitle(ctx: CanvasRenderingContext2D, title: string, length: n
 }
 
 function drawBinding(
-  c: CanvasRenderingContext2D, rm: CanvasRenderingContext2D, k: number,
-  ox: number, oy: number, title: string, colour: string, seed: number,
+  c: CanvasRenderingContext2D,
+  rm: CanvasRenderingContext2D,
+  k: number,
+  ox: number,
+  oy: number,
+  title: string,
+  resolved: ResolvedBinding,
+  seed: number,
+  t: number,
+  h: number,
+  bitmaps?: Map<Blob, ImageBitmap>,
 ): Cell {
   const rng = seeded(seed)
   const cw = 136 * k, ch = 512 * k, pad = 4 * k
   const sx = ox + pad, sy = oy + pad, sw = 72 * k, sh = ch - pad * 2
   const cx = ox + 82 * k, cwid = 30 * k
   const px = ox + 118 * k, pwid = 14 * k
+  const colour = resolved.color
+  const foil = resolved.customized ? resolved.foil : gold
+  const ink = resolved.customized ? resolved.ink : lettering
+  const rough = materialRoughness(resolved.material)
 
-  // Spine cloth with the organizer's shading.
+  // Spine material base.
   c.fillStyle = colour
   c.fillRect(sx - pad, oy, sw + pad * 2, ch)
   const shade = c.createLinearGradient(sx, 0, sx + sw, 0)
@@ -62,59 +193,110 @@ function drawBinding(
   shade.addColorStop(0.3, 'rgba(255,255,255,.08)'); shade.addColorStop(0.8, 'rgba(0,0,0,0)'); shade.addColorStop(1, 'rgba(0,0,0,.3)')
   c.fillStyle = shade
   c.fillRect(sx - pad, oy, sw + pad * 2, ch)
-  for (let i = 0; i < 40; i++) {
+  if (resolved.material === 'linen') {
+    for (let x = sx; x < sx + sw; x += 3 * k) {
+      c.fillStyle = 'rgba(255,245,225,.05)'
+      c.fillRect(x, oy, k, ch)
+    }
+  }
+  for (let i = 0; i < (resolved.material === 'leather' ? 56 : 40); i++) {
     c.fillStyle = `rgba(${rng() < 0.5 ? '0,0,0' : '255,240,220'},${0.03 + rng() * 0.04})`
     c.fillRect(sx, sy + rng() * sh, sw, 1 + rng() * 2 * k)
   }
-  rm.fillStyle = 'rgb(0,165,0)'
+  rm.fillStyle = rough.spine
   rm.fillRect(sx - pad, oy, sw + pad * 2, ch)
 
-  // Gilt double rules and raised bands at head and tail, as in the organizer's double border.
-  const gild = (y: number, h: number) => {
-    c.fillStyle = gold; c.fillRect(sx, y, sw, h)
-    rm.fillStyle = 'rgb(0,70,255)'; rm.fillRect(sx, y, sw, h)
+  const spineBitmap = resolved.spineImage ? bitmaps?.get(resolved.spineImage) : undefined
+  if (spineBitmap) {
+    drawCroppedBitmap(c, spineBitmap, sx - pad, oy, sw + pad * 2, ch)
+    c.fillStyle = 'rgba(12,8,6,.24)'
+    c.fillRect(sx - pad, oy, sw + pad * 2, ch)
   }
-  for (const [y, flip] of [[sy, 1], [sy + sh, -1]] as const) {
-    gild(y + flip * 16 * k - (flip < 0 ? 5 * k : 0), 5 * k)
-    gild(y + flip * 25 * k - (flip < 0 ? 2.5 * k : 0), 2.5 * k)
-    const band = y + flip * 40 * k
-    c.fillStyle = 'rgba(0,0,0,.35)'; c.fillRect(sx, band, sw, 2 * k)
-    c.fillStyle = 'rgba(255,240,210,.18)'; c.fillRect(sx, band + 2 * k, sw, 2 * k)
+
+  if (resolved.spineType === 'bold-display') {
+    c.fillStyle = resolved.secondary
+    c.fillRect(sx, sy + 44 * k, sw, sh - 134 * k)
   }
-  // Fleuron near the tail.
-  const fx = sx + sw / 2, fy = sy + sh - 72 * k
-  c.save(); rm.save()
-  for (const ctx of [c, rm]) {
-    ctx.translate(fx, fy)
-    ctx.fillStyle = ctx === c ? gold : 'rgb(0,70,255)'
-    ctx.beginPath(); ctx.moveTo(0, -12 * k); ctx.lineTo(7 * k, 0); ctx.lineTo(0, 12 * k); ctx.lineTo(-7 * k, 0); ctx.closePath(); ctx.fill()
-    for (const [dx, dy] of [[-12, 0], [12, 0], [0, -18], [0, 18]]) {
-      ctx.beginPath(); ctx.arc(dx * k, dy * k, 2.4 * k, 0, Math.PI * 2); ctx.fill()
+
+  const metalFoil = resolved.spineType === 'ink-stamped' ? 'rgb(0,205,0)' : 'rgb(0,70,255)'
+  const ruleColor = resolved.spineType === 'ink-stamped' ? ink : foil
+
+  if (resolved.material !== 'paperback') {
+    // Gilt double rules and raised bands at head and tail.
+    const gild = (y: number, bandH: number) => {
+      c.fillStyle = ruleColor; c.fillRect(sx, y, sw, bandH)
+      rm.fillStyle = metalFoil; rm.fillRect(sx, y, sw, bandH)
+    }
+    for (const [y, flip] of [[sy, 1], [sy + sh, -1]] as const) {
+      gild(y + flip * 16 * k - (flip < 0 ? 5 * k : 0), 5 * k)
+      gild(y + flip * 25 * k - (flip < 0 ? 2.5 * k : 0), 2.5 * k)
+      const band = y + flip * 40 * k
+      c.fillStyle = 'rgba(0,0,0,.35)'; c.fillRect(sx, band, sw, 2 * k)
+      c.fillStyle = 'rgba(255,240,210,.18)'; c.fillRect(sx, band + 2 * k, sw, 2 * k)
     }
   }
-  c.restore(); rm.restore()
+
+  // Aspect-correct rotated spine text & emblems when book thickness/height differs from default.
+  const aspectY = THREE.MathUtils.clamp((h * sw) / Math.max(1e-4, t * sh), 0.35, 2.4)
+
+  // Format indicator or fleuron near the tail.
+  const fx = sx + sw / 2, fy = sy + sh - 72 * k
+  if (resolved.resolvedFormat) {
+    c.save(); rm.save()
+    c.translate(fx, fy); rm.translate(fx, fy)
+    c.scale(1 / Math.max(0.5, Math.min(1.6, aspectY)), 1)
+    c.fillStyle = c.strokeStyle = ruleColor
+    rm.fillStyle = rm.strokeStyle = metalFoil
+    drawFormatEmblem(c, resolved.resolvedFormat, 0, 0, 26 * k)
+    drawFormatEmblem(rm, resolved.resolvedFormat, 0, 0, 26 * k)
+    c.restore(); rm.restore()
+  } else if (resolved.material !== 'paperback') {
+    c.save(); rm.save()
+    for (const ctx of [c, rm]) {
+      ctx.translate(fx, fy)
+      ctx.fillStyle = ctx === c ? ruleColor : metalFoil
+      ctx.beginPath(); ctx.moveTo(0, -12 * k); ctx.lineTo(7 * k, 0); ctx.lineTo(0, 12 * k); ctx.lineTo(-7 * k, 0); ctx.closePath(); ctx.fill()
+      for (const [dx, dy] of [[-12, 0], [12, 0], [0, -18], [0, 18]]) {
+        ctx.beginPath(); ctx.arc(dx * k, dy * k, 2.4 * k, 0, Math.PI * 2); ctx.fill()
+      }
+    }
+    c.restore(); rm.restore()
+  }
 
   // Title, reading top to bottom like the organizer's vertical writing mode.
   const top = sy + 52 * k, bottom = sy + sh - 100 * k
-  const { text, size } = fitTitle(c, title, bottom - top, Math.round(34 * k), Math.round(17 * k))
+  const displayTitle = resolved.spineType === 'bold-display' ? title.toLocaleUpperCase() : title
+  const maxFont = Math.round(34 * k * Math.min(1.35, 1 / Math.max(0.65, aspectY)))
+  const { text, size } = fitTitle(
+    c,
+    displayTitle,
+    bottom - top,
+    maxFont,
+    Math.round(14 * k),
+    s => spineFont(resolved.spineType, s),
+  )
   c.save()
   c.translate(sx + sw / 2, (top + bottom) / 2)
   c.rotate(Math.PI / 2)
+  c.scale(1, aspectY)
   c.textAlign = 'center'
   c.textBaseline = 'middle'
-  c.font = `600 ${size}px Georgia, 'Times New Roman', serif`
-  c.fillStyle = 'rgba(0,0,0,.5)'
+  c.font = spineFont(resolved.spineType, size)
+  c.fillStyle = resolved.paletteId === 'ivory' ? 'rgba(255,255,255,.35)' : 'rgba(0,0,0,.5)'
   c.fillText(text, 1.2 * k, 1.2 * k)
-  c.fillStyle = lettering
+  c.fillStyle = ink
   c.fillText(text, 0, 0)
   c.restore()
+
+  paintWearOverlay(c, rm, rng, resolved.resolvedWear, sx, sy, sw, sh, k)
 
   // Board cloth.
   c.fillStyle = colour; c.fillRect(cx - pad, oy, cwid + pad * 2, ch)
   c.fillStyle = 'rgba(0,0,0,.18)'; c.fillRect(cx - pad, oy, cwid + pad * 2, ch)
-  rm.fillStyle = 'rgb(0,175,0)'; rm.fillRect(cx - pad, oy, cwid + pad * 2, ch)
-  // Page edges.
-  c.fillStyle = '#eadcb9'; c.fillRect(px - pad, oy, pwid + pad * 2, ch)
+  rm.fillStyle = rough.board; rm.fillRect(cx - pad, oy, cwid + pad * 2, ch)
+  // Page edges (warmer aged parchment when worn).
+  c.fillStyle = resolved.resolvedWear === 'well-loved' ? '#d4bd8c' : resolved.resolvedWear === 'light' ? '#e1cfa5' : '#eadcb9'
+  c.fillRect(px - pad, oy, pwid + pad * 2, ch)
   for (let x = px - pad; x < px + pwid + pad; x += 1.5 * k) {
     c.fillStyle = `rgba(110,85,50,${0.08 + rng() * 0.18})`; c.fillRect(x, oy, 0.7 * k, ch)
   }
@@ -151,13 +333,26 @@ function wrapTitle(ctx: CanvasRenderingContext2D, title: string, width: number, 
   }
 }
 
-/** A front-cover tile in the organizer's cloth: gilt double border, wrapped title, fleuron and author. */
+/** A front-cover tile in the binding's material: cover art or gilt/typographic front board. */
 function drawCover(
-  c: CanvasRenderingContext2D, rm: CanvasRenderingContext2D, k: number,
-  ox: number, oy: number, title: string, author: string, colour: string, seed: number,
+  c: CanvasRenderingContext2D,
+  rm: CanvasRenderingContext2D,
+  k: number,
+  ox: number,
+  oy: number,
+  title: string,
+  author: string,
+  resolved: ResolvedBinding,
+  seed: number,
+  bitmaps?: Map<Blob, ImageBitmap>,
 ) {
   const rng = seeded(seed ^ 0x2c1b3c6d)
   const w = COVER_W * k, h = 512 * k
+  const colour = resolved.color
+  const foil = resolved.customized ? resolved.foil : gold
+  const ink = resolved.customized ? resolved.ink : lettering
+  const rough = materialRoughness(resolved.material)
+
   c.fillStyle = colour; c.fillRect(ox, oy, w, h)
   const shade = c.createLinearGradient(ox, 0, ox + w, 0)
   shade.addColorStop(0, 'rgba(0,0,0,.34)'); shade.addColorStop(0.05, 'rgba(255,255,255,.1)')
@@ -167,37 +362,76 @@ function drawCover(
     c.fillStyle = `rgba(${rng() < 0.5 ? '0,0,0' : '255,240,220'},${0.03 + rng() * 0.04})`
     c.fillRect(ox, oy + rng() * h, w, 1 + rng() * 2 * k)
   }
-  rm.fillStyle = 'rgb(0,175,0)'; rm.fillRect(ox, oy, w, h)
-  for (const [inset, line] of [[26 * k, 5 * k], [42 * k, 2.5 * k]] as const) {
-    for (const ctx of [c, rm]) {
-      ctx.strokeStyle = ctx === c ? gold : 'rgb(0,70,255)'
-      ctx.lineWidth = line
-      ctx.strokeRect(ox + inset, oy + inset, w - inset * 2, h - inset * 2)
+  rm.fillStyle = rough.board; rm.fillRect(ox, oy, w, h)
+
+  const coverBitmap = resolved.coverImage ? bitmaps?.get(resolved.coverImage) : undefined
+  if (coverBitmap) {
+    if (resolved.frameSquareArt) {
+      c.fillStyle = resolved.secondary
+      c.fillRect(ox, oy, w, h)
+      const side = w - 64 * k
+      const sx = ox + (w - side) / 2
+      const sy = oy + (h - side) / 2
+      drawCroppedBitmap(c, coverBitmap, sx, sy, side, side)
+      c.strokeStyle = foil
+      c.lineWidth = 4 * k
+      c.strokeRect(sx, sy, side, side)
+      rm.fillStyle = 'rgb(0,70,255)'
+      rm.strokeStyle = 'rgb(0,70,255)'
+      rm.lineWidth = 4 * k
+      rm.strokeRect(sx, sy, side, side)
+    } else {
+      drawCroppedBitmap(c, coverBitmap, ox, oy, w, h)
     }
+  } else {
+    const borders: readonly [number, number][] = resolved.coverStyle === 'minimal'
+      ? [[28 * k, 2.5 * k]]
+      : resolved.coverStyle === 'framed'
+        ? [[22 * k, 4 * k], [38 * k, 3 * k], [54 * k, 1.5 * k]]
+        : [[26 * k, 5 * k], [42 * k, 2.5 * k]]
+    for (const [inset, line] of borders) {
+      for (const ctx of [c, rm]) {
+        ctx.strokeStyle = ctx === c ? foil : 'rgb(0,70,255)'
+        ctx.lineWidth = line
+        ctx.strokeRect(ox + inset, oy + inset, w - inset * 2, h - inset * 2)
+      }
+    }
+    const mid = ox + w / 2
+    c.textAlign = 'center'; c.textBaseline = 'middle'
+    const displayTitle = resolved.coverStyle === 'typographic' ? title.toLocaleUpperCase() : title
+    const { lines, size } = wrapTitle(c, displayTitle, w - 130 * k, Math.round(46 * k), Math.round(20 * k), 5)
+    c.font = `600 ${size}px Georgia, 'Times New Roman', serif`
+    const lead = size * 1.25
+    const top = oy + h * 0.33 - (lines.length - 1) * lead / 2
+    lines.forEach((text, i) => {
+      c.fillStyle = resolved.paletteId === 'ivory' ? 'rgba(255,255,255,.35)' : 'rgba(0,0,0,.5)'
+      c.fillText(text, mid + 1.2 * k, top + i * lead + 1.2 * k)
+      c.fillStyle = ink; c.fillText(text, mid, top + i * lead)
+    })
+    const fy = oy + h * 0.62
+    for (const ctx of [c, rm]) {
+      ctx.save()
+      ctx.translate(mid, fy)
+      ctx.fillStyle = ctx === c ? foil : 'rgb(0,70,255)'
+      ctx.beginPath(); ctx.moveTo(0, -14 * k); ctx.lineTo(8 * k, 0); ctx.lineTo(0, 14 * k); ctx.lineTo(-8 * k, 0); ctx.closePath(); ctx.fill()
+      for (const dx of [-26, 26]) { ctx.beginPath(); ctx.arc(dx * k, 0, 3 * k, 0, Math.PI * 2); ctx.fill() }
+      ctx.restore()
+    }
+    const name = fitTitle(c, author, w - 130 * k, Math.round(26 * k), Math.round(14 * k))
+    c.font = `600 ${name.size}px Georgia, 'Times New Roman', serif`
+    c.fillStyle = resolved.paletteId === 'ivory' ? 'rgba(255,255,255,.35)' : 'rgba(0,0,0,.5)'
+    c.fillText(name.text, mid + 1 * k, oy + h * 0.78 + 1 * k)
+    c.fillStyle = foil; c.fillText(name.text, mid, oy + h * 0.78)
   }
-  const mid = ox + w / 2
-  c.textAlign = 'center'; c.textBaseline = 'middle'
-  const { lines, size } = wrapTitle(c, title, w - 130 * k, Math.round(46 * k), Math.round(20 * k), 5)
-  c.font = `600 ${size}px Georgia, 'Times New Roman', serif`
-  const lead = size * 1.25
-  const top = oy + h * 0.33 - (lines.length - 1) * lead / 2
-  lines.forEach((text, i) => {
-    c.fillStyle = 'rgba(0,0,0,.5)'; c.fillText(text, mid + 1.2 * k, top + i * lead + 1.2 * k)
-    c.fillStyle = lettering; c.fillText(text, mid, top + i * lead)
-  })
-  const fy = oy + h * 0.62
-  for (const ctx of [c, rm]) {
-    ctx.save()
-    ctx.translate(mid, fy)
-    ctx.fillStyle = ctx === c ? gold : 'rgb(0,70,255)'
-    ctx.beginPath(); ctx.moveTo(0, -14 * k); ctx.lineTo(8 * k, 0); ctx.lineTo(0, 14 * k); ctx.lineTo(-8 * k, 0); ctx.closePath(); ctx.fill()
-    for (const dx of [-26, 26]) { ctx.beginPath(); ctx.arc(dx * k, 0, 3 * k, 0, Math.PI * 2); ctx.fill() }
-    ctx.restore()
+
+  if (resolved.resolvedFormat) {
+    c.fillStyle = c.strokeStyle = foil
+    rm.fillStyle = rm.strokeStyle = 'rgb(0,70,255)'
+    drawFormatEmblem(c, resolved.resolvedFormat, ox + w - 48 * k, oy + h - 48 * k, 28 * k)
+    drawFormatEmblem(rm, resolved.resolvedFormat, ox + w - 48 * k, oy + h - 48 * k, 28 * k)
   }
-  const name = fitTitle(c, author, w - 130 * k, Math.round(26 * k), Math.round(14 * k))
-  c.font = `600 ${name.size}px Georgia, 'Times New Roman', serif`
-  c.fillStyle = 'rgba(0,0,0,.5)'; c.fillText(name.text, mid + 1 * k, oy + h * 0.78 + 1 * k)
-  c.fillStyle = gold; c.fillText(name.text, mid, oy + h * 0.78)
+
+  paintWearOverlay(c, rm, rng, resolved.resolvedWear, ox, oy, w, h, k)
 }
 
 /** Remaps a part's 0–1 UVs into an atlas rectangle given in canvas pixels. */
@@ -214,8 +448,8 @@ function remap(
 }
 
 /** Spine, boards and page block of one upright copy; spine front at z = 0, base at y = 0. */
-function bookParts(t: number, h: number, d: number) {
-  const board = 0.0025
+function bookParts(t: number, h: number, d: number, paperback = false) {
+  const board = Math.min(0.0025, t * 0.18)
   // The outer face of the +X board is the front cover; a box lists +X first, six vertices a face.
   const parts: { g: THREE.BufferGeometry; region: keyof Cell; front?: true }[] = []
   for (const s of [-1, 1]) {
@@ -223,16 +457,18 @@ function bookParts(t: number, h: number, d: number) {
     g.translate(s * (t / 2 - board / 2), h / 2, -(d - 0.004) / 2 - 0.002)
     parts.push({ g, region: 'cover', ...(s > 0 ? { front: true as const } : {}) })
   }
-  const pages = new THREE.BoxGeometry(t - board * 2, h - 0.008, d - 0.01)
+  const pages = new THREE.BoxGeometry(Math.max(0.002, t - board * 2), h - 0.008, d - 0.01)
   pages.translate(0, h / 2, -(d - 0.01) / 2 - 0.004)
   parts.push({ g: pages, region: 'pages' })
-  // Rounded spine.
+  // Rounded spine (flatter on paperbacks).
   const seg = 8
   const spine = new THREE.PlaneGeometry(1, 1, seg, 1)
   const pos = spine.getAttribute('position')
+  const curve = paperback ? 0.0012 : 0.0035
+  const offset = paperback ? 0.0004 : 0.0012
   for (let i = 0; i < pos.count; i++) {
     const u = pos.getX(i) + 0.5, v = pos.getY(i) + 0.5
-    pos.setXYZ(i, -t / 2 + u * t, v * h, Math.sin(u * Math.PI) * 0.0035 - 0.0012)
+    pos.setXYZ(i, -t / 2 + u * t, v * h, Math.sin(u * Math.PI) * curve - offset)
   }
   spine.computeVertexNormals()
   parts.push({ g: spine, region: 'spine' })
@@ -241,7 +477,12 @@ function bookParts(t: number, h: number, d: number) {
 
 export type BookShelf = { placed: Placement[]; mesh: THREE.Mesh; copyAt(faceIndex: number): string | undefined }
 
-export function buildBooks(library: GuestLibrary, q: number, shadows: Shadow[]): BookShelf | undefined {
+export function buildBooks(
+  library: GuestLibrary,
+  q: number,
+  shadows: Shadow[],
+  bitmaps?: Map<Blob, ImageBitmap>,
+): BookShelf | undefined {
   const titles = new Map(library.books.map(b => [b.id, b]))
   const placed = library.placements
     .filter(isShelved)
@@ -269,9 +510,10 @@ export function buildBooks(library: GuestLibrary, q: number, shadows: Shadow[]):
   let triangles = 0
   placed.forEach((copy, i) => {
     const book = titles.get(copy.bookId)!
-    const cell = drawBinding(c, rm, k, (i % COLS) * 136 * k, Math.floor(i / COLS) * 512 * k,
-      book.title, bindingColour(copy.bookId), hashString(copy.copyId))
+    const resolved = resolveBinding(book)
     const t = copy.dimensions.thickness / 1000, h = copy.dimensions.height / 1000, d = copy.dimensions.depth / 1000
+    const cell = drawBinding(c, rm, k, (i % COLS) * 136 * k, Math.floor(i / COLS) * 512 * k,
+      book.title, resolved, hashString(copy.copyId), t, h, bitmaps)
     const fp = footprint(copy.dimensions, copy.orientation)
     const y0 = shelfTops[copy.shelf - 1]
     const rest = y0 + (copy.elevation ?? 0) / 1000
@@ -313,10 +555,10 @@ export function buildBooks(library: GuestLibrary, q: number, shadows: Shadow[]):
     if (copy.orientation === 'face-out' || copy.orientation === 'angled') {
       const n = faced.indexOf(copy)
       const tx = (n % perRow) * coverW, ty = (rows + Math.floor(n / perRow)) * 512 * k
-      drawCover(c, rm, k, tx, ty, book.title, book.author, bindingColour(copy.bookId), hashString(copy.copyId))
+      drawCover(c, rm, k, tx, ty, book.title, book.author, resolved, hashString(copy.copyId), bitmaps)
       tile = [tx, ty, tx + coverW, ty + 512 * k]
     }
-    for (const { g, region, front } of bookParts(t, h, d)) {
+    for (const { g, region, front } of bookParts(t, h, d, resolved.material === 'paperback')) {
       const flat = g.index ? g.toNonIndexed() : g
       if (front && tile) {
         remap(flat, cell[region], W, H, 6)

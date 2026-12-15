@@ -2,9 +2,10 @@
 // the teacup, as the books lie in the approved concept. Its cloth, gilt cover, titled spine
 // and page edges share one small atlas; the copy is a single mesh so a hit maps to its copyId.
 import * as THREE from 'three'
+import { resolveBinding, type ResolvedBinding } from '../binding'
 import type { GuestLibrary } from '../catalog'
 import type { DeskPlacement } from '../nook'
-import { bindingColour, fitTitle } from './books'
+import { drawCroppedBitmap, drawFormatEmblem, fitTitle, paintWearOverlay } from './books'
 import type { Shadow } from './furniture'
 import { m4 } from './geometry'
 import { deskBook } from './layout'
@@ -111,15 +112,56 @@ function lozenge(ctx: Ctx, x: number, y: number, r: number) {
   ctx.beginPath(); ctx.moveTo(x, y - r); ctx.lineTo(x + r * 0.6, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r * 0.6, y); ctx.closePath(); ctx.fill()
 }
 
-function drawCover(c: Ctx, rm: Ctx, rng: Rng, k: number, title: string, author: string, colour: string) {
+function drawCover(
+  c: Ctx,
+  rm: Ctx,
+  rng: Rng,
+  k: number,
+  title: string,
+  author: string,
+  resolved: ResolvedBinding,
+  bitmaps?: Map<Blob, ImageBitmap>,
+) {
   const [x0, y0, x1, y1] = atlas.cover.map(v => v * k) as Rect
   const w = x1 - x0, h = y1 - y0
+  const colour = resolved.color
+  const foil = resolved.foil
   cloth(c, rng, [x0, y0, x1, y1], colour, k)
   // Light falls off toward worn, rounded edges.
   const wear = c.createRadialGradient(x0 + w / 2, y0 + h * 0.45, h * 0.2, x0 + w / 2, y0 + h / 2, h * 0.72)
   wear.addColorStop(0, 'rgba(255,240,215,.06)'); wear.addColorStop(1, 'rgba(0,0,0,.32)')
   c.fillStyle = wear; c.fillRect(x0, y0, w, h)
-  rm.fillStyle = finish.cloth; rm.fillRect(x0, y0, w, h)
+  rm.fillStyle = resolved.material === 'leather' ? 'rgb(0,130,0)' : resolved.material === 'velvet' ? 'rgb(0,225,0)' : finish.cloth
+  rm.fillRect(x0, y0, w, h)
+
+  const coverBitmap = resolved.coverImage ? bitmaps?.get(resolved.coverImage) : undefined
+  if (coverBitmap) {
+    if (resolved.frameSquareArt) {
+      c.fillStyle = resolved.secondary
+      c.fillRect(x0, y0, w, h)
+      const side = w - 96 * k
+      const sx = x0 + (w - side) / 2
+      const sy = y0 + (h - side) / 2
+      drawCroppedBitmap(c, coverBitmap, sx, sy, side, side)
+      c.strokeStyle = foil
+      c.lineWidth = 4 * k
+      c.strokeRect(sx, sy, side, side)
+      rm.strokeStyle = finish.gilt
+      rm.lineWidth = 4 * k
+      rm.strokeRect(sx, sy, side, side)
+    } else {
+      drawCroppedBitmap(c, coverBitmap, x0, y0, w, h)
+    }
+    if (resolved.resolvedFormat) {
+      c.fillStyle = c.strokeStyle = foil
+      rm.fillStyle = rm.strokeStyle = finish.gilt
+      drawFormatEmblem(c, resolved.resolvedFormat, x1 - 56 * k, y1 - 56 * k, 40 * k)
+      drawFormatEmblem(rm, resolved.resolvedFormat, x1 - 56 * k, y1 - 56 * k, 40 * k)
+    }
+    paintWearOverlay(c, rm, rng, resolved.resolvedWear, x0, y0, w, h, k)
+    return
+  }
+
   // Hinge groove beside the spine (canvas left).
   c.fillStyle = 'rgba(0,0,0,.42)'; c.fillRect(x0 + 24 * k, y0, 5 * k, h)
   c.fillStyle = 'rgba(255,235,205,.12)'; c.fillRect(x0 + 29 * k, y0, 2 * k, h)
@@ -131,16 +173,20 @@ function drawCover(c: Ctx, rm: Ctx, rng: Rng, k: number, title: string, author: 
   c.strokeStyle = 'rgba(0,0,0,.4)'; panel(18 * k, c)
   c.strokeStyle = 'rgba(255,235,205,.14)'; c.save(); c.translate(0, 2 * k); panel(18 * k, c); c.restore()
 
-  const gild = gilder(c, rm, goldFill(c, x0, y0, x1, y1), k)
+  const gild = gilder(c, rm, resolved.customized ? foil : goldFill(c, x0, y0, x1, y1), k)
   gild(ctx => {
-    ctx.lineWidth = 3 * k; panel(0, ctx)
-    ctx.lineWidth = 1.2 * k; panel(9 * k, ctx)
+    ctx.lineWidth = resolved.coverStyle === 'minimal' ? 1.5 * k : 3 * k; panel(0, ctx)
+    if (resolved.coverStyle !== 'minimal') {
+      ctx.lineWidth = 1.2 * k; panel(9 * k, ctx)
+    }
     // Corner fleurons inside the frame.
-    for (const [cx, cy] of [[left, y0 + inset], [x1 - inset, y0 + inset], [left, y1 - inset], [x1 - inset, y1 - inset]]) {
-      const sx = cx === left ? 1 : -1, sy = cy < y0 + h / 2 ? 1 : -1
-      lozenge(ctx, cx + sx * 32 * k, cy + sy * 32 * k, 13 * k)
-      ctx.beginPath(); ctx.arc(cx + sx * 54 * k, cy + sy * 32 * k, 3.5 * k, 0, Math.PI * 2); ctx.fill()
-      ctx.beginPath(); ctx.arc(cx + sx * 32 * k, cy + sy * 54 * k, 3.5 * k, 0, Math.PI * 2); ctx.fill()
+    if (resolved.coverStyle === 'classic' || resolved.coverStyle === 'framed') {
+      for (const [cx, cy] of [[left, y0 + inset], [x1 - inset, y0 + inset], [left, y1 - inset], [x1 - inset, y1 - inset]]) {
+        const sx = cx === left ? 1 : -1, sy = cy < y0 + h / 2 ? 1 : -1
+        lozenge(ctx, cx + sx * 32 * k, cy + sy * 32 * k, 13 * k)
+        ctx.beginPath(); ctx.arc(cx + sx * 54 * k, cy + sy * 32 * k, 3.5 * k, 0, Math.PI * 2); ctx.fill()
+        ctx.beginPath(); ctx.arc(cx + sx * 32 * k, cy + sy * 54 * k, 3.5 * k, 0, Math.PI * 2); ctx.fill()
+      }
     }
   })
 
@@ -163,11 +209,29 @@ function drawCover(c: Ctx, rm: Ctx, rng: Rng, k: number, title: string, author: 
     }
     sprig(ctx, mid, y0 + h * 0.7, h * 0.27, k)
   })
+  if (resolved.resolvedFormat) {
+    c.fillStyle = c.strokeStyle = foil
+    rm.fillStyle = rm.strokeStyle = finish.gilt
+    drawFormatEmblem(c, resolved.resolvedFormat, x1 - 74 * k, y1 - 74 * k, 38 * k)
+    drawFormatEmblem(rm, resolved.resolvedFormat, x1 - 74 * k, y1 - 74 * k, 38 * k)
+  }
+  paintWearOverlay(c, rm, rng, resolved.resolvedWear, x0, y0, w, h, k)
 }
 
-function drawSpine(c: Ctx, rm: Ctx, rng: Rng, k: number, title: string, author: string, colour: string) {
+function drawSpine(
+  c: Ctx,
+  rm: Ctx,
+  rng: Rng,
+  k: number,
+  title: string,
+  author: string,
+  resolved: ResolvedBinding,
+  bitmaps?: Map<Blob, ImageBitmap>,
+) {
   const [x0, y0, x1, y1] = atlas.spine.map(v => v * k) as Rect
   const w = x1 - x0, h = y1 - y0
+  const colour = resolved.color
+  const foil = resolved.foil
   cloth(c, rng, [x0, y0, x1, y1], colour, k)
   rm.fillStyle = finish.cloth; rm.fillRect(x0, y0, w, h)
   // Rounded back: darker where it turns toward the boards.
@@ -176,34 +240,49 @@ function drawSpine(c: Ctx, rm: Ctx, rng: Rng, k: number, title: string, author: 
   round.addColorStop(0.7, 'rgba(0,0,0,0)'); round.addColorStop(1, 'rgba(0,0,0,.38)')
   c.fillStyle = round; c.fillRect(x0, y0, w, h)
 
+  const spineBitmap = resolved.spineImage ? bitmaps?.get(resolved.spineImage) : undefined
+  if (spineBitmap) {
+    drawCroppedBitmap(c, spineBitmap, x0, y0, w, h)
+    c.fillStyle = 'rgba(10,6,4,.22)'
+    c.fillRect(x0, y0, w, h)
+  }
+
   const at = (u: number) => x0 + u * w
   // Leather title label across the long middle panel.
   const lx0 = at(spineBands[1]) + 16 * k, lx1 = at(spineBands[2]) - 16 * k, ly0 = y0 + h * 0.2, ly1 = y1 - h * 0.2
-  c.fillStyle = colour === '#812e25' ? '#1d1612' : '#6a2219'
-  c.fillRect(lx0, ly0, lx1 - lx0, ly1 - ly0)
-  c.fillStyle = 'rgba(0,0,0,.35)'; c.fillRect(lx0, ly1 - 3 * k, lx1 - lx0, 3 * k)
-  rm.fillStyle = finish.label; rm.fillRect(lx0, ly0, lx1 - lx0, ly1 - ly0)
-  // Raised bands catch light on their crowns.
-  for (const u of spineBands) {
-    const x = at(u)
-    const band = c.createLinearGradient(x - 9 * k, 0, x + 9 * k, 0)
-    band.addColorStop(0, 'rgba(0,0,0,.45)'); band.addColorStop(0.45, 'rgba(255,238,210,.22)'); band.addColorStop(1, 'rgba(0,0,0,.45)')
-    c.fillStyle = band; c.fillRect(x - 9 * k, y0, 18 * k, h)
+  if (resolved.material !== 'paperback') {
+    c.fillStyle = colour === '#812e25' ? '#1d1612' : resolved.customized ? resolved.secondary : '#6a2219'
+    c.fillRect(lx0, ly0, lx1 - lx0, ly1 - ly0)
+    c.fillStyle = 'rgba(0,0,0,.35)'; c.fillRect(lx0, ly1 - 3 * k, lx1 - lx0, 3 * k)
+    rm.fillStyle = finish.label; rm.fillRect(lx0, ly0, lx1 - lx0, ly1 - ly0)
+    // Raised bands catch light on their crowns.
+    for (const u of spineBands) {
+      const x = at(u)
+      const band = c.createLinearGradient(x - 9 * k, 0, x + 9 * k, 0)
+      band.addColorStop(0, 'rgba(0,0,0,.45)'); band.addColorStop(0.45, 'rgba(255,238,210,.22)'); band.addColorStop(1, 'rgba(0,0,0,.45)')
+      c.fillStyle = band; c.fillRect(x - 9 * k, y0, 18 * k, h)
+    }
   }
 
-  const gild = gilder(c, rm, goldFill(c, x0, y0, x0, y1), k)
+  const gild = gilder(c, rm, resolved.customized ? foil : goldFill(c, x0, y0, x0, y1), k)
   gild(ctx => {
-    for (const u of spineBands) {
-      for (const d of [-14, 14]) ctx.fillRect(at(u) + d * k - k, y0, 2 * k, h)
+    if (resolved.material !== 'paperback') {
+      for (const u of spineBands) {
+        for (const d of [-14, 14]) ctx.fillRect(at(u) + d * k - k, y0, 2 * k, h)
+      }
+      for (const u of [0.02, 0.98]) ctx.fillRect(at(u) - 2.5 * k, y0, 5 * k, h)
+      for (const u of [0.034, 0.966]) ctx.fillRect(at(u) - k, y0, 2 * k, h)
+      ctx.fillRect(lx0 + 8 * k, ly0 + 6 * k, lx1 - lx0 - 16 * k, 1.6 * k)
+      ctx.fillRect(lx0 + 8 * k, ly1 - 7.6 * k, lx1 - lx0 - 16 * k, 1.6 * k)
     }
-    for (const u of [0.02, 0.98]) ctx.fillRect(at(u) - 2.5 * k, y0, 5 * k, h)
-    for (const u of [0.034, 0.966]) ctx.fillRect(at(u) - k, y0, 2 * k, h)
-    ctx.fillRect(lx0 + 8 * k, ly0 + 6 * k, lx1 - lx0 - 16 * k, 1.6 * k)
-    ctx.fillRect(lx0 + 8 * k, ly1 - 7.6 * k, lx1 - lx0 - 16 * k, 1.6 * k)
-    // Fleuron in the head panel, reading left to right like the title.
+    // Format emblem or fleuron in the head panel.
     const fx = (at(spineBands[0]) + at(spineBands[1])) / 2, fy = (y0 + y1) / 2
-    ctx.save(); ctx.translate(fx, fy); ctx.rotate(Math.PI / 2); lozenge(ctx, 0, 0, 16 * k); ctx.restore()
-    for (const d of [-26, 26]) { ctx.beginPath(); ctx.arc(fx + d * k, fy, 4 * k, 0, Math.PI * 2); ctx.fill() }
+    if (resolved.resolvedFormat) {
+      drawFormatEmblem(ctx, resolved.resolvedFormat, fx, fy, 42 * k)
+    } else if (resolved.material !== 'paperback') {
+      ctx.save(); ctx.translate(fx, fy); ctx.rotate(Math.PI / 2); lozenge(ctx, 0, 0, 16 * k); ctx.restore()
+      for (const d of [-26, 26]) { ctx.beginPath(); ctx.arc(fx + d * k, fy, 4 * k, 0, Math.PI * 2); ctx.fill() }
+    }
 
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
     const { text, size } = fitTitle(ctx, title.toLocaleUpperCase(), lx1 - lx0 - 44 * k, Math.round(h * 0.33), Math.round(h * 0.2))
@@ -218,12 +297,13 @@ function drawSpine(c: Ctx, rm: Ctx, rng: Rng, k: number, title: string, author: 
       ctx.fillText(fitted.text, (ax0 + ax1) / 2, (y0 + y1) / 2)
     }
   })
+  paintWearOverlay(c, rm, rng, resolved.resolvedWear, x0, y0, w, h, k)
 }
 
-function drawEdges(c: Ctx, rm: Ctx, rng: Rng, k: number, colour: string) {
+function drawEdges(c: Ctx, rm: Ctx, rng: Rng, k: number, resolved: ResolvedBinding) {
   const r = (rect: Rect) => rect.map(v => v * k) as Rect
   const [cx0, cy0, cx1, cy1] = r(atlas.cloth)
-  cloth(c, rng, [cx0, cy0, cx1, cy1], colour, k)
+  cloth(c, rng, [cx0, cy0, cx1, cy1], resolved.color, k)
   c.fillStyle = 'rgba(0,0,0,.12)'; c.fillRect(cx0, cy0, cx1 - cx0, cy1 - cy0)
   rm.fillStyle = finish.cloth; rm.fillRect(cx0, cy0, cx1 - cx0, cy1 - cy0)
   // Leaves stack along canvas Y, so their lines run along the edges.
@@ -239,7 +319,8 @@ function drawEdges(c: Ctx, rm: Ctx, rng: Rng, k: number, colour: string) {
     c.fillStyle = shade; c.fillRect(x0, y0, x1 - x0, y1 - y0)
     rm.fillStyle = surface; rm.fillRect(x0, y0, x1 - x0, y1 - y0)
   }
-  leaves(atlas.pages, '#ebdfbf', 'rgba(112,86,52,A)', finish.pages)
+  const leafColor = resolved.resolvedWear === 'well-loved' ? '#d4bd8c' : resolved.resolvedWear === 'light' ? '#e1cfa5' : '#ebdfbf'
+  leaves(atlas.pages, leafColor, 'rgba(112,86,52,A)', finish.pages)
   const [gx0, gy0, gx1, gy1] = r(atlas.gilt)
   leaves(atlas.gilt, goldFill(c, gx0, gy0, gx1, gy1), 'rgba(96,64,24,A)', 'rgb(0,90,235)')
 }
@@ -319,9 +400,9 @@ class Mesher {
  * Book frame: long axis X with the head at −X, thickness Y from the table up, the spine at
  * +Z. Seen from +Z the spine title reads left to right, as on a book lying front cover up.
  */
-function bookGeometry(L: number, T: number, D: number, matrix: THREE.Matrix4) {
+function bookGeometry(L: number, T: number, D: number, matrix: THREE.Matrix4, paperback = false) {
   const m = new Mesher(T)
-  const board = 0.0025, square = 0.003, round = 0.006
+  const board = Math.min(0.0025, T * 0.18), square = 0.003, round = paperback ? 0.002 : 0.006
   const back = D / 2 - round
   const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
   const { cover, cloth, pages, gilt, spine } = atlas
@@ -350,7 +431,7 @@ function bookGeometry(L: number, T: number, D: number, matrix: THREE.Matrix4) {
     profile.push({ y, z, ny: n.x, nz: n.y, s })
   }
   const total = profile[arc].s
-  const ridge = (u: number) => Math.max(0, ...spineBands.map(b => 1 - ((u - b) / 0.022) ** 2))
+  const ridge = (u: number) => paperback ? 0 : Math.max(0, ...spineBands.map(b => 1 - ((u - b) / 0.022) ** 2))
   const grid: THREE.Vector3[][] = [], normals: THREE.Vector3[][] = [], uv: [number, number][][] = []
   const [sx0, sy0, sx1, sy1] = spine
   for (let j = 0; j <= along; j++) {
@@ -394,7 +475,12 @@ function bookGeometry(L: number, T: number, D: number, matrix: THREE.Matrix4) {
 export type DeskCopy = { copyId: string; mesh: THREE.Mesh }
 
 /** The saved copy on the reading desk, if one lies there. */
-export function buildDeskCopy(library: GuestLibrary, q: number, shadows: Shadow[]): DeskCopy | undefined {
+export function buildDeskCopy(
+  library: GuestLibrary,
+  q: number,
+  shadows: Shadow[],
+  bitmaps?: Map<Blob, ImageBitmap>,
+): DeskCopy | undefined {
   const copy = library.placements.find((p): p is DeskPlacement => p.orientation === 'flat' && p.surface === 'desk')
   const book = copy && library.books.find(b => b.id === copy.bookId)
   if (!copy || !book) return undefined
@@ -404,10 +490,10 @@ export function buildDeskCopy(library: GuestLibrary, q: number, shadows: Shadow[
   const c = map.getContext('2d')!, rm = surface.getContext('2d')!
   rm.fillStyle = finish.cloth; rm.fillRect(0, 0, surface.width, surface.height)
   const rng = seeded(hashString(copy.copyId))
-  const colour = bindingColour(copy.bookId)
-  drawCover(c, rm, rng, k, book.title, book.author, colour)
-  drawSpine(c, rm, rng, k, book.title, book.author, colour)
-  drawEdges(c, rm, rng, k, colour)
+  const resolved = resolveBinding(book)
+  drawCover(c, rm, rng, k, book.title, book.author, resolved, bitmaps)
+  drawSpine(c, rm, rng, k, book.title, book.author, resolved, bitmaps)
+  drawEdges(c, rm, rng, k, resolved)
 
   // Never larger than the desk allows, so the copy keeps clear of the tea things.
   const { limit } = deskBook
@@ -415,7 +501,13 @@ export function buildDeskCopy(library: GuestLibrary, q: number, shadows: Shadow[
   const D = Math.min(copy.dimensions.depth, limit.depth) / 1000
   const T = Math.min(copy.dimensions.thickness, limit.thickness) / 1000
   // Lifted a hair above the tabletop so it never fights the contact shadows beneath.
-  const geometry = bookGeometry(L, T, D, m4(deskBook.x, deskBook.y + 0.0012, deskBook.z, 0, deskBook.yaw))
+  const geometry = bookGeometry(
+    L,
+    T,
+    D,
+    m4(deskBook.x, deskBook.y + 0.0012, deskBook.z, 0, deskBook.yaw),
+    resolved.material === 'paperback',
+  )
 
   const texture = new THREE.CanvasTexture(map)
   texture.colorSpace = THREE.SRGBColorSpace

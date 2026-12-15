@@ -1,11 +1,14 @@
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
-  addCompletedBook, listCompletedBooks, openLibrary, placeBook, releaseGap,
-  reserveGap, saveShelfGroup, searchCompletedBooks, setBookLocked, setShelfLocked, ShelfHistory, ungroupCopies,
+  addCompletedBook, assignCollectionDestination, createManualCollection, listCompletedBooks, openLibrary, placeBook,
+  releaseGap, reserveGap, saveShelfGroup, saveVolumeBinding, searchCompletedBooks, setBookLocked, setShelfLocked,
+  ShelfHistory, ungroupCopies,
   type GuestLibrary,
 } from './catalog'
-import { shelves, shelfRow, validateArrangement } from './nook'
+import { previewArrivals } from './destinations'
+import { defaultDimensions, isShelved, shelves, shelfRow, validateArrangement } from './nook'
+import { previewOrganization } from './organize'
 
 const book = { title: 'The Dispossessed', author: 'Ursula K. Le Guin', completed: true }
 
@@ -470,4 +473,75 @@ test('ShelfHistory.confirmGroup refuses splitting a saved group via partial sele
   expect(shelfRow(permitted.placements, 3).map(p => p.bookId)).toEqual([a.id, b.id])
   expect(await history.undo()).toEqual(grouped)
   expect(await history.redo()).toEqual(permitted)
+})
+
+test('saveVolumeBinding updates appearance and recorded dimensions without shifting neighbors, and ShelfHistory.resize supports undo and redo', async () => {
+  const a = await addCompletedBook({ ...book, title: 'Alpha' })
+  const b = await addCompletedBook({ ...book, title: 'Beta' })
+  const c = await addCompletedBook({ ...book, title: 'Oversized' })
+  await placeBook(a.id, shelves[0][0])
+  await placeBook(b.id, shelves[0][1])
+
+  const customPng = new Blob([
+    Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')),
+  ], { type: 'image/png' })
+
+  const customized = await saveVolumeBinding(a.id, a.id, {
+    binding: {
+      palette: 'walnut',
+      coverStyle: 'audiobook-square',
+      spineType: 'bold-display',
+      material: 'leather',
+      formatMarker: 'audiobook',
+      wear: 'well-loved',
+      coverImage: customPng,
+      frameSquareArt: true,
+    },
+    recordedDimensions: { thickness: 48, height: 195, depth: 140 },
+  })
+  // Neighbors and placed display size remain completely untouched when recording catalog dimensions.
+  expect(customized.placements.find(p => p.bookId === a.id)?.dimensions).toEqual(defaultDimensions)
+  expect(shelfRow(customized.placements, 1).map(p => [p.bookId, p.offset])).toEqual([
+    [a.id, 0],
+    [b.id, 30],
+  ])
+
+  const history = new ShelfHistory()
+  const resized = await history.resize(customized.placements, a.id, { thickness: 48, height: 195, depth: 140 })
+  expect(shelfRow(resized.placements, 1).map(p => [p.bookId, p.offset, p.dimensions.thickness])).toEqual([
+    [a.id, 0, 48],
+    [b.id, 48, 30],
+  ])
+  validateArrangement(resized.placements, new Set([a.id, b.id]))
+
+  const undone = await history.undo()
+  expect(shelfRow(undone.placements, 1).map(p => [p.bookId, p.offset, p.dimensions.thickness])).toEqual([
+    [a.id, 0, 30],
+    [b.id, 30, 30],
+  ])
+  const redone = await history.redo()
+  expect(redone.placements).toEqual(resized.placements)
+
+  const restoredBinding = await saveVolumeBinding(a.id, a.id, { binding: null })
+  expect(restoredBinding.books.find(entry => entry.id === a.id)?.bindings?.primary?.binding).toBeUndefined()
+  expect(restoredBinding.books.find(entry => entry.id === a.id)?.bindings?.primary?.recordedDimensions).toEqual({
+    thickness: 48, height: 195, depth: 140,
+  })
+  expect(shelfRow(restoredBinding.placements, 1).map(p => [p.bookId, p.offset])).toEqual([
+    [a.id, 0],
+    [b.id, 48],
+  ])
+
+  // Unplaced oversized volumes overflow cleanly in organization & arrival previews instead of forcing invalid fit.
+  await saveVolumeBinding(c.id, c.id, { recordedDimensions: { thickness: 40, height: 260, depth: 150 } })
+  const col = await createManualCollection('Tall Volumes', [c.id])
+  const withRule = await assignCollectionDestination(col.collections![0].id, { scope: 'shelf', shelf: 2 }, 1)
+  const org = previewOrganization(withRule, { includeUnshelved: true })
+  expect(org.overflow.some(item => item.bookId === c.id && /clearance/i.test(item.reason))).toBe(true)
+  const arrivals = previewArrivals(withRule, { onlyBookIds: [c.id], modeFilter: 'all' })
+  expect(arrivals.items[0].action).toBe('blocked')
+  expect(arrivals.items[0].reason).toMatch(/clearance/i)
+
+  const deskCopy = await history.toDesk(withRule.placements, b.id)
+  expect(deskCopy.placements.some(p => !isShelved(p) && p.bookId === b.id)).toBe(true)
 })

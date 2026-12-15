@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight, LockKeyhole } from 'lucide-react'
+import { bindingCssVars, resolveBinding } from './binding'
 import type { Volume } from './inspection'
 import { attachments, type JournalEntry } from './journal'
 import { dateLabel, editionLabel, historyOf, overallRating } from './reading'
@@ -35,7 +36,10 @@ export function BookJournal({ volume, location }: { volume: Volume; location: st
   const rating = overallRating(history)
   const label = 'Page ' + (page + 1) + ' of ' + pages.length
 
-  return <section className="open-book" aria-label="Book journal" data-binding={parseInt(book.id[0], 16) % 3}>
+  const resolved = resolveBinding(book, edition)
+
+  return <section className="open-book" aria-label="Book journal" data-binding={parseInt(book.id[0], 16) % 3}
+    style={bindingCssVars(resolved)}>
     <div className="frontispiece" tabIndex={0} aria-live="polite">
       <span><LockKeyhole aria-hidden />Private journal</span>
       <h2 dir="auto">{book.title}</h2>

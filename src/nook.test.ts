@@ -263,11 +263,22 @@ test('validateArrangement accepts contiguous stacks and rejects overlap, gaps in
     [{ ...row[0], orientation: 'sideways' as ShelfOrientation }],
     [{ ...row[0], orientation: 'face-out', offset: 160 }],
     [row[0], { ...row[1], bookId: 'x', orientation: 'leaning', offset: 20 }],
-    [{ ...row[0], dimensions: { ...size, thickness: 31 } }],
+    [{ ...row[0], dimensions: { ...size, thickness: 7 } }],
+    [{ ...row[0], dimensions: { ...size, thickness: 121 } }],
+    [{ ...row[0], dimensions: { ...size, height: 109 } }],
+    [{ ...row[0], dimensions: { ...size, height: 281 } }],
+    [{ ...row[0], dimensions: { ...size, depth: 79 } }],
+    [{ ...row[0], dimensions: { ...size, depth: 241 } }],
+    [{ copyId: 'desk-oversize', bookId: '0', surface: 'desk', orientation: 'flat', dimensions: { ...size, thickness: 31 } } as unknown as Placement],
   ]
   for (const arrangement of invalid) {
     expect(() => validateArrangement(arrangement, ids(arrangement)), JSON.stringify(arrangement)).toThrow()
   }
+  const custom = [
+    { ...row[0], dimensions: { thickness: 48, height: 195, depth: 140 } },
+    { ...row[1], offset: 48, dimensions: { thickness: 22, height: 210, depth: 145 } },
+  ]
+  expect(() => validateArrangement(custom, ids(custom))).not.toThrow()
   const gapped = { lockedShelves: [], reservedGaps: [{ id: 'g', shelf: 1, offset: 100, width: 10 }] }
   const wide = [{ ...row[0], orientation: 'face-out' as const, offset: 60 }]
   expect(() => validateArrangement(wide, ids(wide), gapped)).toThrow(/overlaps/)

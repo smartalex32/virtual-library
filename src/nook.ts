@@ -3,7 +3,34 @@ import { deskBook } from './scene/layout'
 // Dimensions and offsets in millimetres. Without physical measurements, each
 // upright copy uses the same fallback size, with ten quick placement guides per shelf.
 export type Dimensions = { thickness: number; height: number; depth: number }
-const size: Dimensions = { thickness: 30, height: 220, depth: 150 }
+export const defaultDimensions: Dimensions = { thickness: 30, height: 220, depth: 150 }
+const size: Dimensions = defaultDimensions
+export const dimensionLimits = {
+  thickness: { min: 8, max: 120 },
+  height: { min: 110, max: 280 },
+  depth: { min: 80, max: 240 },
+} as const
+
+export function isValidDimensions(value: unknown): value is Dimensions {
+  if (!value || typeof value !== 'object') return false
+  const { thickness, height, depth } = value as Record<string, unknown>
+  return Number.isInteger(thickness) && (thickness as number) >= dimensionLimits.thickness.min &&
+    (thickness as number) <= dimensionLimits.thickness.max &&
+    Number.isInteger(height) && (height as number) >= dimensionLimits.height.min &&
+    (height as number) <= dimensionLimits.height.max &&
+    Number.isInteger(depth) && (depth as number) >= dimensionLimits.depth.min &&
+    (depth as number) <= dimensionLimits.depth.max
+}
+
+export function isDefaultDimensions(d: unknown): boolean {
+  if (!d || typeof d !== 'object') return false
+  const candidate = d as Partial<Dimensions>
+  return candidate.thickness === size.thickness && candidate.height === size.height && candidate.depth === size.depth
+}
+
+export function sameDimensions(a: Dimensions, b: Dimensions): boolean {
+  return a.thickness === b.thickness && a.height === b.height && a.depth === b.depth
+}
 export const shelfWidth = 300
 /** Clear height under the shelf above: 7 stacked 30 mm copies fit, an eighth does not. */
 export const shelfHeight = 225
@@ -346,10 +373,10 @@ export function locationName(position: Position | DisplayPlacement) {
   return `Shelf ${position.shelf}, ${label}${note}`
 }
 
-export function occupant(placements: DisplayPlacement[], position: Position) {
+export function occupant(placements: DisplayPlacement[], position: Position, width = size.thickness) {
   return placements.find(copy =>
     isShelved(copy) && copy.shelf === position.shelf &&
-    copy.offset < position.offset + size.thickness &&
+    copy.offset < position.offset + width &&
     copy.offset + occupiedWidth(copy) > position.offset,
   )
 }
@@ -362,7 +389,14 @@ export function planPlacement(
   position: Position,
   copyId?: string,
   protection: ShelfProtection = emptyProtection,
+  dimensions: Dimensions = defaultDimensions,
 ): Placement {
+  if (!isValidDimensions(dimensions)) {
+    throw new PlacementConflict(
+      `Enter whole millimetres: thickness ${dimensionLimits.thickness.min}–${dimensionLimits.thickness.max}, ` +
+      `height ${dimensionLimits.height.min}–${dimensionLimits.height.max}, depth ${dimensionLimits.depth.min}–${dimensionLimits.depth.max}.`,
+    )
+  }
   const { shelf, offset } = position
   if (!shelves.some(row => row.some(p => p.shelf === shelf && p.offset === offset))) {
     throw new PlacementConflict('Choose a position on the bookcase.')
@@ -372,16 +406,26 @@ export function planPlacement(
   if (isShelfLocked(protection, shelf)) {
     throw new PlacementConflict(`Shelf ${shelf} is locked. Unlock it to place books here, or choose another shelf.`)
   }
-  const gap = gapAt(protection, position)
+  if (dimensions.height > shelfHeight) {
+    throw new PlacementConflict(`An upright copy stands ${dimensions.height} mm tall, but the shelf clears ${shelfHeight} mm.`)
+  }
+  if (dimensions.depth > shelfDepth + maxDepthOverhang) {
+    throw new PlacementConflict(
+      `An upright copy is ${dimensions.depth} mm deep, more than the ${shelfDepth} mm shelf plus ${maxDepthOverhang} mm overhang.`)
+  }
+  if (offset + dimensions.thickness > shelfWidth) {
+    throw new PlacementConflict('No room at this offset. Choose another position.')
+  }
+  const gap = gapAt(protection, position, dimensions.thickness)
   if (gap) {
     throw new PlacementConflict(gap.label ? `This space is reserved for “${gap.label}”.` : 'This space is reserved for a future volume.')
   }
-  if (existing || occupant(placements, position)) {
+  if (existing || occupant(placements, position, dimensions.thickness)) {
     throw new PlacementConflict('The arrangement changed. Reload to see the latest positions.')
   }
   return {
     shelf, offset, bookId, copyId: copyId ?? crypto.randomUUID(),
-    dimensions: { ...size }, orientation: 'upright',
+    dimensions: { ...dimensions }, orientation: 'upright',
   }
 }
 
@@ -605,10 +649,12 @@ export function describeClearance(
   bookId: string,
   target: Destination,
   protection: ShelfProtection = emptyProtection,
+  initialDimensions?: Dimensions,
 ): ClearanceFeedback {
   const current = placements.find(p => p.bookId === bookId)
   const orientation = destinationOrientation(current, target)
-  const fp = footprint(current ? current.dimensions : size, orientation)
+  const dims = current ? current.dimensions : (initialDimensions ?? size)
+  const fp = footprint(dims, orientation)
   let base: Placement[]
   try {
     base = withoutMover(placements, current, protection) as Placement[]
@@ -641,6 +687,7 @@ export function previewMove(
   target: Destination,
   newCopyId = `preview-${bookId}`,
   protection: ShelfProtection = emptyProtection,
+  initialDimensions?: Dimensions,
 ) {
   const { shelf } = target
   if (!shelves.some(row => row[0].shelf === shelf)) {
@@ -664,7 +711,10 @@ export function previewMove(
       target.shelf === current.shelf && target.offset === current.offset) {
     return shelfRow(placements, shelf)
   }
-  const dimensions = current ? current.dimensions : { ...size }
+  const dimensions = current ? current.dimensions : (initialDimensions ?? { ...size })
+  if (!isValidDimensions(dimensions)) {
+    throw new PlacementConflict('Choose valid whole-millimetre dimensions.')
+  }
   const fp = footprint(dimensions, orientation)
   const label = orientationLabel(orientation).toLowerCase()
   if (fp.height > shelfHeight) {
@@ -867,13 +917,15 @@ export function suggestAlternatives(
   protection: ShelfProtection = emptyProtection,
   preferredOffset?: number,
   orientation?: ShelfOrientation,
+  initialDimensions?: Dimensions,
 ): PlacementAlternative[] {
   const current = placements.find(p => p.bookId === bookId)
   if (current && isShelved(current) && (current.locked || isShelfLocked(protection, current.shelf))) {
     return []
   }
   const chosen = orientation ?? (current && isShelved(current) ? current.orientation : 'upright')
-  const fp = footprint(current ? current.dimensions : size, chosen)
+  const dims = current ? current.dimensions : (initialDimensions ?? size)
+  const fp = footprint(dims, chosen)
   const width = fp.width
   let base: Placement[]
   try {
@@ -881,7 +933,7 @@ export function suggestAlternatives(
   } catch {
     return []
   }
-  const fits = fp.height <= shelfHeight && fp.depth <= shelfDepth + maxDepthOverhang && width <= shelfWidth
+  const fits = isValidDimensions(dims) && fp.height <= shelfHeight && fp.depth <= shelfDepth + maxDepthOverhang && width <= shelfWidth
   const shelfOrder = [
     preferredShelf,
     ...shelves.map(row => row[0].shelf).filter(s => s !== preferredShelf),
@@ -951,7 +1003,7 @@ export function suggestAlternatives(
       for (const offset of candidates) {
         if (skip(shelf, offset)) continue
         try {
-          const next = previewMove(placements, bookId, { shelf, offset, orientation: chosen }, undefined, protection)
+          const next = previewMove(placements, bookId, { shelf, offset, orientation: chosen }, undefined, protection, dims)
           let shifts = 0
           let travel = 0
           for (const unit of units) {
@@ -1591,6 +1643,389 @@ export function previewGroupMove(
   }
 }
 
+export type ResizeShift = {
+  bookId: string
+  copyId: string
+  kind: 'offset' | 'elevation'
+  shelf: number
+  from: number
+  to: number
+}
+
+export type ResizePreview = {
+  bookId: string
+  copyId: string
+  surface: number | 'desk'
+  orientation: ShelfOrientation | 'flat'
+  fromDimensions: Dimensions
+  toDimensions: Dimensions
+  unchanged: boolean
+  clearance: ClearanceFeedback
+  row: Placement[]
+  after: DisplayPlacement[]
+  shifts: ResizeShift[]
+  problem?: string
+  alternatives: PlacementAlternative[]
+}
+
+function packUnitIntoSegment(
+  seg: Segment,
+  insertIndex: number,
+  unit: ShelfUnit,
+  preferredOffset: number,
+): { offset: number; items: ShelfUnit[] } | undefined {
+  const leftWidth = seg.items.slice(0, insertIndex).reduce((sum, u) => sum + u.width, 0)
+  const min = seg.start + leftWidth
+  const max = min + (seg.end - seg.start) - (seg.used + unit.width)
+  if (max < min) return undefined
+
+  let bestOffset = min
+  let bestItems: ShelfUnit[] = []
+  let bestCost = Infinity
+  let bestSelfDist = Infinity
+
+  for (let offset = min; offset <= max; offset++) {
+    const next = seg.items.slice()
+    let cost = 0
+    let edge = offset
+    for (let j = insertIndex - 1; j >= 0; j--) {
+      const u = seg.items[j]
+      edge = Math.min(u.offset, edge - u.width)
+      cost += u.offset - edge
+      next[j] = shiftUnit(u, edge)
+    }
+    edge = offset + unit.width
+    for (let j = insertIndex; j < seg.items.length; j++) {
+      const u = seg.items[j]
+      const start = Math.max(u.offset, edge)
+      cost += start - u.offset
+      next[j] = shiftUnit(u, start)
+      edge = start + u.width
+    }
+    const selfDist = Math.abs(offset - preferredOffset)
+    if (cost < bestCost || (cost === bestCost && (selfDist < bestSelfDist || (selfDist === bestSelfDist && offset < bestOffset)))) {
+      bestCost = cost
+      bestSelfDist = selfDist
+      bestOffset = offset
+      next.splice(insertIndex, 0, shiftUnit(unit, offset))
+      bestItems = next
+    }
+  }
+  return { offset: bestOffset, items: bestItems }
+}
+
+/**
+ * Preview changing a placed copy's display dimensions without committing.
+ * Keeps neighbors stationary whenever free shelf space absorbs the change,
+ * otherwise calculates the minimal neighbor shift or stack settling inside unlocked bounds.
+ */
+export function previewResize(
+  placements: DisplayPlacement[],
+  bookId: string,
+  nextDimensions: Dimensions,
+  protection: ShelfProtection = emptyProtection,
+): ResizePreview {
+  if (!isValidDimensions(nextDimensions)) {
+    throw new PlacementConflict(
+      `Enter whole millimetres: thickness ${dimensionLimits.thickness.min}–${dimensionLimits.thickness.max}, ` +
+      `height ${dimensionLimits.height.min}–${dimensionLimits.height.max}, depth ${dimensionLimits.depth.min}–${dimensionLimits.depth.max}.`,
+    )
+  }
+  const current = placements.find(p => p.bookId === bookId)
+  if (!current) {
+    throw new PlacementConflict('Place this book before resizing its shelf footprint.')
+  }
+  const toDimensions = { ...nextDimensions }
+  const unchanged = sameDimensions(current.dimensions, toDimensions)
+
+  if (!isShelved(current)) {
+    const { limit } = deskBook
+    const clearance: ClearanceFeedback = {
+      width: toDimensions.thickness,
+      shelfWidth: limit.thickness,
+      height: toDimensions.height,
+      shelfHeight: limit.height,
+      depth: toDimensions.depth,
+      shelfDepth: limit.depth,
+      overhang: 0,
+      maxOverhang: 0,
+      elevation: 0,
+      widthFits: toDimensions.thickness <= limit.thickness,
+      heightFits: toDimensions.height <= limit.height,
+      depthFits: toDimensions.depth <= limit.depth,
+    }
+    const fitsDesk = clearance.widthFits && clearance.heightFits && clearance.depthFits
+    if (!fitsDesk) {
+      return {
+        bookId,
+        copyId: current.copyId,
+        surface: 'desk',
+        orientation: 'flat',
+        fromDimensions: current.dimensions,
+        toDimensions,
+        unchanged,
+        clearance,
+        row: [],
+        after: [current],
+        shifts: [],
+        problem: `The reading desk fits up to ${limit.thickness} × ${limit.height} × ${limit.depth} mm.`,
+        alternatives: suggestAlternatives(
+          placements.filter(p => p.bookId !== bookId),
+          bookId,
+          1,
+          protection,
+          undefined,
+          'upright',
+          toDimensions,
+        ),
+      }
+    }
+    return {
+      bookId,
+      copyId: current.copyId,
+      surface: 'desk',
+      orientation: 'flat',
+      fromDimensions: current.dimensions,
+      toDimensions,
+      unchanged,
+      clearance,
+      row: [],
+      after: unchanged ? [current] : [{ ...current, dimensions: toDimensions }],
+      shifts: [],
+      alternatives: [],
+    }
+  }
+
+  const shelf = current.shelf
+  const beforeRow = shelfRow(placements, shelf)
+  const fp = footprint(toDimensions, current.orientation)
+  const label = orientationLabel(current.orientation).toLowerCase()
+
+  const stackMembers = current.orientation === 'stacked'
+    ? beforeRow.filter(p => p.orientation === 'stacked' && p.offset === current.offset)
+    : []
+  let stackHeight = fp.height
+  let stackWidth = fp.width
+  let newElevation = 0
+  let lockedUpper = false
+  const nextStack: Placement[] = []
+  if (current.orientation === 'stacked') {
+    let cursorElevation = 0
+    stackWidth = 0
+    for (const member of stackMembers) {
+      const updated = member.copyId === current.copyId
+        ? { ...member, dimensions: toDimensions }
+        : { ...member }
+      if (member.copyId !== current.copyId && (member.elevation ?? 0) !== cursorElevation && member.locked) {
+        lockedUpper = true
+      }
+      const { elevation: _, ...rest } = updated
+      nextStack.push(cursorElevation ? { ...rest, elevation: cursorElevation } : rest)
+      if (member.copyId === current.copyId) newElevation = cursorElevation
+      cursorElevation += occupiedHeight(updated)
+      stackWidth = Math.max(stackWidth, occupiedWidth(updated))
+    }
+    stackHeight = cursorElevation
+  }
+
+  const clearance: ClearanceFeedback = {
+    width: stackWidth,
+    shelfWidth,
+    height: stackHeight,
+    shelfHeight,
+    depth: fp.depth,
+    shelfDepth,
+    overhang: fp.overhang,
+    maxOverhang: maxDepthOverhang,
+    elevation: newElevation,
+    ...(current.orientation === 'stacked' ? { stackCount: stackMembers.length } : {}),
+    widthFits: stackWidth <= shelfWidth,
+    heightFits: stackHeight <= shelfHeight,
+    depthFits: fp.depth <= shelfDepth + maxDepthOverhang,
+  }
+
+  if (unchanged) {
+    return {
+      bookId,
+      copyId: current.copyId,
+      surface: shelf,
+      orientation: current.orientation,
+      fromDimensions: current.dimensions,
+      toDimensions,
+      unchanged: true,
+      clearance,
+      row: beforeRow,
+      after: beforeRow,
+      shifts: [],
+      alternatives: [],
+    }
+  }
+
+  const fail = (problem: string, includeAlternatives = false): ResizePreview => ({
+    bookId,
+    copyId: current.copyId,
+    surface: shelf,
+    orientation: current.orientation,
+    fromDimensions: current.dimensions,
+    toDimensions,
+    unchanged: false,
+    clearance,
+    row: beforeRow,
+    after: beforeRow,
+    shifts: [],
+    problem,
+    alternatives: includeAlternatives
+      ? suggestAlternatives(
+        placements.map(p => (p.copyId === current.copyId ? { ...p, dimensions: toDimensions } : p)),
+        bookId,
+        shelf,
+        protection,
+        current.offset,
+        current.orientation,
+      )
+      : [],
+  })
+
+  if (isShelfLocked(protection, shelf)) {
+    return fail(`Shelf ${shelf} is locked. Unlock it before resizing books on this shelf.`)
+  }
+  if (current.locked) {
+    return fail('This book is locked. Unlock it before resizing.')
+  }
+  if (fp.depth > shelfDepth + maxDepthOverhang) {
+    return fail(
+      `A ${label} copy is ${fp.depth} mm deep, more than the ${shelfDepth} mm shelf plus ${maxDepthOverhang} mm overhang.`,
+      true,
+    )
+  }
+  if (fp.width > shelfWidth) {
+    return fail(`A ${label} copy is ${fp.width} mm wide, wider than the ${shelfWidth} mm shelf.`, true)
+  }
+  if (current.orientation !== 'stacked' && fp.height > shelfHeight) {
+    return fail(`A ${label} copy stands ${fp.height} mm tall, but the shelf clears ${shelfHeight} mm.`, true)
+  }
+
+  let afterRow: Placement[]
+  if (current.orientation === 'stacked') {
+    if (lockedUpper) {
+      return fail('Unlock the locked book resting above this volume before changing its stacked thickness.')
+    }
+    if (stackHeight > shelfHeight) {
+      return fail(`Resizing makes this stack ${stackHeight} mm tall, but the shelf clears ${shelfHeight} mm.`, true)
+    }
+    const oldStackWidth = Math.max(...stackMembers.map(occupiedWidth))
+    const stackSet = new Set(stackMembers.map(p => p.copyId))
+    const others = beforeRow.filter(p => !stackSet.has(p.copyId))
+    const otherUnits = shelfUnits(others)
+    const fitsInPlace =
+      stackWidth <= oldStackWidth ||
+      (current.offset + stackWidth <= shelfWidth &&
+        !gapAt(protection, { shelf, offset: current.offset }, stackWidth) &&
+        !otherUnits.some(u => u.offset < current.offset + stackWidth && u.offset + u.width > current.offset))
+
+    if (fitsInPlace) {
+      afterRow = [...others, ...nextStack].sort(rowOrder)
+    } else {
+      if (stackMembers.some(member => member.locked)) {
+        return fail('Unlock the locked book in this stack before widening it into neighboring space.')
+      }
+      const { locked, segments } = shelfSegments(otherUnits, shelf, protection)
+      const seg = segments.find(s => current.offset >= s.start && current.offset + oldStackWidth <= s.end)
+      if (!seg || seg.used + stackWidth > seg.end - seg.start) {
+        return fail('Protected books or reserved space leave no room to widen this stack here.', true)
+      }
+      const insertIndex = seg.items.filter(u => u.offset < current.offset).length
+      const unit: ShelfUnit = {
+        offset: current.offset,
+        width: stackWidth,
+        height: stackHeight,
+        locked: false,
+        items: nextStack,
+      }
+      const packed = packUnitIntoSegment(seg, insertIndex, unit, current.offset)
+      if (!packed) {
+        return fail('Protected books or reserved space leave no room to widen this stack here.', true)
+      }
+      afterRow = [
+        ...locked,
+        ...segments.flatMap(s => (s === seg ? packed.items : s.items)),
+      ].flatMap(u => u.items).sort(rowOrder)
+    }
+  } else {
+    const oldWidth = occupiedWidth(current)
+    const others = beforeRow.filter(p => p.copyId !== current.copyId)
+    const otherUnits = shelfUnits(others)
+    const fitsInPlace =
+      current.offset + fp.width <= shelfWidth &&
+      !gapAt(protection, { shelf, offset: current.offset }, fp.width) &&
+      !otherUnits.some(u => u.offset < current.offset + fp.width && u.offset + u.width > current.offset)
+
+    if (fitsInPlace) {
+      afterRow = [...others, { ...current, dimensions: toDimensions }].sort(rowOrder)
+    } else {
+      const { locked, segments } = shelfSegments(otherUnits, shelf, protection)
+      const seg = segments.find(s => current.offset >= s.start && current.offset + oldWidth <= s.end)
+      if (!seg || seg.used + fp.width > seg.end - seg.start) {
+        const message = otherUnits.reduce((sum, u) => sum + u.width, fp.width) > shelfWidth
+          ? 'This shelf does not have enough room for the resized book.'
+          : 'Protected books or reserved space leave no room to resize here.'
+        return fail(message, true)
+      }
+      const insertIndex = seg.items.filter(u => u.offset < current.offset).length
+      const unit: ShelfUnit = {
+        offset: current.offset,
+        width: fp.width,
+        height: fp.height,
+        locked: false,
+        items: [{ ...current, dimensions: toDimensions }],
+      }
+      const packed = packUnitIntoSegment(seg, insertIndex, unit, current.offset)
+      if (!packed) {
+        return fail('Protected books or reserved space leave no room to resize here.', true)
+      }
+      afterRow = [
+        ...locked,
+        ...segments.flatMap(s => (s === seg ? packed.items : s.items)),
+      ].flatMap(u => u.items).sort(rowOrder)
+    }
+  }
+
+  const shifts: ResizeShift[] = []
+  for (const prev of beforeRow) {
+    if (prev.copyId === current.copyId) continue
+    const next = afterRow.find(p => p.copyId === prev.copyId)
+    if (!next) continue
+    if (next.offset !== prev.offset) {
+      shifts.push({ bookId: prev.bookId, copyId: prev.copyId, kind: 'offset', shelf, from: prev.offset, to: next.offset })
+    }
+    if ((next.elevation ?? 0) !== (prev.elevation ?? 0)) {
+      shifts.push({
+        bookId: prev.bookId,
+        copyId: prev.copyId,
+        kind: 'elevation',
+        shelf,
+        from: prev.elevation ?? 0,
+        to: next.elevation ?? 0,
+      })
+    }
+  }
+
+  return {
+    bookId,
+    copyId: current.copyId,
+    surface: shelf,
+    orientation: current.orientation,
+    fromDimensions: current.dimensions,
+    toDimensions,
+    unchanged: false,
+    clearance,
+    row: afterRow,
+    after: afterRow,
+    shifts,
+    alternatives: [],
+  }
+}
+
 // A version 1 guest library has one display size, millimetre offsets and one desk.
 // Shelved copies may stand, lean, face out, angle, or stack in contiguous columns.
 export function validateArrangement(
@@ -1606,7 +2041,7 @@ export function validateArrangement(
     const { bookId, copyId, dimensions } = copy
     if (!bookIds.has(bookId) || placed.has(bookId) || copies.has(copyId) ||
         typeof copyId !== 'string' || !copyId.trim() ||
-        dimensions.thickness !== size.thickness || dimensions.height !== size.height || dimensions.depth !== size.depth) {
+        !isValidDimensions(dimensions)) {
       throw new PlacementConflict('Invalid displayed copy.')
     }
     if (isShelved(copy)) {
@@ -1630,6 +2065,8 @@ export function validateArrangement(
       }
     } else if (copy.orientation !== 'flat' || copy.surface !== 'desk' ||
         'shelf' in copy || 'offset' in copy || 'locked' in copy || 'elevation' in copy ||
+        dimensions.height > deskBook.limit.height || dimensions.depth > deskBook.limit.depth ||
+        dimensions.thickness > deskBook.limit.thickness ||
         accepted.some(p => !isShelved(p))) {
       throw new PlacementConflict('Invalid desk position.')
     }

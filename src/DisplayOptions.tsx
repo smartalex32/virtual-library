@@ -1,10 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
+import { BindingDialog } from './BindingDialog'
+import { recordedDimensionsFor, resolveBinding } from './binding'
 import type { CompletedBook, DisplayAction, GuestLibrary, ShelfHistory } from './catalog'
 import { Credit, OmnibusEditor } from './OmnibusEditor'
 import { completedEditions, volumes } from './display'
-import { locationName, PlacementConflict } from './nook'
-import { editionLabel, ReadingError } from './reading'
+import { defaultDimensions, locationName, PlacementConflict, sameDimensions } from './nook'
+import { editionLabel, ReadingError, type Edition } from './reading'
 
 export function DisplayOptions({ library, book, history, onSaved, exit }: {
   history: ShelfHistory
@@ -18,6 +20,8 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
   const [editing, setEditing] = useState<'series' | 'genre' | 'omnibus'>()
   const omnibus = book.display?.omnibus
   const [confirm, setConfirm] = useState<DisplayAction>()
+  const [bindingVolume, setBindingVolume] = useState<{ volumeBookId: string; edition?: Edition }>()
+  const bindingTrigger = useRef<HTMLButtonElement | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -33,9 +37,10 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
   }, [])
 
   useLayoutEffect(() => {
+    if (bindingVolume) return
     heading.current?.focus({ preventScroll: true })
     dialog.current!.scrollTop = 0
-  }, [book, confirm, editing, error])
+  }, [book, confirm, editing, error, bindingVolume])
 
   async function save(action: DisplayAction) {
     if (busy) return
@@ -124,14 +129,29 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
         <p>This book is off display. Restore it to make its copies available for placement.</p>
         <button disabled={busy} onClick={() => save({ type: 'restore' })}>Restore book</button>
       </> : <>
-        {copies.map(({ book: volume, label, extra }) => {
+        {copies.map(({ book: volume, edition, label, extra }) => {
           const position = library.placements.find(p => p.bookId === volume.id)
+          const resolved = resolveBinding(volume, edition)
+          const recorded = recordedDimensionsFor(book, volume.id)
+          const sizeNote = position && !sameDimensions(position.dimensions, defaultDimensions)
+            ? `${position.dimensions.thickness} × ${position.dimensions.height} × ${position.dimensions.depth} mm`
+            : recorded && (!position || !sameDimensions(recorded, position.dimensions))
+              ? `Recorded ${recorded.thickness} × ${recorded.height} × ${recorded.depth} mm`
+              : ''
           return <article key={volume.id} aria-label={label}>
             <div>
               <h3><bdi>{label}</bdi></h3>
-              <p>{position ? locationName(position) : 'Unshelved'}</p>
+              <p>
+                {position ? locationName(position) : 'Unshelved'}
+                {sizeNote ? ` · ${sizeNote}` : ''}
+                {resolved.customized ? ` · ${resolved.paletteLabel}` : ''}
+              </p>
             </div>
             <div className="book-actions">
+              <button className="secondary" disabled={busy} onClick={event => {
+                bindingTrigger.current = event.currentTarget
+                setBindingVolume({ volumeBookId: volume.id, edition })
+              }}>Personalize binding</button>
               {position && <button className="secondary" disabled={busy}
                 onClick={() => save({ type: 'unshelve', bookId: volume.id })}>Unshelve</button>}
               {extra && <button className="secondary" disabled={busy}
@@ -147,5 +167,19 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
         <button className="secondary" disabled={busy} onClick={() => setConfirm({ type: 'archive' })}>Archive book</button>
       </>}
     </>}
+    {bindingVolume && (
+      <BindingDialog
+        history={history}
+        library={library}
+        work={book}
+        volumeBookId={bindingVolume.volumeBookId}
+        edition={bindingVolume.edition}
+        onSaved={onSaved}
+        exit={() => {
+          setBindingVolume(undefined)
+          requestAnimationFrame(() => bindingTrigger.current?.focus())
+        }}
+      />
+    )}
   </dialog>
 }
