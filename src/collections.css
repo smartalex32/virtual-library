@@ -9,7 +9,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-bottom: 14px;
+  margin: 14px 0 16px;
 }
 
 .collections-dialog .collection-nav button {
@@ -39,6 +39,11 @@
   border-radius: 8px;
   background: #f4efdf;
   margin-bottom: 16px;
+}
+.collections-dialog .collection-note .collection-meta { margin: 0 0 6px; }
+.collections-dialog .collection-note .collection-kind[data-kind="smart"] {
+  background: #fffef9;
+  border: 1px solid #dfd3b5;
 }
 .collections-dialog .collection-note strong { color: var(--pine); }
 .collections-dialog .collection-note p + p { margin-top: 4px; }

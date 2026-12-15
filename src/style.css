@@ -242,8 +242,7 @@ button.secondary:hover { background: #e4ece4; }
   margin-top: 8px;
 }
 .collection-badge {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
   padding: 3px 10px;
   border-radius: 999px;
   font-size: 13px;

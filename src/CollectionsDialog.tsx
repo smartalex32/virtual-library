@@ -386,6 +386,7 @@ function CollectionDetailPanel({
         <div className="collection-section-head">
           <h3>Excluded from this filter ({excluded.length})</h3>
         </div>
+        <p>Excluded titles stay out of this filter until you include them again.</p>
         {excluded.map(book => (
           <article key={book.id} className="collection-member">
             <div>
