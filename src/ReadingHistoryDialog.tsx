@@ -402,7 +402,7 @@ function ReadEditor({ book, previous, busy, setBusy, cancel, saved }: {
         <Plus size={16} aria-hidden />Add named edition
       </button>}
     </fieldset>
-    <fieldset hidden={naming} disabled={busy}>
+    <fieldset hidden={naming} disabled={busy || naming}>
       <legend>Reading dates</legend>
       <p id="date-help">Enter a day (2024-03-18), month (2024-03), year (2024) or approximate year (~2024). Leave unknown dates blank.</p>
       <div className="dates">
@@ -410,7 +410,7 @@ function ReadEditor({ book, previous, busy, setBusy, cancel, saved }: {
         <label>Finished<input name="finished" aria-describedby="date-help" defaultValue={previous?.finished ?? ''} /></label>
       </div>
     </fieldset>
-    <fieldset hidden={naming} disabled={busy}>
+    <fieldset hidden={naming} disabled={busy || naming}>
       <legend>How much did you read?</legend>
       <p>Count only the part you read in each format. Use the audio length at normal speed. Leave unknown amounts blank.</p>
       <div className="dates portions">
@@ -424,7 +424,7 @@ function ReadEditor({ book, previous, busy, setBusy, cancel, saved }: {
         </div>
       </div>
     </fieldset>
-    <fieldset hidden={naming} disabled={busy}>
+    <fieldset hidden={naming} disabled={busy || naming}>
       <RatingField score={shown} onChange={score => { setLocal(score); protect(true) }} />
       {!!sources.length && <>
         <label className="protect-score">
