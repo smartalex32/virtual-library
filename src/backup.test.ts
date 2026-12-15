@@ -4,8 +4,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
   addCompletedBook, assignCollectionDestination, createManualCollection, createSmartCollection,
   exportCatalog, openLibrary, placeBook, planBook, removeWorkFromCollection, reserveGap,
-  resolveDestinationReview, restoreCatalog, saveShelfGroup, setBookLocked, setBookcasePlacementRule,
-  setShelfLocked, setShelfPlacementRule, ShelfHistory, type GuestLibrary,
+  resolveDestinationReview, restoreCatalog, saveShelfGroup, saveVolumeBinding, setBookLocked,
+  setBookcasePlacementRule, setShelfLocked, setShelfPlacementRule, ShelfHistory, type GuestLibrary,
 } from './catalog'
 import { isShelved, shelves } from './nook'
 import { previewOrganization } from './organize'
@@ -351,6 +351,62 @@ test('version 20 export and restore preserve placement rules, collection destina
   ]
   for (const invalid of [
     JSON.stringify({ ...JSON.parse(exported), version: 19 }),
+    ...await Promise.all(invalidEdits.map(edit => rewrite(exported, edit))),
+  ]) {
+    await expect(restoreCatalog(invalid)).rejects.toThrow()
+    expect(await openLibrary()).toEqual({ books: [], placements: [] })
+  }
+})
+
+test('version 21 export and restore preserve personalized bindings, artwork blobs, and custom dimensions while rejecting invalid payloads', async () => {
+  const base = await example()
+  expect(JSON.parse(await exportCatalog()).version).toBeLessThan(21)
+
+  const png = new Blob([
+    Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')),
+  ], { type: 'image/png' })
+  const targetId = base.placements.find(p => p.orientation !== 'flat')!.bookId
+  const targetIndex = base.books.findIndex(b => b.id === targetId)
+  let lib = await saveVolumeBinding(targetId, targetId, {
+    binding: {
+      palette: 'plum',
+      coverStyle: 'framed',
+      spineType: 'italic-literary',
+      material: 'velvet',
+      formatMarker: 'ebook',
+      wear: 'light',
+      coverImage: png,
+      spineImage: png,
+      frameSquareArt: true,
+    },
+    recordedDimensions: { thickness: 46, height: 198, depth: 142 },
+  })
+  const history = new ShelfHistory()
+  lib = await history.resize(lib.placements, targetId, { thickness: 46, height: 198, depth: 142 })
+
+  const exported = await exportCatalog()
+  expect(JSON.parse(exported).version).toBe(21)
+
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  const restored = await restoreCatalog(exported)
+  expect(restored.placements).toEqual(lib.placements)
+  const restoredBinding = restored.books.find(b => b.id === targetId)?.bindings?.primary
+  expect(restoredBinding?.recordedDimensions).toEqual({ thickness: 46, height: 198, depth: 142 })
+  expect(restoredBinding?.binding?.palette).toBe('plum')
+  expect(restoredBinding?.binding?.coverImage).toBeInstanceOf(Blob)
+  expect(restoredBinding?.binding?.spineImage).toBeInstanceOf(Blob)
+  expect(await restoredBinding?.binding?.coverImage?.arrayBuffer()).toEqual(await png.arrayBuffer())
+  expect(await openLibrary()).toEqual(restored)
+
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  const invalidEdits: ((data: GuestLibrary) => void)[] = [
+    data => { data.books[targetIndex].bindings!.unknown = { recordedDimensions: { thickness: 30, height: 220, depth: 150 } } },
+    data => { data.books[targetIndex].bindings!.primary.recordedDimensions!.thickness = 5 },
+    data => { (data.books[targetIndex].bindings!.primary.binding as Record<string, unknown>).palette = 'bad-color' },
+    data => { (data.books[targetIndex].bindings!.primary.binding as Record<string, unknown>).coverImage = { type: 'image/png', base64: 'bm90LWEtcG5n' } },
+  ]
+  for (const invalid of [
+    JSON.stringify({ ...JSON.parse(exported), version: 20 }),
     ...await Promise.all(invalidEdits.map(edit => rewrite(exported, edit))),
   ]) {
     await expect(restoreCatalog(invalid)).rejects.toThrow()

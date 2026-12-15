@@ -1,11 +1,13 @@
 import { useState, type CSSProperties } from 'react'
 import { Lock, Minus, Plus } from 'lucide-react'
+import { bindingCssVars, bindingDataAttrs, resolveBinding } from './binding'
 import type { CompletedBook, GuestLibrary } from './catalog'
+import { FormatMark, useBlobUrl } from './FormatMark'
 import {
-  angledYawDeg, describeClearance, footprint, gapLabel, groupOf, isShelved, isShelfLocked, leanAngleDeg, locationName,
-  orientationLabel, PlacementConflict, previewMove, settleShelfRemoval, shelfGaps, shelfHeight, shelfOrientations,
-  shelfRow, shelfUnits, shelves, shelfWidth, suggestAlternatives,
-  type Destination, type Placement, type Position, type ReservedGap, type ShelfOrientation,
+  angledYawDeg, defaultDimensions, describeClearance, footprint, gapLabel, groupOf, isShelved, isShelfLocked,
+  leanAngleDeg, locationName, orientationLabel, PlacementConflict, previewMove, settleShelfRemoval, shelfGaps,
+  shelfHeight, shelfOrientations, shelfRow, shelfUnits, shelves, shelfWidth, suggestAlternatives,
+  type Destination, type Dimensions, type Placement, type Position, type ReservedGap, type ShelfOrientation,
 } from './nook'
 
 // A tilted copy occupies a parallelogram inside its footprint, lowest at the left foot.
@@ -30,6 +32,39 @@ export function spineBox(copy: Placement): CSSProperties {
   } as CSSProperties
 }
 
+function SpineItem({ book, copy, highlighted }: { book: CompletedBook; copy: Placement; highlighted: boolean }) {
+  const resolved = resolveBinding(book)
+  const coverUrl = useBlobUrl(resolved.coverImage)
+  const spineUrl = useBlobUrl(resolved.spineImage)
+  const showFaceArt = (copy.orientation === 'face-out' || copy.orientation === 'angled') && coverUrl
+  const label = `${locationName(copy)} · ${book.title} by ${book.author}${copy.locked ? ' · Locked' : ''}`
+  return (
+    <span
+      className="spine"
+      role="img"
+      aria-label={label}
+      style={{ ...spineBox(copy), ...bindingCssVars(resolved) }}
+      data-orientation={copy.orientation}
+      title={label}
+      data-binding={parseInt(copy.bookId[0], 16) % 3}
+      {...bindingDataAttrs(resolved)}
+      data-moving={highlighted || undefined}
+      data-locked={copy.locked || undefined}
+    >
+      {showFaceArt ? (
+        <span className="spine-cover-art" data-square={resolved.frameSquareArt || undefined} aria-hidden="true">
+          <img src={coverUrl} alt="" />
+        </span>
+      ) : spineUrl ? (
+        <img className="spine-art-img" src={spineUrl} alt="" aria-hidden="true" />
+      ) : null}
+      <bdi>{book.title}</bdi>
+      <FormatMark format={resolved.resolvedFormat} size={10} className="spine-format-mark" />
+      {copy.locked && <Lock className="spine-lock" size={11} aria-hidden />}
+    </span>
+  )
+}
+
 export function Spines({
   books, placements, highlight, highlights,
 }: {
@@ -40,15 +75,14 @@ export function Spines({
 }) {
   return placements.map(copy => {
     const book = books.find(b => b.id === copy.bookId)!
-    const label = `${locationName(copy)} · ${book.title} by ${book.author}${copy.locked ? ' · Locked' : ''}`
-    return <span className="spine" key={copy.copyId} role="img" aria-label={label}
-      style={spineBox(copy)} data-orientation={copy.orientation}
-      title={label} data-binding={parseInt(copy.bookId[0], 16) % 3}
-      data-moving={highlight === copy.bookId || highlights?.has(copy.bookId) || undefined}
-      data-locked={copy.locked || undefined}>
-      <bdi>{book.title}</bdi>
-      {copy.locked && <Lock className="spine-lock" size={11} aria-hidden />}
-    </span>
+    return (
+      <SpineItem
+        key={copy.copyId}
+        book={book}
+        copy={copy}
+        highlighted={highlight === copy.bookId || !!highlights?.has(copy.bookId)}
+      />
+    )
   })
 }
 
@@ -68,6 +102,7 @@ export function ReservedGaps({ gaps }: { gaps: ReservedGap[] }) {
 type EditorProps = GuestLibrary & {
   selected: CompletedBook
   start?: Position
+  initialDimensions?: Dimensions
   saving: boolean
   confirm: (target: Destination) => void
   onDesk?: () => void
@@ -77,7 +112,7 @@ type EditorProps = GuestLibrary & {
 }
 
 export function ShelfEditor({
-  books, placements, protection, groups, selected, start, saving, confirm, onDesk, onUnshelve, cancel, clearError,
+  books, placements, protection, groups, selected, start, initialDimensions, saving, confirm, onDesk, onUnshelve, cancel, clearError,
 }: EditorProps) {
   const displayed = placements.find(p => p.bookId === selected.id)
   const current = displayed && isShelved(displayed) ? displayed : undefined
@@ -129,16 +164,17 @@ export function ShelfEditor({
   const target: Destination = option
     ? option.stacks ? option.target : { ...option.target, orientation } as Destination
     : { shelf, offset: value ? Number(value) : NaN, orientation }
+  const baseDimensions = current?.dimensions ?? initialDimensions ?? defaultDimensions
   let row = before
   let problem = ''
   try {
-    row = previewMove(placements, selected.id, target, undefined, protection)
+    row = previewMove(placements, selected.id, target, undefined, protection, baseDimensions)
   } catch (error) {
     if (!(error instanceof PlacementConflict)) throw error
     problem = error.message
   }
-  const clearance = describeClearance(placements, selected.id, target, protection)
-  const activeFootprint = footprint(current?.dimensions ?? { thickness: 30, height: 220, depth: 150 }, orientation)
+  const clearance = describeClearance(placements, selected.id, target, protection, baseDimensions)
+  const activeFootprint = footprint(baseDimensions, orientation)
   const moving = row.find(p => p.bookId === selected.id)
   const offset = snap && !problem && moving ? String(moving.offset) : value
   const unchanged = !!current && current.shelf === shelf &&
@@ -169,6 +205,7 @@ export function ShelfEditor({
       protection,
       'offset' in target && Number.isFinite(target.offset) ? target.offset : undefined,
       orientation,
+      baseDimensions,
     )
     : []
   const shelfChoices = alternatives.filter((a): a is Extract<typeof a, { kind: 'shelf' }> => a.kind === 'shelf').slice(0, 2)

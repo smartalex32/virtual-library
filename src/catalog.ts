@@ -23,10 +23,16 @@ import {
   type OrganizationMode, type PlacementRules, type ShelfPlacementRule,
 } from './destinations'
 import {
-  emptyProtection, filterProtection, isShelved, isShelfLocked, normalizeGroups, normalizeProtection, occupiedHeight,
-  PlacementConflict, planPlacement, planReservedGap, planShelfGroup, previewCompact, previewDesk,
-  previewGroupMove, previewMove, sameGroups, sameProtection, settleShelfRemoval, shelfRow, shelves, splitSavedGroups, validateArrangement,
-  type Destination, type DisplayPlacement, type GroupDestination, type Placement, type Position, type ShelfGroup, type ShelfProtection,
+  allowedBindingKeys, initialDimensionsFor, normalizeBindingCustomization, validateBookBindings,
+  volumeBindingKey, type BindingCustomization, type BookBindings,
+} from './binding'
+import {
+  emptyProtection, filterProtection, isShelved, isShelfLocked, isValidDimensions, normalizeGroups,
+  normalizeProtection, occupiedHeight, PlacementConflict, planPlacement, planReservedGap, planShelfGroup,
+  previewCompact, previewDesk, previewGroupMove, previewMove, previewResize, sameGroups, sameProtection,
+  settleShelfRemoval, shelfRow, shelves, splitSavedGroups, validateArrangement,
+  type Destination, type Dimensions, type DisplayPlacement, type GroupDestination, type Placement,
+  type Position, type ShelfGroup, type ShelfProtection,
 } from './nook'
 import {
   maxLayoutSnapshots, normalizeLayoutSnapshots, orderLabel, sameLayoutSnapshots,
@@ -55,7 +61,14 @@ type Work = {
   cover: null
 }
 
-export type CompletedBook = Work & { completed: true; readingHistory?: ReadingHistory; display?: Display; series?: string; genre?: string }
+export type CompletedBook = Work & {
+  completed: true
+  readingHistory?: ReadingHistory
+  display?: Display
+  bindings?: BookBindings
+  series?: string
+  genre?: string
+}
 export type UnfinishedBook = Work & { completed: false; attempts: Attempt[]; readingHistory?: never; journalEditions?: Edition[] }
 export type CatalogBook = CompletedBook | UnfinishedBook
 
@@ -221,7 +234,8 @@ export function placeBook(bookId: string, position: Position) {
     if (!volume) {
       throw new PlacementConflict('This book is unavailable. Reload your library.')
     }
-    const copy = planPlacement(library.placements, bookId, position, volume.copyId, library.protection)
+    const dims = initialDimensionsFor(volume.book, bookId)
+    const copy = planPlacement(library.placements, bookId, position, volume.copyId, library.protection, dims)
     if (!library.placements.includes(copy)) {
       await result(placements.add(copy))
       library.placements.push(copy)
@@ -695,7 +709,10 @@ function editBook(bookId: string, edit: (
     const remove = new Set<string>()
     const book = edit(prevBook, arrangement, remove, normalizeProtection(savedProtection))
     if (book.readingHistory) validateHistory(book.readingHistory)
-    if (book.completed) validateDisplay(book)
+    if (book.completed) {
+      validateDisplay(book)
+      validateBookBindings(book)
+    }
     validateAttempts(book.attempts ?? [], book.completed, book.completed ? historyOf(book).reads : [],
       !book.completed && !!book.journalEditions)
     validateJournal(book)
@@ -864,8 +881,66 @@ export function changeDisplay(previous: GuestLibrary, workId: string, action: Di
         throw new PlacementConflict('The arrangement changed. Reload to see the latest positions.')
       }
     }
-    return { ...book, display }
+    let nextBindings = book.bindings
+    if (nextBindings) {
+      const allowed = allowedBindingKeys({ ...book, display })
+      const kept = Object.fromEntries(Object.entries(nextBindings).filter(([key]) => allowed.has(key)))
+      nextBindings = Object.keys(kept).length ? kept : undefined
+    }
+    const { bindings: _dropped, ...restBook } = book
+    return { ...restBook, display, ...(nextBindings ? { bindings: nextBindings } : {}) }
   }, { autoPlaceNewVolumes: action.type === 'restore' || action.type === 'add' || action.type === 'omnibus' })
+}
+
+export async function saveVolumeBinding(
+  workId: string,
+  volumeBookId: string,
+  update: { binding?: BindingCustomization | null; recordedDimensions?: Dimensions | null },
+) {
+  let detachedBinding = update.binding
+  if (detachedBinding && (detachedBinding.coverImage || detachedBinding.spineImage)) {
+    const coverImage = detachedBinding.coverImage
+      ? new Blob([await detachedBinding.coverImage.arrayBuffer()], { type: detachedBinding.coverImage.type })
+      : undefined
+    if (coverImage) await checkOriginal(coverImage)
+    const spineImage = detachedBinding.spineImage
+      ? new Blob([await detachedBinding.spineImage.arrayBuffer()], { type: detachedBinding.spineImage.type })
+      : undefined
+    if (spineImage) await checkOriginal(spineImage)
+    detachedBinding = {
+      ...detachedBinding,
+      ...(coverImage ? { coverImage } : {}),
+      ...(spineImage ? { spineImage } : {}),
+    }
+  }
+  return editBook(workId, book => {
+    if (!book.completed) throw new ReadingError('Confirm your first completion before customizing this binding.')
+    if (!volumes(book).some(v => v.book.id === volumeBookId)) {
+      throw new ReadingError('This copy is unavailable. Reload your library.')
+    }
+    const key = volumeBindingKey(workId, volumeBookId)
+    const nextBindings: BookBindings = { ...(book.bindings ?? {}) }
+    const entry = { ...(nextBindings[key] ?? {}) }
+    if (update.binding === null) {
+      delete entry.binding
+    } else if (detachedBinding) {
+      const normalized = normalizeBindingCustomization(volumeBookId, detachedBinding)
+      if (normalized) entry.binding = normalized
+      else delete entry.binding
+    }
+    if (update.recordedDimensions === null) {
+      delete entry.recordedDimensions
+    } else if (update.recordedDimensions !== undefined) {
+      if (!isValidDimensions(update.recordedDimensions)) {
+        throw new ReadingError('Enter valid whole-millimetre dimensions.')
+      }
+      entry.recordedDimensions = { ...update.recordedDimensions }
+    }
+    if (entry.binding || entry.recordedDimensions) nextBindings[key] = entry
+    else delete nextBindings[key]
+    const { bindings: _prev, ...rest } = book
+    return Object.keys(nextBindings).length ? { ...rest, bindings: nextBindings } : rest
+  })
 }
 
 function firstCompletion({ journalEditions = [], ...book }: UnfinishedBook): CompletedBook {
@@ -1542,6 +1617,7 @@ export class ShelfHistory {
     bookId: string,
     target: Destination,
     protection: ShelfProtection = emptyProtection,
+    initialDimensions?: Dimensions,
   ) {
     const current = placements.find(p => p.bookId === bookId)
     const targetShelves = current && isShelved(current) && current.shelf !== target.shelf
@@ -1549,7 +1625,7 @@ export class ShelfHistory {
       : [target.shelf]
     const before: DisplayPlacement[] = targetShelves.flatMap(s => shelfRow(placements, s))
     if (current && !isShelved(current)) before.push(current)
-    const movedRow = previewMove(placements, bookId, target, crypto.randomUUID(), protection)
+    const movedRow = previewMove(placements, bookId, target, crypto.randomUUID(), protection, initialDimensions)
     // Leaving a stack settles whatever rested above the volume.
     const after: DisplayPlacement[] = current && isShelved(current) && current.shelf !== target.shelf
       ? [...shelfRow(settleShelfRemoval(placements, [bookId], protection), current.shelf), ...movedRow]
@@ -1559,6 +1635,29 @@ export class ShelfHistory {
       bookId,
       before,
       after,
+      protection: filterProtection(protection, targetShelves),
+    })
+  }
+
+  async resize(
+    placements: DisplayPlacement[],
+    bookId: string,
+    dimensions: Dimensions,
+    protection: ShelfProtection = emptyProtection,
+  ) {
+    const preview = previewResize(placements, bookId, dimensions, protection)
+    if (preview.problem) throw new PlacementConflict(preview.problem)
+    if (preview.unchanged) throw new PlacementConflict('This copy already has those display dimensions.')
+    const targetShelves = preview.surface === 'desk' ? [] : [preview.surface]
+    const before: DisplayPlacement[] = preview.surface === 'desk'
+      ? placements.filter(p => p.bookId === bookId)
+      : shelfRow(placements, preview.surface)
+    return this.accept({
+      shelves: targetShelves,
+      bookId,
+      includeDesk: preview.surface === 'desk',
+      before,
+      after: preview.after,
       protection: filterProtection(protection, targetShelves),
     })
   }

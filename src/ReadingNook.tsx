@@ -12,8 +12,10 @@ import { OrganizeDialog } from './OrganizeDialog'
 import { DestinationsDialog } from './DestinationsDialog'
 import { ShelfProtectionDialog } from './ShelfProtectionDialog'
 import { ReadingError } from './reading'
+import { bindingCssVars, bindingDataAttrs, initialDimensionsFor, resolveBinding } from './binding'
+import { FormatMark } from './FormatMark'
 import {
-  hasOpenQuickSlot, isShelved, isShelfLocked, locationName, PlacementConflict,
+  hasOpenQuickSlot, isDefaultDimensions, isShelved, isShelfLocked, locationName, PlacementConflict,
   shelfGaps, shelfRow, shelves, type Destination, type GroupDestination, type Position,
 } from './nook'
 import armchair from './armchair.svg'
@@ -66,12 +68,17 @@ export function ReadingNook({
   const groupTrigger = useRef<HTMLButtonElement>(null)
   const arrivals = useMemo(() => (demo ? undefined : previewArrivals(catalog, { modeFilter: 'all' })), [catalog, demo])
   const current = placements.find(p => p.bookId === selected?.id)
+  const selectedDimensions = selected && !current ? initialDimensionsFor(selected, selected.id) : undefined
+  const resolvedSelected = selected ? resolveBinding(selected) : undefined
   const desk = placements.find(p => !isShelved(p))
   const deskBook = books.find(b => b.id === desk?.bookId)
+  const resolvedDesk = deskBook ? resolveBinding(deskBook) : undefined
   const shelvedCount = placements.filter(isShelved).length
-  const editing = precise || !!current || (!!selected && shelves.every(row =>
-    row.every(position => !hasOpenQuickSlot(placements, library.protection, position)),
-  ))
+  const editing = precise || !!current ||
+    (!!selectedDimensions && !isDefaultDimensions(selectedDimensions)) ||
+    (!!selected && shelves.every(row =>
+      row.every(position => !hasOpenQuickSlot(placements, library.protection, position)),
+    ))
   const [preview, setPreview] = useState<Position>()
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -201,7 +208,7 @@ export function ReadingNook({
         saved = await history[action]()
         text = action === 'undo' ? 'Shelf change undone.' : 'Shelf change redone.'
       } else {
-        saved = await history.confirm(placements, selected!.id, action, library.protection)
+        saved = await history.confirm(placements, selected!.id, action, library.protection, selectedDimensions)
         const copy = saved.placements.find(p => p.bookId === selected!.id)!
         text = `${current ? 'Moved' : 'Placed'} “${selected!.title}” on ${locationName(copy)}.`
       }
@@ -290,8 +297,10 @@ export function ReadingNook({
               <Layers size={17} aria-hidden />Move group
             </button>
           )}
-          {!carrying && <FocusButton library={catalog} onCarry={carry && (book => carry({ book, inExplore: false }))} />}
+          {!carrying && <FocusButton library={catalog} history={demo ? undefined : history} onSaved={demo ? undefined : onSaved}
+            onCarry={carry && (book => carry({ book, inExplore: false }))} />}
           {(!carrying || carrying.inExplore) && <Explore library={library} catalog={catalog} demo={demo}
+            history={demo ? undefined : history} onSaved={demo ? undefined : onSaved}
             onCarry={carry && (book => carry({ book, inExplore: true }))}
             panel={panel} saving={saving} cancelCarry={cancelCarry} />}
         </div>}
@@ -300,6 +309,7 @@ export function ReadingNook({
         confirm={saveGroupMove} saveGroup={persistGroup} ungroup={removeSavedGroup}
         cancel={cancelGroup} clearError={() => setError('')} />
         : selected && editing ? <ShelfEditor {...library} selected={selected} start={current && isShelved(current) ? current : preview}
+        initialDimensions={selectedDimensions}
         saving={saving} confirm={save} onDesk={() => save('desk', selected.id)}
         onUnshelve={current ? unshelve : undefined} cancel={cancel} clearError={() => setError('')} /> : <>
         {selected && <p id="instructions">Choose an open position for <strong>“{selected.title}”</strong>.</p>}
@@ -329,7 +339,13 @@ export function ReadingNook({
                           checked={position === preview} disabled={saving}
                           onChange={() => { setPreview(position); setError('') }} />
                         {position === preview
-                          ? <span className="spine" data-binding={parseInt(selected.id[0], 16) % 3} aria-hidden="true"><bdi>{selected.title}</bdi></span>
+                          ? <span className="spine" data-binding={parseInt(selected.id[0], 16) % 3}
+                            style={resolvedSelected ? bindingCssVars(resolvedSelected) : undefined}
+                            {...(resolvedSelected ? bindingDataAttrs(resolvedSelected) : {})}
+                            aria-hidden="true">
+                            <bdi>{selected.title}</bdi>
+                            <FormatMark format={resolvedSelected?.resolvedFormat} size={10} className="spine-format-mark" />
+                          </span>
                           : <Plus size={16} aria-hidden="true" />}
                       </label>
                     )
@@ -341,6 +357,8 @@ export function ReadingNook({
           <div className="desk">
             <img src={table} alt="Side table used as a reading desk, with a lamp and a potted plant" />
             {deskBook && <span role="img" aria-label={`Reading desk · ${deskBook.title} by ${deskBook.author}`}
+              style={resolvedDesk ? bindingCssVars(resolvedDesk) : undefined}
+              {...(resolvedDesk ? bindingDataAttrs(resolvedDesk) : {})}
               data-binding={parseInt(deskBook.id[0], 16) % 3} />}
           </div>
         </div>

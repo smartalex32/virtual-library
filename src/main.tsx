@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { ArrowLeft, Compass, BookOpen, BookPlus, Check, HardDrive, Layers, NotebookPen, Search, UserRound, X } from 'lucide-react'
 import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/lora'
+import { bindingCssVars, bindingDataAttrs, resolveBinding } from './binding'
 import { ShelfHistory, addToLibrary, matchingVolume, openLibrary, searchCompletedBooks, type BookInput, type CatalogBook, type CompletedBook, type GuestLibrary } from './catalog'
 import { CatalogFiles, ExportButton } from './CatalogBackup'
 import { CollectionsDialog } from './CollectionsDialog'
@@ -225,8 +226,10 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
               const location = book.display?.archived ? 'Archived' : copy ? `${locationName(copy)}${locked ? ' · Locked' : ''}` : 'Unshelved'
               const omnibus = book.display?.omnibus
               const [primary, ...extras] = volumes(book)
+              const resolved = resolveBinding(primary.book, primary.edition)
               return (
-                <li key={book.id} data-binding={parseInt(book.id[0], 16) % 3}>
+                <li key={book.id} data-binding={parseInt(book.id[0], 16) % 3}
+                  style={bindingCssVars(resolved)} {...bindingDataAttrs(resolved)}>
                   <div>
                     <h3><bdi>{book.title}</bdi></h3>
                     <p><bdi>{book.author}</bdi></p>
@@ -266,7 +269,7 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
               )
             })}
           </ul>
-          {inspecting && <CatalogInspection library={library} book={inspecting}
+          {inspecting && <CatalogInspection library={library} history={history} onSaved={onSaved} book={inspecting}
             onCarry={onCarry} exit={() => inspect(undefined)} />}
         </>
       )}

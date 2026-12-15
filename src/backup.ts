@@ -1,9 +1,10 @@
 import { validMilestones } from './milestones'
-import { packPhoto, unpackPhoto } from './photo'
+import { packImageBlob, packPhoto, unpackImageBlob, unpackPhoto } from './photo'
 import { expireTrash, validateJournal, type JournalEntry } from './journal'
 import { historyOf, validateAttempts, validateHistory, validateImportRecord, listState } from './reading'
 import type { CatalogBook, GuestLibrary } from './catalog'
-import { isShelved, validateArrangement } from './nook'
+import { validateBookBindings, type BindingCustomization } from './binding'
+import { isDefaultDimensions, isShelved, validateArrangement } from './nook'
 import { validateLayoutSnapshots } from './organize'
 import { validateCollections } from './collections'
 import { validatePlacementRules } from './destinations'
@@ -44,11 +45,26 @@ export async function encodeCatalog(library: GuestLibrary) {
       if (entry.photo) photos.set(entry, await packPhoto(entry.photo))
     }
   }
+  const bindingArt = new Map<BindingCustomization, Record<string, unknown>>()
+  for (const book of library.books) {
+    for (const entry of Object.values(book.bindings ?? {})) {
+      const binding = entry?.binding
+      if (!binding || (!binding.coverImage && !binding.spineImage)) continue
+      const packed: Record<string, unknown> = { ...binding }
+      if (binding.coverImage) packed.coverImage = await packImageBlob(binding.coverImage)
+      if (binding.spineImage) packed.spineImage = await packImageBlob(binding.spineImage)
+      bindingArt.set(binding, packed)
+    }
+  }
   const hasProtection = library.protection !== undefined ||
     library.placements.some(p => isShelved(p) && p.locked === true)
   const hasArrangements = library.placements.some(p =>
     isShelved(p) && (p.orientation !== 'upright' || p.elevation !== undefined))
-  const version = library.placementRules !== undefined ? 20
+  const hasCustomBindings = library.books.some(book => book.bindings !== undefined)
+  const hasCustomDimensions = library.placements.some(p => !isDefaultDimensions(p.dimensions)) ||
+    (library.layoutSnapshots ?? []).some(snapshot => snapshot.placements.some(p => !isDefaultDimensions(p.dimensions)))
+  const version = hasCustomBindings || hasCustomDimensions ? 21
+    : library.placementRules !== undefined ? 20
     : library.layoutSnapshots !== undefined ? 19
     : library.collections !== undefined ? 18
     : library.groups !== undefined ? 17
@@ -64,8 +80,13 @@ export async function encodeCatalog(library: GuestLibrary) {
     : books.some(book => book.journal !== undefined) ? 5
     : library.books.some(book => book.display?.omnibus !== undefined) ? 4
     : library.books.some(book => book.display !== undefined) ? 3 : library.unfinished ? 2 : 1
-  const portable = photos.size ? JSON.parse(JSON.stringify(library, (_, value) =>
-    photos.has(value) ? { ...value, photo: photos.get(value) } : value)) : library
+  const portable = photos.size || bindingArt.size
+    ? JSON.parse(JSON.stringify(library, (_, value) => (
+      photos.has(value) ? { ...value, photo: photos.get(value) }
+        : bindingArt.has(value) ? bindingArt.get(value)
+        : value
+    )))
+    : library
   return JSON.stringify({ format, version, library: portable, sha256: await checksum(portable) }, null, 2)
 }
 
@@ -74,7 +95,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       (library.anniversaries !== undefined && (data.version < 10 || typeof library.anniversaries !== 'boolean')) ||
@@ -110,6 +131,21 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
         throw new Error('Unsupported display choices.')
       }
       validateDisplay(book)
+      if (book.bindings !== undefined) {
+        if (data.version < 21) throw new Error('Unsupported binding customization.')
+        if (!book.bindings || typeof book.bindings !== 'object' || Array.isArray(book.bindings)) {
+          throw new Error('Invalid binding customization.')
+        }
+        for (const entry of Object.values(book.bindings)) {
+          if (entry?.binding?.coverImage !== undefined) {
+            entry.binding.coverImage = await unpackImageBlob(entry.binding.coverImage)
+          }
+          if (entry?.binding?.spineImage !== undefined) {
+            entry.binding.spineImage = await unpackImageBlob(entry.binding.spineImage)
+          }
+        }
+        validateBookBindings(book)
+      }
       if (!book.display?.archived) for (const volume of volumes(book)) intended.add(volume.book.id)
       // Reserve bindings even while constituent titles are folded away.
       if (book.display) {
@@ -121,6 +157,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
       }
     } else {
       if ('display' in book) throw new Error('Unfinished book has display choices.')
+      if ('bindings' in book) throw new Error('Unfinished book has binding customization.')
       if (book.readingHistory !== undefined) throw new Error('Unfinished book has completed reads.')
       validateAttempts(book.attempts, false, [], !!book.journalEditions)
     }
@@ -163,6 +200,12 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   }
   if (data.version < 20 && library.placementRules !== undefined) {
     throw new Error('Unsupported placement rules.')
+  }
+  if (data.version < 21 && (
+      library.placements.some(p => !isDefaultDimensions(p.dimensions)) ||
+      (library.layoutSnapshots ?? []).some(snapshot => snapshot.placements.some(p => !isDefaultDimensions(p.dimensions)))
+  )) {
+    throw new Error('Unsupported volume dimensions.')
   }
   validateCollections(library.collections, ids)
   validatePlacementRules(library.placementRules, library.collections, ids)

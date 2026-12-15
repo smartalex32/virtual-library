@@ -1,9 +1,11 @@
+import { recordedDimensionsFor } from './binding'
 import type { CompletedBook, GuestLibrary } from './catalog'
 import { collectionsForWork, type ReaderCollection } from './collections'
 import { intendedVolumes } from './display'
 import {
-  emptyProtection, isShelved, isShelfLocked, occupiedWidth, shelfGaps, shelfRow,
-  shelves, shelfUnits, shelfWidth, type DisplayPlacement, type Placement, type ShelfProtection,
+  emptyProtection, isShelved, isShelfLocked, maxDepthOverhang, occupiedWidth,
+  shelfDepth, shelfGaps, shelfHeight, shelfRow, shelves, shelfUnits, shelfWidth,
+  type DisplayPlacement, type Placement, type ShelfProtection,
 } from './nook'
 import {
   buildOpenSegments, compareSortCandidates, createSortCandidate, defaultBookDimensions,
@@ -756,8 +758,10 @@ export function previewArrivals(
 
   eligible.sort((a, b) => {
     if (a.shelfPriority !== b.shelfPriority) return a.shelfPriority - b.shelfPriority
-    const candA = createSortCandidate(a.volume.book, a.volume.copyId ?? '', defaultBookDimensions, a.orderIndex)
-    const candB = createSortCandidate(b.volume.book, b.volume.copyId ?? '', defaultBookDimensions, b.orderIndex)
+    const dimsA = recordedDimensionsFor(a.volume.book, a.volume.book.id) ?? defaultBookDimensions
+    const dimsB = recordedDimensionsFor(b.volume.book, b.volume.book.id) ?? defaultBookDimensions
+    const candA = createSortCandidate(a.volume.book, a.volume.copyId ?? '', dimsA, a.orderIndex)
+    const candB = createSortCandidate(b.volume.book, b.volume.copyId ?? '', dimsB, b.orderIndex)
     return compareSortCandidates(a.sortOrder)(candA, candB)
   })
 
@@ -769,30 +773,36 @@ export function previewArrivals(
     const copyId = volume.copyId ?? `arr-${volume.book.id}`
     const target = resolution.target!
     const allowed = allowedShelvesForDestination(rules, protection, target, modeFilter)
-    const thickness = defaultBookDimensions.thickness
+    const dimensions = recordedDimensionsFor(volume.book, volume.book.id) ?? defaultBookDimensions
+    const thickness = dimensions.thickness
+    const fitsUpright = thickness <= shelfWidth &&
+      dimensions.height <= shelfHeight &&
+      dimensions.depth <= shelfDepth + maxDepthOverhang
 
     let placed: Placement | undefined
     let chosenSlot: ShelfArrivalSlot | undefined
-    for (const shelfNum of allowed) {
-      const slot = shelfSlots.get(shelfNum)
-      if (!slot || slot.locked || slot.remainingBudgetMm < thickness) continue
-      const segment = slot.segments.find(seg => seg.end - seg.cursor >= thickness)
-      if (!segment) continue
-      placed = {
-        bookId: volume.book.id,
-        copyId,
-        dimensions: { ...defaultBookDimensions },
-        orientation: 'upright',
-        shelf: shelfNum,
-        offset: segment.cursor,
+    if (fitsUpright) {
+      for (const shelfNum of allowed) {
+        const slot = shelfSlots.get(shelfNum)
+        if (!slot || slot.locked || slot.remainingBudgetMm < thickness) continue
+        const segment = slot.segments.find(seg => seg.end - seg.cursor >= thickness)
+        if (!segment) continue
+        placed = {
+          bookId: volume.book.id,
+          copyId,
+          dimensions: { ...dimensions },
+          orientation: 'upright',
+          shelf: shelfNum,
+          offset: segment.cursor,
+        }
+        segment.cursor += thickness
+        slot.remainingBudgetMm = Math.max(0, slot.remainingBudgetMm - thickness)
+        slot.addedCount++
+        slot.placed.push(placed)
+        chosenSlot = slot
+        suggestedPlacements.push(placed)
+        break
       }
-      segment.cursor += thickness
-      slot.remainingBudgetMm = Math.max(0, slot.remainingBudgetMm - thickness)
-      slot.addedCount++
-      slot.placed.push(placed)
-      chosenSlot = slot
-      suggestedPlacements.push(placed)
-      break
     }
 
     if (placed && chosenSlot) {
@@ -817,7 +827,9 @@ export function previewArrivals(
       })
     } else {
       let reason: string
-      if (target.scope === 'shelf' && isShelfLocked(protection, target.shelf)) {
+      if (!fitsUpright) {
+        reason = `Dimensions (${dimensions.thickness} × ${dimensions.height} × ${dimensions.depth} mm) exceed upright shelf clearance.`
+      } else if (target.scope === 'shelf' && isShelfLocked(protection, target.shelf)) {
         reason = `Shelf ${target.shelf} is locked. Unlock it or change the collection destination.`
       } else if (allowed.length === 0) {
         reason = modeFilter === 'automatic'

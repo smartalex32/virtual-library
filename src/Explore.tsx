@@ -3,7 +3,7 @@ import {
   ArrowLeft, Armchair, BookOpen, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
   Crosshair, DoorOpen, Eye, Footprints, MousePointer2, SlidersHorizontal, Snowflake, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
-import type { CompletedBook, GuestLibrary } from './catalog'
+import type { CompletedBook, GuestLibrary, ShelfHistory } from './catalog'
 import { FocusButton } from './ShelfFocus'
 import { isShelved, isShelfLocked, locationName } from './nook'
 import type { ZoneName } from './scene/layout'
@@ -17,6 +17,8 @@ type ExploreProps = {
   library: GuestLibrary
   catalog: GuestLibrary
   demo?: boolean
+  history?: ShelfHistory
+  onSaved?: (library: GuestLibrary) => void
   onCarry?: (book: CompletedBook) => void
   panel?: ReactNode
   saving: boolean
@@ -39,7 +41,7 @@ export function Explore(props: ExploreProps) {
   </>
 }
 
-function Room({ library, catalog, demo, close, onCarry, panel, saving, cancelCarry }: ExploreProps & { close: (failed: boolean) => void }) {
+function Room({ library, catalog, demo, history, onSaved, close, onCarry, panel, saving, cancelCarry }: ExploreProps & { close: (failed: boolean) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const engine = useRef<ReturnType<typeof explore> | null>(null)
@@ -135,7 +137,8 @@ function Room({ library, catalog, demo, close, onCarry, panel, saving, cancelCar
         close(false)
       }}><ArrowLeft size={18} />{demo ? 'Demo library' : 'Organizer'}</button>
       {ready && !locked && <>
-        {!panel && <FocusButton library={catalog} selected={copy && isShelved(copy) ? copy : undefined}
+        {!panel && <FocusButton library={catalog} history={history} onSaved={onSaved}
+          selected={copy && isShelved(copy) ? copy : undefined}
           onCarry={onCarry && (book => { select(undefined); onCarry(book) })} onPause={paused => {
             showSettings(false)
             engine.current?.pause(paused)

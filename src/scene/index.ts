@@ -18,6 +18,7 @@ export * from './layout'
 export type NookOptions = {
   /** 'low' halves texture resolution for phones and low-power mode. */
   detail?: 'high' | 'low'
+  bitmaps?: Map<Blob, ImageBitmap>
 }
 
 /** Light levels in one place for tuning against reference renders. */
@@ -133,10 +134,10 @@ export function buildNook(scene: THREE.Scene, library: GuestLibrary, options: No
 
   // Keep the room and its textures resident when the reader moves a book.
   // Only the bindings, brass supports and contact shadows depend on placement.
-  function display(saved: GuestLibrary) {
+  function display(saved: GuestLibrary, bitmaps?: Map<Blob, ImageBitmap>) {
     const shadows = [...fixtures.shadows]
-    const books = buildBooks(saved, q, shadows)
-    const desk = buildDeskCopy(saved, q, shadows)
+    const books = buildBooks(saved, q, shadows, bitmaps)
+    const desk = buildDeskCopy(saved, q, shadows, bitmaps)
     const supports = new Batch(bake)
     if (books) buildBookends(supports, mat, books.placed)
     const meshes = supports.flush(group)
@@ -165,7 +166,7 @@ export function buildNook(scene: THREE.Scene, library: GuestLibrary, options: No
       },
     }
   }
-  let arrangement = display(library)
+  let arrangement = display(library, options.bitmaps)
 
   // Bounded lighting: hemisphere fill, three warm points and the cool window spot. One static shadow map.
   const { hemisphere: h } = lighting
@@ -231,9 +232,9 @@ export function buildNook(scene: THREE.Scene, library: GuestLibrary, options: No
   group.updateMatrixWorld(true)
 
   return {
-    refresh(saved: GuestLibrary) {
+    refresh(saved: GuestLibrary, bitmaps?: Map<Blob, ImageBitmap>) {
       arrangement.remove()
-      arrangement = display(saved)
+      arrangement = display(saved, bitmaps)
       group.updateMatrixWorld(true)
       sky.shadow.needsUpdate = true
     },

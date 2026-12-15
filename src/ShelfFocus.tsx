@@ -1,27 +1,33 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ArrowLeft, BookOpen, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Library, Lock, RotateCcw, RotateCw, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
-import type { CompletedBook, GuestLibrary } from './catalog'
+import { BindingDialog } from './BindingDialog'
+import { bindingCssVars, bindingDataAttrs, recordedDimensionsFor, resolveBinding } from './binding'
+import type { CompletedBook, GuestLibrary, ShelfHistory } from './catalog'
 import { BookJournal } from './BookJournal'
+import { FormatMark, useBlobUrl } from './FormatMark'
 import { inspectionVolumes, relatedVolumes, type Volume } from './inspection'
 import { editionLabel, historyOf, overallRating } from './reading'
 import {
-  footprint, gapLabel, groupOf, isShelved, isShelfLocked, locationName, shelfGaps, shelfHeight, shelfRow, shelfUnits,
-  shelves, shelfWidth, type Placement, type ReservedGap, type ShelfUnit,
+  defaultDimensions, footprint, gapLabel, groupOf, isDefaultDimensions, isShelved, isShelfLocked,
+  locationName, sameDimensions, shelfGaps, shelfHeight, shelfRow, shelfUnits, shelves, shelfWidth,
+  type Placement, type ReservedGap, type ShelfUnit,
 } from './nook'
 import { leaningClip } from './ShelfEditor'
 import './focus.css'
 
 type Props = {
   library: GuestLibrary
+  history?: ShelfHistory
+  onSaved?: (library: GuestLibrary) => void
   onCarry?: (book: CompletedBook) => void
   selected?: Placement
   onPause?: (paused: boolean) => void
 }
 
-export function FocusButton({ library, selected, onPause, onCarry }: Props) {
+export function FocusButton({ library, history, onSaved, selected, onPause, onCarry }: Props) {
   const [open, setOpen] = useState(false)
   function toggle(value: boolean) {
     onPause?.(value)
@@ -31,7 +37,10 @@ export function FocusButton({ library, selected, onPause, onCarry }: Props) {
     <button className="focus-trigger" onClick={() => toggle(true)}>
       <Library size={18} aria-hidden />Focus shelf
     </button>
-    {open && createPortal(<ShelfFocus library={library} selected={selected} onCarry={onCarry} exit={() => toggle(false)} />, document.body)}
+    {open && createPortal(
+      <ShelfFocus library={library} history={history} onSaved={onSaved} selected={selected} onCarry={onCarry} exit={() => toggle(false)} />,
+      document.body,
+    )}
   </>
 }
 
@@ -53,7 +62,81 @@ function useModal() {
   return dialog
 }
 
-function ShelfFocus({ library, selected, exit, onCarry }: Props & { exit: () => void }) {
+function FocusBinding({
+  volume,
+  copy,
+  plain,
+  margins,
+  shelfLocked,
+  active,
+  spineRef,
+  onFocusSelect,
+  onInspect,
+}: {
+  volume: Volume
+  copy: Placement
+  plain: boolean
+  margins: CSSProperties
+  shelfLocked: boolean
+  active: boolean
+  spineRef: Ref<HTMLButtonElement> | null
+  onFocusSelect: () => void
+  onInspect: () => void
+}) {
+  const { book, edition } = volume
+  const resolved = resolveBinding(book, edition)
+  const coverUrl = useBlobUrl(resolved.coverImage)
+  const spineUrl = useBlobUrl(resolved.spineImage)
+  const copyLocked = !!(copy.locked || shelfLocked)
+  const fp = footprint(copy.dimensions, copy.orientation)
+  const customSize = !isDefaultDimensions(copy.dimensions)
+  const showFaceArt = (copy.orientation === 'face-out' || copy.orientation === 'angled') && coverUrl
+  const style: CSSProperties = plain
+    ? {
+      ...margins,
+      ...bindingCssVars(resolved),
+      ...(customSize ? {
+        width: `calc(var(--run) * ${fp.width / shelfWidth})`,
+        height: `calc(var(--shelf-h) * ${fp.height / shelfHeight})`,
+        minHeight: 0,
+      } : {}),
+    }
+    : {
+      ...bindingCssVars(resolved),
+      height: `${fp.height / shelfHeight * 100}%`,
+      ...(copy.orientation === 'leaning' ? { clipPath: leaningClip(copy) } : {}),
+    }
+  return (
+    <button
+      className="binding"
+      style={style}
+      aria-label={`Inspect ${book.title} by ${book.author} · ${locationName(copy)}${copyLocked ? ' · Locked' : ''}`}
+      aria-current={active || undefined}
+      ref={spineRef ?? undefined}
+      onFocus={event => {
+        if (event.currentTarget.matches(':focus-visible')) onFocusSelect()
+      }}
+      onClick={onInspect}
+      data-binding={parseInt(copy.bookId[0], 16) % 3}
+      {...bindingDataAttrs(resolved)}
+      data-orientation={copy.orientation}
+      data-locked={copy.locked || undefined}
+    >
+      {showFaceArt ? (
+        <span className="binding-cover-art" data-square={resolved.frameSquareArt || undefined} aria-hidden="true">
+          <img src={coverUrl} alt="" />
+        </span>
+      ) : spineUrl ? (
+        <img className="binding-art-img" src={spineUrl} alt="" aria-hidden="true" />
+      ) : null}
+      <bdi>{book.title}</bdi>
+      <FormatMark format={resolved.resolvedFormat} size={13} className="binding-format-mark" />
+      {copy.locked && <Lock className="binding-lock" size={13} aria-hidden />}
+    </button>
+  )
+}
+
+function ShelfFocus({ library, history, onSaved, selected, exit, onCarry }: Props & { exit: () => void }) {
   const dialog = useModal()
   const spine = useRef<HTMLButtonElement>(null)
   const returnButton = useRef<HTMLButtonElement>(null)
@@ -132,29 +215,22 @@ function ShelfFocus({ library, selected, exit, onCarry }: Props & { exit: () => 
             }
             const { unit } = entry
             const binding = (copy: Placement) => {
-              const volume = indexById.get(copy.bookId)!.book
-              const copyLocked = !!(copy.locked || shelfLocked)
+              const targetVolume = indexById.get(copy.bookId)!
               const plain = unit.items.length === 1 && copy.orientation === 'upright'
-              const fp = footprint(copy.dimensions, copy.orientation)
-              return <button className="binding" key={copy.copyId}
-                style={plain ? margins : {
-                  height: `${fp.height / shelfHeight * 100}%`,
-                  ...(copy.orientation === 'leaning' ? { clipPath: leaningClip(copy) } : {}),
-                }}
-                aria-label={`Inspect ${volume.title} by ${volume.author} · ${locationName(copy)}${copyLocked ? ' · Locked' : ''}`}
-                aria-current={active === copy || undefined}
-                ref={active === copy ? spine : null}
-                onFocus={event => {
-                  // A pointer needs the spine to stay under it until click.
-                  if (event.currentTarget.matches(':focus-visible')) setIndex(filled.indexOf(copy))
-                }}
-                onClick={() => { setIndex(filled.indexOf(copy)); inspect(true) }}
-                data-binding={parseInt(copy.bookId[0], 16) % 3}
-                data-orientation={copy.orientation}
-                data-locked={copy.locked || undefined}>
-                <bdi>{volume.title}</bdi>
-                {copy.locked && <Lock className="binding-lock" size={13} aria-hidden />}
-              </button>
+              return (
+                <FocusBinding
+                  key={copy.copyId}
+                  volume={targetVolume}
+                  copy={copy}
+                  plain={plain}
+                  margins={margins}
+                  shelfLocked={shelfLocked}
+                  active={active === copy}
+                  spineRef={active === copy ? spine : null}
+                  onFocusSelect={() => setIndex(filled.indexOf(copy))}
+                  onInspect={() => { setIndex(filled.indexOf(copy)); inspect(true) }}
+                />
+              )
             }
             const first = unit.items[0]
             if (unit.items.length === 1 && first.orientation === 'upright') return binding(first)
@@ -176,11 +252,13 @@ function ShelfFocus({ library, selected, exit, onCarry }: Props & { exit: () => 
         </> : <p role="status">This shelf is empty.</p>}
       </div>
     </div>
-    {inspecting && volume && <Inspect library={library} index={indexById} initial={volume} exit={exit} onCarry={onCarry} />}
+    {inspecting && volume && (
+      <Inspect library={library} history={history} onSaved={onSaved} index={indexById} initial={volume} exit={exit} onCarry={onCarry} />
+    )}
   </dialog>
 }
 
-type Inspection = Pick<Props, 'library' | 'onCarry'> & { exit: () => void }
+type Inspection = Pick<Props, 'library' | 'history' | 'onSaved' | 'onCarry'> & { exit: () => void }
 
 export function CatalogInspection({
   book, backLabel = 'Back to catalog', ...props
@@ -197,20 +275,30 @@ export function CatalogInspection({
   </dialog>
 }
 
-function Inspect({ library, index, initial, onCarry, exit }: Inspection & {
+function Inspect({ library, history, onSaved, index, initial, onCarry, exit }: Inspection & {
   index: Map<string, Volume>
   initial: Volume
 }) {
   const [volume, browse] = useState(initial)
   const [open, setOpen] = useState(false)
-  const groups = useMemo(() => relatedVolumes(library, index, volume), [library, index, volume])
-  const { book, work, edition, copy } = volume
+  const activeVolume = useMemo(() => {
+    if (volume.unbound) {
+      const updatedWork = library.books.find(b => b.id === volume.work.id)
+      const updatedEdition = updatedWork && volume.edition
+        ? historyOf(updatedWork).editions.find(e => e.id === volume.edition!.id)
+        : volume.edition
+      return updatedWork ? { ...volume, work: updatedWork, book: updatedWork, edition: updatedEdition } : volume
+    }
+    return index.get(volume.book.id) ?? volume
+  }, [library.books, index, volume])
+  const groups = useMemo(() => relatedVolumes(library, index, activeVolume), [library, index, activeVolume])
+  const { book, work, edition, copy } = activeVolume
   const copyLocked = !!(copy && isShelved(copy) && (copy.locked || isShelfLocked(library.protection, copy.shelf)))
   const group = copy && isShelved(copy) ? groupOf(library.groups, copy.copyId) : undefined
   const groupTag = group ? ` · ${group.name ? `Group “${group.name}”` : 'Grouped'}` : ''
   const location = work.display?.archived ? 'Archived'
     : copy ? `${locationName(copy)}${copyLocked ? ' · Locked' : ''}${groupTag}`
-    : volume.unbound ? 'No display copy' : 'Unshelved'
+    : activeVolume.unbound ? 'No display copy' : 'Unshelved'
 
   return <>
     <div className="inspect-actions">
@@ -230,17 +318,36 @@ function Inspect({ library, index, initial, onCarry, exit }: Inspection & {
         <ChevronDown aria-hidden />
       </span>}
     </div>
-    {open ? <BookJournal volume={volume} location={location} key={JSON.stringify([book.id, edition?.id])} />
-      : <Cover key={book.id} book={book} edition={edition} location={location}
-        carry={onCarry && copy && isShelved(copy) ? () => { exit(); onCarry(book) } : undefined} />}
+    {open ? <BookJournal volume={activeVolume} location={location} key={JSON.stringify([book.id, edition?.id])} />
+      : <Cover
+        key={book.id}
+        library={library}
+        history={history}
+        onSaved={onSaved}
+        volume={activeVolume}
+        location={location}
+        carry={onCarry && copy && isShelved(copy) ? () => { exit(); onCarry(book) } : undefined}
+      />}
   </>
 }
 
-function Cover({ book, edition, location, carry }: Pick<Volume, 'book' | 'edition'> & {
+function Cover({ library, history, onSaved, volume, location, carry }: {
+  library: GuestLibrary
+  history?: ShelfHistory
+  onSaved?: (library: GuestLibrary) => void
+  volume: Volume
   location: string
   carry?: () => void
 }) {
+  const { work, book, edition, copy } = volume
   const rating = overallRating(historyOf(book))
+  const resolved = resolveBinding(book, edition)
+  const coverUrl = useBlobUrl(resolved.coverImage)
+  const spineUrl = useBlobUrl(resolved.spineImage)
+  const recorded = recordedDimensionsFor(work, book.id)
+  const activeDims = copy?.dimensions ?? recorded ?? defaultDimensions
+  const [editingBinding, setEditingBinding] = useState(false)
+  const bindingTrigger = useRef<HTMLButtonElement>(null)
   const [yaw, turn] = useState(20)
   const [pitch, tilt] = useState(-8)
   const [zoom, setZoom] = useState(0)
@@ -251,6 +358,14 @@ function Cover({ book, edition, location, carry }: Pick<Volume, 'book' | 'editio
   }
 
   const scale = 1 + zoom / 4
+  const volumeStyle = {
+    transform: `rotateX(${pitch}deg) rotateY(${yaw}deg) scale3d(${scale}, ${scale}, ${scale})`,
+    ...bindingCssVars(resolved),
+    '--vol-t': `${activeDims.thickness / 10}em`,
+    '--vol-h': `${activeDims.height / 10}em`,
+    '--vol-d': `${activeDims.depth / 10}em`,
+  } as CSSProperties
+
   return <div className="inspect">
     <div className="turntable" role="img" aria-label={`${book.title} rotated ${Math.round(yaw)}°, tilted ${Math.round(pitch)}°`}
       onPointerDown={e => {
@@ -264,16 +379,26 @@ function Cover({ book, edition, location, carry }: Pick<Volume, 'book' | 'editio
         rotate((e.clientX - drag.current.x) * .8, (drag.current.y - e.clientY) * .6)
         drag.current = { x: e.clientX, y: e.clientY }
       }}>
-      <div className="volume" aria-hidden style={{
-        transform: `rotateX(${pitch}deg) rotateY(${yaw}deg) scale3d(${scale}, ${scale}, ${scale})`,
-      }} data-binding={parseInt(book.id[0], 16) % 3}>
+      <div className="volume" aria-hidden style={volumeStyle}
+        data-binding={parseInt(book.id[0], 16) % 3} {...bindingDataAttrs(resolved)}>
         <div className="cover front">
-          <bdi className={book.title.length > 40 ? 'long-title' : undefined}>{book.title}</bdi>
-          <span>❧</span>
-          <bdi>{book.author}</bdi>
+          {coverUrl ? (
+            <div className="cover-art" data-square={resolved.frameSquareArt || undefined}>
+              <img src={coverUrl} alt="" />
+            </div>
+          ) : <>
+            <bdi className={book.title.length > 40 ? 'long-title' : undefined}>{book.title}</bdi>
+            <span>❧</span>
+            <bdi>{book.author}</bdi>
+          </>}
+          <FormatMark format={resolved.resolvedFormat} size={18} className="cover-format-mark" />
         </div>
         <div className="cover back"><span>❧</span></div>
-        <div className="binding"><bdi>{book.title}</bdi></div>
+        <div className="binding" {...bindingDataAttrs(resolved)}>
+          {spineUrl && <img className="binding-art-img" src={spineUrl} alt="" />}
+          <bdi>{book.title}</bdi>
+          <FormatMark format={resolved.resolvedFormat} size={14} className="binding-format-mark" />
+        </div>
         <div className="pages" /><div className="head" /><div className="tail" />
       </div>
     </div>
@@ -283,6 +408,14 @@ function Cover({ book, edition, location, carry }: Pick<Volume, 'book' | 'editio
         <h2 dir="auto">{book.title}</h2>
         <p dir="auto">{book.author}</p>
         {edition && !book.title.endsWith(' · ' + editionLabel(edition)) && <p>{editionLabel(edition)}</p>}
+        <p>{resolved.completions} {resolved.completions === 1 ? 'completed read' : 'completed reads'}</p>
+        <p>
+          {activeDims.thickness} × {activeDims.height} × {activeDims.depth} mm
+          {resolved.customized ? ` · ${resolved.paletteLabel}` : ''}
+        </p>
+        {recorded && !sameDimensions(recorded, activeDims) && (
+          <p>Recorded size · {recorded.thickness} × {recorded.height} × {recorded.depth} mm</p>
+        )}
         {rating !== null && <p>Overall · {rating} / 5</p>}
       </div>
       <div className="rotate">
@@ -292,7 +425,27 @@ function Cover({ book, edition, location, carry }: Pick<Volume, 'book' | 'editio
         <button aria-label="Rotate right" onClick={() => rotate(45, 0)}><RotateCw /></button>
       </div>
       <Zoom value={zoom} set={setZoom} step={25} />
+      {history && onSaved && (
+        <button ref={bindingTrigger} type="button" className="secondary" onClick={() => setEditingBinding(true)}>
+          Personalize binding
+        </button>
+      )}
       {carry && <button className="carry-action" onClick={carry}>Carry to desk</button>}
     </div>
+    {editingBinding && history && onSaved && createPortal(
+      <BindingDialog
+        history={history}
+        library={library}
+        work={work}
+        volumeBookId={book.id}
+        edition={edition}
+        onSaved={onSaved}
+        exit={() => {
+          setEditingBinding(false)
+          requestAnimationFrame(() => bindingTrigger.current?.focus())
+        }}
+      />,
+      document.body,
+    )}
   </div>
 }
