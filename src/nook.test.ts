@@ -1,7 +1,9 @@
 import { expect, test } from 'vitest'
 import {
-  emptyProtection, planPlacement, planReservedGap, previewCompact, previewDesk,
-  previewMove, shelves, suggestAlternatives, validateArrangement, type ShelfProtection,
+  describeClearance, emptyProtection, footprint, locationName, occupiedWidth, orientationLabel, planPlacement,
+  planReservedGap, previewCompact, previewDesk, previewMove, settleShelfRemoval, shelfHeight, shelfOrientations,
+  shelfRow, shelfUnits, shelves, suggestAlternatives, validateArrangement,
+  type Placement, type ShelfOrientation, type ShelfProtection,
 } from './nook'
 
 const row = shelves[0].map((position, i) => planPlacement([], String(i), position))
@@ -116,4 +118,157 @@ test('validateArrangement rejects invalid locks and overlapping reserved gaps', 
       { id: 'g2', shelf: 1, offset: 75, width: 30 },
     ],
   })).toThrow(/overlap/)
+})
+
+const size = row[0].dimensions
+const stacked = (bookId: string, elevation = 0, extra: Partial<Placement> = {}): Placement => ({
+  ...planPlacement([], bookId, shelves[0][0], 'copy-' + bookId),
+  orientation: 'stacked',
+  ...(elevation ? { elevation } : {}),
+  ...extra,
+})
+const tower = (count: number) => Array.from({ length: count }, (_, i) => stacked(String(i), i * 30))
+
+test('each orientation reports the width, height and depth it takes from the shelf', () => {
+  expect(shelfOrientations).toEqual(['upright', 'leaning', 'face-out', 'angled', 'stacked'])
+  expect(shelfOrientations.map(o => orientationLabel(o))).toEqual(['Upright', 'Leaning', 'Face-out', 'Angled', 'Stacked'])
+  const sizes = Object.fromEntries(shelfOrientations.map(o => {
+    const { width, height, depth, overhang } = footprint(size, o)
+    return [o, [width, height, depth, overhang]]
+  }))
+  expect(sizes).toEqual({
+    upright: [30, 220, 150, 0],
+    leaning: [97, 219, 150, 0],
+    'face-out': [150, 220, 30, 0],
+    angled: [111, 220, 141, 0],
+    stacked: [220, 30, 150, 0],
+  })
+  expect(footprint({ ...size, depth: 200 }, 'upright').overhang).toBe(20)
+  // Previews state the clearance used and left over without moving anything.
+  for (const orientation of shelfOrientations) {
+    const feedback = describeClearance([], 'new', { shelf: 1, offset: 0, orientation })
+    expect(feedback).toMatchObject({
+      width: footprint(size, orientation).width, shelfWidth: 300, height: footprint(size, orientation).height,
+      shelfHeight: 225, depth: footprint(size, orientation).depth, shelfDepth: 180,
+      widthFits: true, heightFits: true, depthFits: true, elevation: 0,
+    })
+  }
+})
+
+test('leaning, face-out, angled and stacked copies preview in place, shift neighbors and name their pose', () => {
+  const placed = [row[0], row[1]]
+  for (const orientation of ['leaning', 'face-out', 'angled', 'stacked'] as ShelfOrientation[]) {
+    const preview = previewMove(placed, '9', { shelf: 1, offset: 60, orientation })
+    const moved = preview.find(p => p.bookId === '9')!
+    expect(moved).toMatchObject({ orientation, offset: 60 })
+    for (const other of preview.filter(p => p !== moved)) {
+      const right = other.offset >= moved.offset + occupiedWidth(moved)
+      const left = other.offset + occupiedWidth(other) <= moved.offset
+      expect(left || right).toBe(true)
+    }
+    validateArrangement(preview, new Set(preview.map(p => p.bookId)))
+  }
+  expect(locationName(stacked('x', 60, { offset: 30 }))).toBe('Shelf 1, position 2 · Stacked (60 mm up)')
+  expect(locationName({ ...row[0], orientation: 'face-out' })).toBe('Shelf 1, position 1 · Face-out')
+  expect(locationName(row[0])).toBe('Shelf 1, position 1')
+  // A wide copy pushes a neighbor only as far as contact.
+  const faceOut = previewMove([row[1]], '9', { shelf: 1, offset: 0, orientation: 'face-out' })
+  expect(faceOut.map(p => [p.bookId, p.offset])).toEqual([['9', 0], ['1', 150]])
+})
+
+test('stacks fit seven copies, report the whole stack height and reject an eighth', () => {
+  const seven = tower(7)
+  expect(shelfUnits(seven)).toMatchObject([{ offset: 0, width: 220, height: 210, locked: false }])
+  expect(describeClearance(seven, 'eighth', { shelf: 1, stackOn: seven[6].copyId })).toMatchObject({
+    height: 240, shelfHeight, heightFits: false, elevation: 210, stackCount: 8,
+  })
+  expect(() => previewMove(seven, 'eighth', { shelf: 1, stackOn: seven[6].copyId })).toThrow(/clears 225 mm/)
+  expect(() => previewMove(seven, 'eighth', { shelf: 1, offset: 0, orientation: 'stacked' })).toThrow(/clears 225 mm/)
+  const six = tower(6)
+  const next = previewMove(six, 'seventh', { shelf: 1, stackOn: six[5].copyId })
+  expect(next.at(-1)).toMatchObject({ bookId: 'seventh', elevation: 180, orientation: 'stacked' })
+  validateArrangement(next, new Set(next.map(p => p.bookId)))
+  // Depth beyond the permitted overhang is refused.
+  const deep = [{ ...row[0], dimensions: { ...size, depth: 215 } }]
+  expect(() => previewMove(deep, '0', { shelf: 1, offset: 30 })).toThrow(/deep/)
+})
+
+test('removing a middle volume settles the upper stack without overlap, and locks hold it in place', () => {
+  const stack = tower(4)
+  const settled = settleShelfRemoval(stack, ['1'])
+  expect(settled.map(p => [p.bookId, p.elevation])).toEqual([['0', undefined], ['2', 30], ['3', 60]])
+  expect('elevation' in settled[0]).toBe(false)
+  validateArrangement(settled, new Set(settled.map(p => p.bookId)))
+  expect(stack.map(p => p.elevation)).toEqual([undefined, 30, 60, 90])
+
+  // Moving the middle volume elsewhere leaves the same valid stack behind.
+  const elsewhere = previewMove(stack, '1', { shelf: 2, offset: 0, orientation: 'upright' })
+  expect(elsewhere.map(p => [p.bookId, p.shelf])).toEqual([['1', 2]])
+  expect(previewDesk(stack, '1').settled.map(p => p.elevation)).toEqual([undefined, 30, 60])
+  expect(previewMove(stack, '1', { shelf: 1, offset: 0, orientation: 'stacked' })).toEqual(stack)
+  // The same volume can go to the top of its own stack by choosing a copy to stack on.
+  const reseated = previewMove(stack, '1', { shelf: 1, stackOn: stack[3].copyId })
+  expect(reseated.map(p => [p.bookId, p.elevation])).toEqual([['0', undefined], ['2', 30], ['3', 60], ['1', 90]])
+
+  const lockedAbove = [stack[0], stack[1], { ...stack[2], locked: true as const }, stack[3]]
+  expect(() => settleShelfRemoval(lockedAbove, ['1'])).toThrow(/Unlock the locked book resting above/)
+  expect(() => previewMove(lockedAbove, '1', { shelf: 2, offset: 0 })).toThrow(/Unlock the locked book/)
+  expect(() => previewDesk(lockedAbove, '1')).toThrow(/Unlock the locked book/)
+  // Removing the locked book's own support is the only blocked case; the top copy can leave.
+  expect(settleShelfRemoval(lockedAbove, ['3']).map(p => p.bookId)).toEqual(['0', '1', '2'])
+  expect(() => settleShelfRemoval(tower(3), ['0'], { lockedShelves: [1], reservedGaps: [] })).toThrow(/Shelf 1 is locked/)
+})
+
+test('compaction moves whole stacks and wide books together while keeping their elevations', () => {
+  const stack = [{ ...stacked('s0'), offset: 40 }, { ...stacked('s1', 30), offset: 40 }]
+  const upright = { ...row[9], bookId: 'u', copyId: 'copy-u' }
+  const compacted = previewCompact([...stack, upright], 1)
+  expect(compacted.map(p => [p.bookId, p.offset, p.elevation])).toEqual([
+    ['s0', 0, undefined], ['s1', 0, 30], ['u', 220, undefined],
+  ])
+  validateArrangement(compacted, new Set(compacted.map(p => p.bookId)))
+
+  const lean = { ...row[0], bookId: 'l', copyId: 'copy-l', shelf: 2, orientation: 'leaning' as const }
+  const faceOut = { ...row[3], bookId: 'f', copyId: 'copy-f', shelf: 2, orientation: 'face-out' as const, offset: 100 }
+  expect(previewCompact([faceOut, lean], 2).map(p => [p.bookId, p.offset])).toEqual([['l', 0], ['f', 97]])
+
+  // A locked book anywhere in a stack pins the whole stack as a barrier.
+  const pinned = [{ ...stack[0], offset: 40, locked: true as const }, stack[1], { ...upright, offset: 270 }]
+  expect(previewCompact(pinned, 1).map(p => [p.bookId, p.offset])).toEqual([['s0', 40], ['s1', 40], ['u', 260]])
+})
+
+test('stacked suggestions prefer an unlocked stack with headroom', () => {
+  const placed = [{ ...stacked('s0'), offset: 60 }, row[0]]
+  expect(suggestAlternatives(placed, '9', 1, emptyProtection, undefined, 'stacked')[0])
+    .toEqual({ kind: 'shelf', position: { shelf: 1, offset: 60 }, shifts: 0 })
+  const pinned = [{ ...placed[0], locked: true as const }, row[0]]
+  expect(suggestAlternatives(pinned, '9', 2, emptyProtection, undefined, 'stacked')[0])
+    .toMatchObject({ kind: 'shelf', position: { shelf: 2, offset: 0 } })
+  // No shelf can take a copy that stands too tall for the clearance.
+  expect(suggestAlternatives([], '9', 1, emptyProtection, undefined, 'face-out').length).toBeGreaterThan(0)
+})
+
+test('validateArrangement accepts contiguous stacks and rejects overlap, gaps in a stack and bad elevation', () => {
+  const ids = (list: Placement[]) => new Set(list.map(p => p.bookId))
+  const good = [...tower(7), { ...row[1], bookId: 'x', copyId: 'copy-x', offset: 220 }]
+  expect(() => validateArrangement(good, ids(good))).not.toThrow()
+  const invalid: Placement[][] = [
+    tower(8),
+    [stacked('a'), stacked('b', 60)],
+    [stacked('a'), stacked('b', 31)],
+    [stacked('a'), { ...stacked('b', 30), offset: 1 }],
+    [{ ...row[0], elevation: 30 }],
+    [{ ...row[0], elevation: 0 } as Placement, ],
+    [{ ...row[0], orientation: 'sideways' as ShelfOrientation }],
+    [{ ...row[0], orientation: 'face-out', offset: 160 }],
+    [row[0], { ...row[1], bookId: 'x', orientation: 'leaning', offset: 20 }],
+    [{ ...row[0], dimensions: { ...size, thickness: 31 } }],
+  ]
+  for (const arrangement of invalid) {
+    expect(() => validateArrangement(arrangement, ids(arrangement)), JSON.stringify(arrangement)).toThrow()
+  }
+  const gapped = { lockedShelves: [], reservedGaps: [{ id: 'g', shelf: 1, offset: 100, width: 10 }] }
+  const wide = [{ ...row[0], orientation: 'face-out' as const, offset: 60 }]
+  expect(() => validateArrangement(wide, ids(wide), gapped)).toThrow(/overlaps/)
+  expect(shelfRow([...tower(2), row[5]], 1).map(p => p.bookId)).toEqual(['0', '1', '5'])
 })

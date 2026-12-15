@@ -1,11 +1,34 @@
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { Lock, Minus, Plus } from 'lucide-react'
 import type { CompletedBook, GuestLibrary } from './catalog'
 import {
-  gapLabel, isShelved, isShelfLocked, locationName, PlacementConflict, previewMove,
-  shelfGaps, shelfRow, shelves, shelfWidth, suggestAlternatives,
-  type Destination, type Placement, type Position, type ReservedGap,
+  angledYawDeg, describeClearance, footprint, gapLabel, isShelved, isShelfLocked, leanAngleDeg, locationName,
+  orientationLabel, PlacementConflict, previewMove, settleShelfRemoval, shelfGaps, shelfHeight, shelfOrientations,
+  shelfRow, shelfUnits, shelves, shelfWidth, suggestAlternatives,
+  type Destination, type Placement, type Position, type ReservedGap, type ShelfOrientation,
 } from './nook'
+
+// A tilted copy occupies a parallelogram inside its footprint, lowest at the left foot.
+export function leaningClip(copy: Placement) {
+  const { thickness: t, height: h } = copy.dimensions
+  const sin = Math.sin(leanAngleDeg * Math.PI / 180), cos = Math.cos(leanAngleDeg * Math.PI / 180)
+  const { width: w, height: ht } = footprint(copy.dimensions, 'leaning')
+  const point = (x: number, y: number) => `${(x / w * 100).toFixed(1)}% ${(100 - y / ht * 100).toFixed(1)}%`
+  return `polygon(${point(h * sin, 0)}, ${point(w, t * sin)}, ${point(t * cos, ht)}, ${point(0, h * cos)})`
+}
+
+/** Where a copy sits in the 2D shelf, in proportion to the saved footprint. */
+export function spineBox(copy: Placement): CSSProperties {
+  const fp = footprint(copy.dimensions, copy.orientation)
+  return {
+    left: `${copy.offset / shelfWidth * 100}%`,
+    width: `${fp.width / shelfWidth * 100}%`,
+    bottom: `${(copy.elevation ?? 0) / shelfHeight * 100}%`,
+    height: `${fp.height / shelfHeight * 100}%`,
+    ...(copy.orientation === 'leaning' ? { clipPath: leaningClip(copy) } : {}),
+    ...(copy.orientation === 'angled' ? { '--yaw': `${angledYawDeg}deg` } : {}),
+  } as CSSProperties
+}
 
 export function Spines({
   books, placements, highlight, highlights,
@@ -19,7 +42,7 @@ export function Spines({
     const book = books.find(b => b.id === copy.bookId)!
     const label = `${locationName(copy)} · ${book.title} by ${book.author}${copy.locked ? ' · Locked' : ''}`
     return <span className="spine" key={copy.copyId} role="img" aria-label={label}
-      style={{ left: `${copy.offset / shelfWidth * 100}%`, width: `${copy.dimensions.thickness / shelfWidth * 100}%` }}
+      style={spineBox(copy)} data-orientation={copy.orientation}
       title={label} data-binding={parseInt(copy.bookId[0], 16) % 3}
       data-moving={highlight === copy.bookId || highlights?.has(copy.bookId) || undefined}
       data-locked={copy.locked || undefined}>
@@ -48,29 +71,53 @@ type EditorProps = GuestLibrary & {
   saving: boolean
   confirm: (target: Destination) => void
   onDesk?: () => void
+  onUnshelve?: () => void
   cancel: () => void
   clearError: () => void
 }
 
 export function ShelfEditor({
-  books, placements, protection, selected, start, saving, confirm, onDesk, cancel, clearError,
+  books, placements, protection, selected, start, saving, confirm, onDesk, onUnshelve, cancel, clearError,
 }: EditorProps) {
   const displayed = placements.find(p => p.bookId === selected.id)
   const current = displayed && isShelved(displayed) ? displayed : undefined
   const [shelf, setShelf] = useState(start?.shelf ?? (current?.shelf ?? 1))
   const [value, setValue] = useState(String(start?.offset ?? 0))
   const [snap, setSnap] = useState('')
+  const [orientation, setOrientation] = useState<ShelfOrientation>(current?.orientation ?? 'upright')
   const before = shelfRow(placements, shelf)
   const gaps = shelfGaps(protection, shelf)
   const shelfLocked = isShelfLocked(protection, shelf)
-  const neighbors = before.filter(p => p !== current)
+  // What stays once this copy leaves its place, including anything that settles above it.
+  let rest = placements.filter(isShelved).filter(p => p.bookId !== selected.id)
+  try {
+    rest = settleShelfRemoval(placements, [selected.id], protection)
+  } catch {
+    // A lock above the volume blocks the move; the preview reports why.
+  }
+  const units = shelfUnits(shelfRow(rest, shelf))
   const title = (copy: Placement) => books.find(b => b.id === copy.bookId)!.title
-  const options = neighbors.flatMap(copy => (['before', 'after'] as const).map(side => ({
-    key: side + copy.copyId,
-    label: `${side === 'before' ? 'Before' : 'After'} “${title(copy)}” · ${copy.offset} mm`,
-    target: { shelf, neighbor: copy.copyId, side },
-  })))
-  const target = options.find(o => o.key === snap)?.target ?? { shelf, offset: value ? Number(value) : NaN }
+  const options = units.flatMap(unit => {
+    const first = unit.items[0], top = unit.items.at(-1)!
+    return [
+      ...(['before', 'after'] as const).map(side => ({
+        key: side + first.copyId,
+        label: `${side === 'before' ? 'Before' : 'After'} “${title(first)}” · ${unit.offset} mm`,
+        target: { shelf, neighbor: first.copyId, side } as Destination,
+        stacks: false,
+      })),
+      ...(first.orientation === 'stacked' ? [{
+        key: 'stack' + top.copyId,
+        label: `Stack on “${title(top)}” · ${unit.offset} mm`,
+        target: { shelf, stackOn: top.copyId } as Destination,
+        stacks: true,
+      }] : []),
+    ]
+  })
+  const option = options.find(o => o.key === snap)
+  const target: Destination = option
+    ? option.stacks ? option.target : { ...option.target, orientation } as Destination
+    : { shelf, offset: value ? Number(value) : NaN, orientation }
   let row = before
   let problem = ''
   try {
@@ -79,15 +126,30 @@ export function ShelfEditor({
     if (!(error instanceof PlacementConflict)) throw error
     problem = error.message
   }
+  const clearance = describeClearance(placements, selected.id, target, protection)
+  const activeFootprint = footprint(current?.dimensions ?? { thickness: 30, height: 220, depth: 150 }, orientation)
   const moving = row.find(p => p.bookId === selected.id)
   const offset = snap && !problem && moving ? String(moving.offset) : value
   const unchanged = !!current && current.shelf === shelf &&
     row.length === before.length &&
-    row.every((p, i) => p.offset === before[i].offset && p.copyId === before[i].copyId)
-  const shifts = problem ? [] : neighbors.flatMap(copy => {
-    const next = row.find(p => p.copyId === copy.copyId)!
-    return next.offset === copy.offset ? [] : [`“${title(copy)}” moves from ${copy.offset} to ${next.offset} mm.`]
+    row.every((p, i) => p.offset === before[i].offset && p.copyId === before[i].copyId &&
+      p.orientation === before[i].orientation && (p.elevation ?? 0) === (before[i].elevation ?? 0))
+  const shiftsAt = (from: Placement[], after: Placement[], where: string) => from.flatMap(copy => {
+    const next = after.find(p => p.copyId === copy.copyId)
+    if (!next) return []
+    return [
+      ...(next.offset === copy.offset ? [] : [`“${title(copy)}” moves from ${copy.offset} to ${next.offset} mm.`]),
+      ...((next.elevation ?? 0) === (copy.elevation ?? 0) ? [] : [
+        `“${title(copy)}”${where} settles from ${copy.elevation ?? 0} to ${next.elevation ?? 0} mm up.`]),
+    ]
   })
+  const shifts = problem ? [] : [
+    ...shiftsAt(before.filter(p => p.bookId !== selected.id), row, ''),
+    ...(current && current.shelf !== shelf
+      ? shiftsAt(shelfRow(placements, current.shelf).filter(p => p.bookId !== selected.id),
+        shelfRow(rest, current.shelf), ` on Shelf ${current.shelf}`)
+      : []),
+  ]
   const alternatives = problem
     ? suggestAlternatives(
       placements,
@@ -95,16 +157,21 @@ export function ShelfEditor({
       shelf,
       protection,
       'offset' in target && Number.isFinite(target.offset) ? target.offset : undefined,
+      orientation,
     )
     : []
   const shelfChoices = alternatives.filter((a): a is Extract<typeof a, { kind: 'shelf' }> => a.kind === 'shelf').slice(0, 2)
   const deskChoice = onDesk && alternatives.some(a => a.kind === 'desk')
+  const unshelveBlocked = !!current && (current.locked || isShelfLocked(protection, current.shelf))
+  const maxOffset = Math.max(0, shelfWidth - activeFootprint.width)
 
   function fineTune(next: string) {
     clearError()
     setSnap('')
     setValue(next)
   }
+
+  const fit = (ok: boolean) => ok ? undefined : 'over'
 
   return <div className="editor">
     <h3>{displayed ? 'Move' : 'Place'} “<bdi>{selected.title}</bdi>”</h3>
@@ -116,7 +183,7 @@ export function ShelfEditor({
       </div>
     </div>
     <div className="adjust">
-      {!current && <label>Shelf
+      {!current && <label className="shelf-select">Shelf
         <select value={shelf} disabled={saving} onChange={event => {
           setShelf(Number(event.target.value))
           fineTune('0')
@@ -125,13 +192,29 @@ export function ShelfEditor({
         </select>
       </label>}
       <label>Snap beside
-        <select value={snap} disabled={saving || !neighbors.length} onChange={event => {
+        <select value={snap} disabled={saving || !options.length} onChange={event => {
           clearError()
+          const next = options.find(o => o.key === event.target.value)
           setValue(offset)
           setSnap(event.target.value)
+          if (next?.stacks) setOrientation('stacked')
         }}>
           <option value="">Custom position</option>
           {options.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
+        </select>
+      </label>
+      <label>Orientation
+        <select value={orientation} disabled={saving} onChange={event => {
+          clearError()
+          const next = event.target.value as ShelfOrientation
+          // A stack target only exists for stacked copies.
+          if (option?.stacks && next !== 'stacked') {
+            setValue(offset)
+            setSnap('')
+          }
+          setOrientation(next)
+        }}>
+          {shelfOrientations.map(o => <option key={o} value={o}>{orientationLabel(o)}</option>)}
         </select>
       </label>
       <div>
@@ -139,9 +222,9 @@ export function ShelfEditor({
         <div className="stepper">
           <button className="secondary" disabled={saving || Number(offset) <= 0} aria-label="Move left 1 mm"
             onClick={() => fineTune(String(Number(offset) - 1))}><Minus size={18} /></button>
-          <input id="offset" type="number" inputMode="numeric" min="0" max={shelves[0].at(-1)!.offset}
+          <input id="offset" type="number" inputMode="numeric" min="0" max={maxOffset}
             disabled={saving} value={offset} onChange={event => fineTune(event.target.value)} />
-          <button className="secondary" disabled={saving || Number(offset) >= shelves[0].at(-1)!.offset}
+          <button className="secondary" disabled={saving || Number(offset) >= maxOffset}
             aria-label="Move right 1 mm" onClick={() => fineTune(String(Number(offset) + 1))}><Plus size={18} /></button>
         </div>
       </div>
@@ -190,9 +273,19 @@ export function ShelfEditor({
           </div>
         )}
       </>}
+      <p className="clearance" aria-label={`${orientationLabel(orientation)} clearance`}>
+        <span data-fit={fit(clearance.widthFits)}>Width {clearance.width} of {clearance.shelfWidth} mm</span>
+        <span data-fit={fit(clearance.heightFits)}>Height {clearance.height} of {clearance.shelfHeight} mm</span>
+        <span data-fit={fit(clearance.depthFits)}>Depth {clearance.depth} of {clearance.shelfDepth} mm</span>
+        {clearance.overhang > 0 && <span>Overhangs {clearance.overhang} of {clearance.maxOverhang} mm</span>}
+        {clearance.stackCount !== undefined && <span>Stack of {clearance.stackCount}, resting {clearance.elevation} mm up</span>}
+      </p>
     </div>
     <div className="placement">
       <button className="secondary" disabled={saving} onClick={cancel}>Cancel</button>
+      {current && onUnshelve && <button className="secondary" disabled={saving || unshelveBlocked}
+        title={unshelveBlocked ? 'Unlock this book or shelf to unshelve it.' : undefined}
+        onClick={onUnshelve}>Unshelve</button>}
       <button disabled={saving || !!problem || unchanged} onClick={() => confirm(target)}>
         {saving ? 'Saving…' : displayed ? 'Confirm move' : 'Confirm placement'}
       </button>

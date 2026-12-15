@@ -5,7 +5,7 @@ import {
   addCompletedBook, exportCatalog, openLibrary, placeBook, planBook,
   reserveGap, restoreCatalog, setBookLocked, setShelfLocked, ShelfHistory, type GuestLibrary,
 } from './catalog'
-import { shelves } from './nook'
+import { isShelved, shelves } from './nook'
 
 const input = { title: '雪国', author: '川端 康成', completed: true }
 
@@ -65,10 +65,10 @@ test('invalid files fail before any book or placement is saved', async () => {
     },
     data => { data.placements[0].dimensions.height = 0 },
     data => { data.placements[1].copyId = data.placements[0].copyId },
-    data => { Object.assign(data.placements.find(p => p.orientation === 'upright')!, { offset: 271 }) },
-    data => { Object.assign(data.placements.find(p => p.orientation === 'upright')!, { surface: 'desk' }) },
+    data => { Object.assign(data.placements.find(isShelved)!, { offset: 271 }) },
+    data => { Object.assign(data.placements.find(isShelved)!, { surface: 'desk' }) },
     data => {
-      const shelf = data.placements.find(p => p.orientation === 'upright')!
+      const shelf = data.placements.find(isShelved)!
       const desk = data.placements.find(p => p.orientation === 'flat')!
       data.placements = [shelf, { ...shelf, bookId: desk.bookId, copyId: desk.copyId, offset: 38 }]
     },
@@ -154,7 +154,7 @@ test('version 15 export and restore preserve shelf locks, book locks and reserve
   vi.stubGlobal('indexedDB', new IDBFactory())
   const invalidEdits: ((data: GuestLibrary) => void)[] = [
     data => {
-      const s = data.placements.find(p => p.orientation === 'upright')!
+      const s = data.placements.find(isShelved)!
       data.protection!.reservedGaps.push({ id: 'overlap', shelf: s.shelf, offset: s.offset, width: 30 })
     },
     data => {
@@ -169,4 +169,51 @@ test('version 15 export and restore preserve shelf locks, book locks and reserve
     await expect(restoreCatalog(invalid)).rejects.toThrow()
     expect(await openLibrary()).toEqual({ books: [], placements: [] })
   }
+})
+
+test('version 16 export and restore preserve every shelf orientation and stack elevation', async () => {
+  const history = new ShelfHistory()
+  let library = await openLibrary()
+  const titles = ['lean', 'face', 'angle', 'base', 'middle', 'top']
+  const poses = [
+    { shelf: 1, offset: 0, orientation: 'leaning' as const },
+    { shelf: 1, offset: 100, orientation: 'face-out' as const },
+    { shelf: 2, offset: 0, orientation: 'angled' as const },
+    { shelf: 3, offset: 40, orientation: 'stacked' as const },
+    { shelf: 3, offset: 40, orientation: 'stacked' as const },
+    { shelf: 3, offset: 40, orientation: 'stacked' as const },
+  ]
+  for (const [i, title] of titles.entries()) {
+    const added = await addCompletedBook({ ...input, title })
+    library = await history.confirm(library.placements, added.id, poses[i])
+  }
+  expect(library.placements.map(p => isShelved(p) && p.elevation)).toEqual(
+    expect.arrayContaining([30, 60]))
+  const exported = await exportCatalog()
+  expect(JSON.parse(exported).version).toBe(16)
+
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  expect(await restoreCatalog(exported)).toEqual(library)
+  expect(await openLibrary()).toEqual(library)
+
+  // Older readers cannot understand these poses, and a stack cannot float or overlap.
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  const invalidEdits: ((data: GuestLibrary) => void)[] = [
+    data => { Object.assign(data.placements.filter(isShelved).find(p => p.elevation === 30)!, { elevation: 31 }) },
+    data => { Object.assign(data.placements.filter(isShelved).find(p => p.orientation === 'leaning')!, { elevation: 30 }) },
+    data => { Object.assign(data.placements.filter(isShelved).find(p => p.orientation === 'face-out')!, { offset: 170 }) },
+    data => { Object.assign(data.placements.filter(isShelved).find(p => p.orientation === 'angled')!, { orientation: 'sideways' }) },
+  ]
+  for (const invalid of [
+    JSON.stringify({ ...JSON.parse(exported), version: 15 }),
+    ...await Promise.all(invalidEdits.map(edit => rewrite(exported, edit))),
+  ]) {
+    await expect(restoreCatalog(invalid)).rejects.toThrow()
+    expect(await openLibrary()).toEqual({ books: [], placements: [] })
+  }
+})
+
+test('upright-only arrangements keep the earlier format version', async () => {
+  await example()
+  expect(JSON.parse(await exportCatalog()).version).toBeLessThan(16)
 })

@@ -2,9 +2,9 @@ import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
   addCompletedBook, listCompletedBooks, openLibrary, placeBook, releaseGap,
-  reserveGap, searchCompletedBooks, setBookLocked, setShelfLocked, ShelfHistory,
+  reserveGap, searchCompletedBooks, setBookLocked, setShelfLocked, ShelfHistory, type GuestLibrary,
 } from './catalog'
-import { shelves, shelfRow } from './nook'
+import { shelves, shelfRow, validateArrangement } from './nook'
 
 const book = { title: 'The Dispossessed', author: 'Ursula K. Le Guin', completed: true }
 
@@ -311,4 +311,58 @@ test('another tab adding a reserved gap or lock rejects stale compaction, move o
   const placedB = await placeBook(b.id, shelves[1][0])
   await setShelfLocked(1, true)
   await expect(history.confirm(placedB.placements, b.id, shelves[0][9], placedB.protection)).rejects.toThrow(/changed/)
+})
+
+async function stackOfThree() {
+  const history = new ShelfHistory()
+  const [base, middle, top] = [
+    await addCompletedBook({ ...book, title: 'Base' }),
+    await addCompletedBook({ ...book, title: 'Middle' }),
+    await addCompletedBook({ ...book, title: 'Top' }),
+  ]
+  let library = await openLibrary()
+  for (const copy of [base, middle, top]) {
+    library = await history.confirm(library.placements, copy.id, { shelf: 1, offset: 20, orientation: 'stacked' })
+  }
+  return { history, library, base, middle, top }
+}
+
+const stackOf = (library: GuestLibrary) =>
+  shelfRow(library.placements, 1).map(p => [p.bookId, p.elevation] as const)
+
+test('unshelving a middle volume settles the stack, then undo, redo and reload keep it valid', async () => {
+  const { history, library, base, middle, top } = await stackOfThree()
+  expect(stackOf(library)).toEqual([[base.id, undefined], [middle.id, 30], [top.id, 60]])
+
+  const unshelved = await history.display(library, middle.id, { type: 'unshelve', bookId: middle.id })
+  expect(stackOf(unshelved)).toEqual([[base.id, undefined], [top.id, 30]])
+  expect(await openLibrary()).toEqual(unshelved)
+  validateArrangement(unshelved.placements, new Set([base.id, top.id]))
+
+  const undone = await history.undo()
+  expect(stackOf(undone)).toEqual([[base.id, undefined], [middle.id, 30], [top.id, 60]])
+  expect((await openLibrary()).placements).toEqual(library.placements)
+  expect(stackOf(await history.redo())).toEqual([[base.id, undefined], [top.id, 30]])
+  expect(await openLibrary()).toEqual(unshelved)
+})
+
+test('archiving or moving a lower volume settles what rested above it and locks block the settling', async () => {
+  const { history, library, base, middle, top } = await stackOfThree()
+  const toDesk = await history.toDesk(library.placements, base.id)
+  expect(stackOf(toDesk)).toEqual([[middle.id, undefined], [top.id, 30]])
+  expect(stackOf(await history.undo())).toEqual(stackOf(library))
+
+  const cross = await history.confirm(library.placements, middle.id, { shelf: 2, offset: 0, orientation: 'upright' })
+  expect(stackOf(cross)).toEqual([[base.id, undefined], [top.id, 30]])
+  expect(shelfRow(cross.placements, 2).map(p => p.bookId)).toEqual([middle.id])
+  expect(stackOf(await history.undo())).toEqual(stackOf(library))
+
+  const archived = await history.display(library, base.id, { type: 'archive' })
+  expect(stackOf(archived)).toEqual([[middle.id, undefined], [top.id, 30]])
+
+  const locked = await setBookLocked(top.id, true)
+  await expect(history.display(locked, middle.id, { type: 'unshelve', bookId: middle.id }))
+    .rejects.toThrow(/Unlock the locked book resting above/)
+  await expect(history.toDesk(locked.placements, middle.id)).rejects.toThrow(/Unlock the locked book/)
+  expect(await openLibrary()).toEqual(locked)
 })

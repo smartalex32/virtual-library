@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { intendedVolumes } from './display'
+import { intendedVolumes, volumes } from './display'
 import { FocusButton } from './ShelfFocus'
 import { Carry, type Carrying } from './Carry'
 import { Explore } from './Explore'
@@ -7,6 +7,7 @@ import { Lock, Plus, Redo2, Undo2 } from 'lucide-react'
 import { ShelfHistory, type CompletedBook, type GuestLibrary } from './catalog'
 import { ReservedGaps, ShelfEditor, Spines } from './ShelfEditor'
 import { ShelfProtectionDialog } from './ShelfProtectionDialog'
+import { ReadingError } from './reading'
 import {
   hasOpenQuickSlot, isShelved, isShelfLocked, locationName, PlacementConflict,
   shelfGaps, shelfRow, shelves, type Destination, type Position,
@@ -127,6 +128,34 @@ export function ReadingNook({ library: catalog, history = new ShelfHistory(), se
     }
   }
 
+  async function unshelve() {
+    if (!onSaved || saving || !selected || !current) return
+    const work = catalog.books.find(book => volumes(book).some(v => v.book.id === selected.id))
+    if (!work) return
+    setSaving(true)
+    setError('')
+    setNotice(undefined)
+    try {
+      const saved = await history.display(catalog, work.id, { type: 'unshelve', bookId: selected.id })
+      const settled = saved.placements.filter(p => {
+        const was = placements.find(old => old.copyId === p.copyId)
+        return was && isShelved(was) && isShelved(p) && (was.elevation ?? 0) !== (p.elevation ?? 0)
+      }).length
+      const text = `Unshelved “${selected.title}”.` + (settled
+        ? ` ${settled === 1 ? 'The book above it settled' : `${settled} books above it settled`} down the stack.`
+        : '')
+      reset()
+      setNotice({ library: saved, text })
+      onSaved(saved)
+      room.current?.focus()
+    } catch (cause) {
+      setError(cause instanceof PlacementConflict || cause instanceof ReadingError ? cause.message :
+        'Change not saved. Free up device space without clearing site data, then retry.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const panel = carrying && <Carry library={library} carrying={carrying} error={error}
     saving={saving} cancel={cancelCarry} confirm={() => save('desk')} />
 
@@ -151,7 +180,8 @@ export function ReadingNook({ library: catalog, history = new ShelfHistory(), se
         </div>}
       </div>
       {selected && editing ? <ShelfEditor {...library} selected={selected} start={current && isShelved(current) ? current : preview}
-        saving={saving} confirm={save} onDesk={() => save('desk', selected.id)} cancel={cancel} clearError={() => setError('')} /> : <>
+        saving={saving} confirm={save} onDesk={() => save('desk', selected.id)}
+        onUnshelve={current ? unshelve : undefined} cancel={cancel} clearError={() => setError('')} /> : <>
         {selected && <p id="instructions">Choose an open position for <strong>“{selected.title}”</strong>.</p>}
         <div className="room" role={selected ? 'radiogroup' : 'group'}
           aria-label="Bookcase" aria-describedby={selected ? 'instructions' : undefined}>

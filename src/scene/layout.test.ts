@@ -16,3 +16,14 @@ test('a full shelf leaves every spine accessible up to the last slot', () => {
   const placed = shelves[2].map((position, i) => planPlacement([], String(i), position))
   expect(Math.abs(bookend(placed, 3)!.x)).toBeCloseTo(.15)
 })
+
+test('brass supports clear the full width of a face-out or leaning copy at the end of a row', () => {
+  const first = planPlacement([], 'a', shelves[0][0])
+  const wide = { ...planPlacement([], 'b', shelves[0][0]), orientation: 'face-out' as const, offset: 100 }
+  // The row spans 0–250 mm, so the support clears 250 mm rather than the 130 mm a spine-width book would end at.
+  expect(bookend([first, wide], 1)?.side).toBe(1)
+  expect(bookend([first, wide], 1)?.x).toBeCloseTo(.1)
+  const lean = { ...planPlacement([], 'c', shelves[0][0]), orientation: 'leaning' as const, offset: 0 }
+  expect(bookend([lean], 1)?.side).toBe(1)
+  expect(bookend([lean], 1)?.x).toBeCloseTo(-.15 + .097)
+})
