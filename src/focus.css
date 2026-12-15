@@ -1,5 +1,5 @@
 .nook-actions { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
-.nook-actions > :is(.focus-trigger, .protect-trigger) {
+.nook-actions > :is(.focus-trigger, .protect-trigger, .group-trigger) {
   width: auto;
   min-height: 44px;
   padding: 8px 12px;
@@ -7,7 +7,7 @@
   border: 1px solid var(--pine);
   color: var(--pine);
 }
-.nook-actions > :is(.focus-trigger, .protect-trigger):hover { background: #e4ece4; }
+.nook-actions > :is(.focus-trigger, .protect-trigger, .group-trigger):hover { background: #e4ece4; }
 @media (max-width: 520px) {
   .nook-actions { order: 2; margin-left: 0; }
   .nook-actions .enter { margin-left: 0; }

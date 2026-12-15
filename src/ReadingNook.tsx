@@ -3,14 +3,15 @@ import { intendedVolumes, volumes } from './display'
 import { FocusButton } from './ShelfFocus'
 import { Carry, type Carrying } from './Carry'
 import { Explore } from './Explore'
-import { Lock, Plus, Redo2, Undo2 } from 'lucide-react'
-import { ShelfHistory, type CompletedBook, type GuestLibrary } from './catalog'
+import { Layers, Lock, Plus, Redo2, Undo2 } from 'lucide-react'
+import { saveShelfGroup, ShelfHistory, ungroupCopies, type CompletedBook, type GuestLibrary } from './catalog'
 import { ReservedGaps, ShelfEditor, Spines } from './ShelfEditor'
+import { GroupEditor } from './GroupEditor'
 import { ShelfProtectionDialog } from './ShelfProtectionDialog'
 import { ReadingError } from './reading'
 import {
   hasOpenQuickSlot, isShelved, isShelfLocked, locationName, PlacementConflict,
-  shelfGaps, shelfRow, shelves, type Destination, type Position,
+  shelfGaps, shelfRow, shelves, type Destination, type GroupDestination, type Position,
 } from './nook'
 import armchair from './armchair.svg'
 import table from './table.svg'
@@ -23,6 +24,8 @@ type Props = {
   carrying?: never
   carry?: never
   selected?: never
+  grouping?: never
+  onGrouping?: never
   onCancel?: never
   onSaved?: never
 } | {
@@ -32,25 +35,32 @@ type Props = {
   carrying?: Carrying
   carry: (value?: Carrying) => void
   selected?: CompletedBook
+  grouping?: boolean
+  onGrouping?: (active: boolean) => void
   onCancel: () => void
   onSaved: (library: GuestLibrary) => void
 }
 
-export function ReadingNook({ library: catalog, history = new ShelfHistory(), selected, carrying, carry, onCancel, onSaved, demo }: Props) {
+export function ReadingNook({
+  library: catalog, history = new ShelfHistory(), selected, grouping = false, onGrouping, carrying, carry, onCancel, onSaved, demo,
+}: Props) {
   const titleId = useId()
   // Both views use the same volume keys. Keep work totals independent of this projection.
   const library = useMemo(() => ({
     books: intendedVolumes(catalog.books).map(volume => volume.book),
     placements: catalog.placements,
     protection: catalog.protection,
+    groups: catalog.groups,
   }), [catalog])
   const { books, placements } = library
   const [precise, setPrecise] = useState(false)
   const [protecting, setProtecting] = useState(false)
   const protectTrigger = useRef<HTMLButtonElement>(null)
+  const groupTrigger = useRef<HTMLButtonElement>(null)
   const current = placements.find(p => p.bookId === selected?.id)
   const desk = placements.find(p => !isShelved(p))
   const deskBook = books.find(b => b.id === desk?.bookId)
+  const shelvedCount = placements.filter(isShelved).length
   const editing = precise || !!current || (!!selected && shelves.every(row =>
     row.every(position => !hasOpenQuickSlot(placements, library.protection, position)),
   ))
@@ -94,6 +104,77 @@ export function ReadingNook({ library: catalog, history = new ShelfHistory(), se
   function cancel() {
     reset()
     onCancel?.()
+  }
+
+  function cancelGroup() {
+    setError('')
+    onGrouping?.(false)
+    requestAnimationFrame(() => groupTrigger.current?.focus())
+  }
+
+  async function saveGroupMove(bookIds: string[], target: GroupDestination, allowSplit: boolean) {
+    if (!onSaved || saving) return
+    setSaving(true)
+    setError('')
+    setNotice(undefined)
+    try {
+      const saved = await history.confirmGroup(placements, bookIds, target, library.protection, {
+        allowSplit,
+        groups: library.groups,
+      })
+      const movedSurfaces = new Set(
+        bookIds
+          .map(id => saved.placements.find(p => p.bookId === id))
+          .filter((p): p is NonNullable<typeof p> => !!p)
+          .map(p => (isShelved(p) ? p.shelf : 'desk')),
+      )
+      const text = movedSurfaces.size > 1
+        ? `Moved ${bookIds.length} grouped books across surfaces in order.`
+        : `Moved ${bookIds.length} books as a group to Shelf ${target.shelf}.`
+      onGrouping?.(false)
+      setNotice({ library: saved, text })
+      onSaved(saved)
+      room.current?.focus()
+    } catch (cause) {
+      setError(cause instanceof PlacementConflict ? cause.message :
+        'Group placement not saved. Free up device space without clearing site data, then retry.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function persistGroup(bookIds: string[], name?: string) {
+    if (!onSaved || saving) return
+    setSaving(true)
+    setError('')
+    setNotice(undefined)
+    try {
+      const saved = await saveShelfGroup(bookIds, name)
+      setNotice({ library: saved, text: name?.trim() ? `Saved group “${name.trim()}”.` : 'Saved group.' })
+      onSaved(saved)
+    } catch (cause) {
+      setError(cause instanceof PlacementConflict ? cause.message :
+        'Group not saved. Free up device space without clearing site data, then retry.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function removeSavedGroup(groupId: string) {
+    if (!onSaved || saving) return
+    setSaving(true)
+    setError('')
+    setNotice(undefined)
+    try {
+      const saved = await ungroupCopies(groupId)
+      setNotice({ library: saved, text: 'Group removed. Books stayed in place.' })
+      onSaved(saved)
+    } catch (cause) {
+      setError(cause instanceof PlacementConflict ? cause.message :
+        'Group change not saved. Free up device space without clearing site data, then retry.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   async function save(action: Destination | 'undo' | 'redo' | 'desk', deskBookId?: string) {
@@ -164,22 +245,35 @@ export function ReadingNook({ library: catalog, history = new ShelfHistory(), se
       onKeyDown={event => {
         if (event.key !== 'Escape' || saving) return
         if (selected) cancel()
+        else if (grouping) cancelGroup()
         if (carrying && !carrying.inExplore) cancelCarry()
       }}>
       <div className="nook-heading">
         <h2 id={titleId}>Reading Nook</h2>
         <span>{placements.length} on display</span>
-        {!selected && <div className="nook-actions">
+        {!selected && !grouping && <div className="nook-actions">
           {!demo && !carrying && <button ref={protectTrigger} className="secondary protect-trigger" onClick={() => setProtecting(true)}>
             <Lock size={17} aria-hidden />Protect shelves
           </button>}
+          {!demo && !carrying && shelvedCount >= 2 && (
+            <button ref={groupTrigger} className="secondary group-trigger" onClick={() => {
+              setError('')
+              setNotice(undefined)
+              onGrouping?.(true)
+            }}>
+              <Layers size={17} aria-hidden />Move group
+            </button>
+          )}
           {!carrying && <FocusButton library={catalog} onCarry={carry && (book => carry({ book, inExplore: false }))} />}
           {(!carrying || carrying.inExplore) && <Explore library={library} catalog={catalog} demo={demo}
             onCarry={carry && (book => carry({ book, inExplore: true }))}
             panel={panel} saving={saving} cancelCarry={cancelCarry} />}
         </div>}
       </div>
-      {selected && editing ? <ShelfEditor {...library} selected={selected} start={current && isShelved(current) ? current : preview}
+      {grouping ? <GroupEditor catalog={catalog} library={library} saving={saving}
+        confirm={saveGroupMove} saveGroup={persistGroup} ungroup={removeSavedGroup}
+        cancel={cancelGroup} clearError={() => setError('')} />
+        : selected && editing ? <ShelfEditor {...library} selected={selected} start={current && isShelved(current) ? current : preview}
         saving={saving} confirm={save} onDesk={() => save('desk', selected.id)}
         onUnshelve={current ? unshelve : undefined} cancel={cancel} clearError={() => setError('')} /> : <>
         {selected && <p id="instructions">Choose an open position for <strong>“{selected.title}”</strong>.</p>}
@@ -252,7 +346,7 @@ export function ReadingNook({ library: catalog, history = new ShelfHistory(), se
         </div>}
       </>}
       {!carrying && error && <div role="alert">{error}</div>}
-      {protecting && !demo && !selected && !carrying && (
+      {protecting && !demo && !selected && !grouping && !carrying && (
         <ShelfProtectionDialog
           library={library}
           history={history}

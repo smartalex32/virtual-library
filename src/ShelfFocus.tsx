@@ -8,7 +8,7 @@ import { BookJournal } from './BookJournal'
 import { inspectionVolumes, relatedVolumes, type Volume } from './inspection'
 import { editionLabel, historyOf, overallRating } from './reading'
 import {
-  footprint, gapLabel, isShelved, isShelfLocked, locationName, shelfGaps, shelfHeight, shelfRow, shelfUnits,
+  footprint, gapLabel, groupOf, isShelved, isShelfLocked, locationName, shelfGaps, shelfHeight, shelfRow, shelfUnits,
   shelves, shelfWidth, type Placement, type ReservedGap, type ShelfUnit,
 } from './nook'
 import { leaningClip } from './ShelfEditor'
@@ -182,13 +182,16 @@ function ShelfFocus({ library, selected, exit, onCarry }: Props & { exit: () => 
 
 type Inspection = Pick<Props, 'library' | 'onCarry'> & { exit: () => void }
 
-export function CatalogInspection({ book, ...props }: Inspection & { book: CompletedBook }) {
+export function CatalogInspection({
+  book, backLabel = 'Back to catalog', ...props
+}: Inspection & { book: CompletedBook; backLabel?: string }) {
   const dialog = useModal()
   const index = useMemo(() => inspectionVolumes(props.library), [props.library])
   return <dialog ref={dialog} className="shelf-focus" aria-label="Inspect book"
-    onCancel={event => { event.preventDefault(); props.exit() }}>
+    onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation() }}
+    onCancel={event => { event.preventDefault(); event.stopPropagation(); props.exit() }}>
     <div className="focus-bar">
-      <button onClick={props.exit}><ArrowLeft />Back to catalog</button>
+      <button onClick={props.exit}><ArrowLeft />{backLabel}</button>
     </div>
     <Inspect {...props} index={index} initial={index.get(book.id)!} />
   </dialog>
@@ -203,8 +206,10 @@ function Inspect({ library, index, initial, onCarry, exit }: Inspection & {
   const groups = useMemo(() => relatedVolumes(library, index, volume), [library, index, volume])
   const { book, work, edition, copy } = volume
   const copyLocked = !!(copy && isShelved(copy) && (copy.locked || isShelfLocked(library.protection, copy.shelf)))
+  const group = copy && isShelved(copy) ? groupOf(library.groups, copy.copyId) : undefined
+  const groupTag = group ? ` · ${group.name ? `Group “${group.name}”` : 'Grouped'}` : ''
   const location = work.display?.archived ? 'Archived'
-    : copy ? `${locationName(copy)}${copyLocked ? ' · Locked' : ''}`
+    : copy ? `${locationName(copy)}${copyLocked ? ' · Locked' : ''}${groupTag}`
     : volume.unbound ? 'No display copy' : 'Unshelved'
 
   return <>

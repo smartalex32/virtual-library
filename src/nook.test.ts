@@ -1,9 +1,10 @@
 import { expect, test } from 'vitest'
 import {
-  describeClearance, emptyProtection, footprint, locationName, occupiedWidth, orientationLabel, planPlacement,
-  planReservedGap, previewCompact, previewDesk, previewMove, settleShelfRemoval, shelfHeight, shelfOrientations,
-  shelfRow, shelfUnits, shelves, suggestAlternatives, validateArrangement,
-  type Placement, type ShelfOrientation, type ShelfProtection,
+  describeClearance, emptyProtection, footprint, groupMovingUnits, locationName, normalizeGroups, occupiedWidth,
+  orientationLabel, planPlacement, planReservedGap, planShelfGroup, previewCompact, previewDesk, previewGroupMove,
+  previewMove, settleShelfRemoval, shelfHeight, shelfOrientations, shelfRow, shelfUnits, shelves, suggestAlternatives,
+  validateArrangement,
+  type Placement, type ShelfGroup, type ShelfOrientation, type ShelfProtection,
 } from './nook'
 
 const row = shelves[0].map((position, i) => planPlacement([], String(i), position))
@@ -271,4 +272,177 @@ test('validateArrangement accepts contiguous stacks and rejects overlap, gaps in
   const wide = [{ ...row[0], orientation: 'face-out' as const, offset: 60 }]
   expect(() => validateArrangement(wide, ids(wide), gapped)).toThrow(/overlaps/)
   expect(shelfRow([...tower(2), row[5]], 1).map(p => p.bookId)).toEqual(['0', '1', '5'])
+})
+
+test('previewGroupMove moves mixed-orientation groups intact, preserves relative order, and settles stacks', () => {
+  const stackA: Placement = { ...stacked('s1', 0, { offset: 0 }), copyId: 'c-s1' }
+  const stackB: Placement = { ...stacked('s2', 30, { offset: 0 }), copyId: 'c-s2' }
+  const leanC: Placement = { ...row[8], bookId: 'c', copyId: 'c-c', shelf: 1, offset: 200, orientation: 'leaning' }
+  const shelf2Base: Placement[] = [
+    { ...row[0], bookId: 'x', copyId: 'c-x', shelf: 2, offset: 30 },
+  ]
+  const placements = [stackA, stackB, leanC, ...shelf2Base]
+  // Note: moving s1 + c (leaving s2 on Shelf 1 to settle from 30 mm down to 0 mm) as a group?
+  // Wait: stackA is 220 mm + leanC is 97 mm = 317 mm > 300 mm! Let's test intact fit with stackA + upright!
+  const uprightC: Placement = { ...row[8], bookId: 'c', copyId: 'c-c', shelf: 1, offset: 240, orientation: 'upright' }
+  const intactPlacements = [stackA, stackB, uprightC, ...shelf2Base]
+  const intact = previewGroupMove(intactPlacements, ['c', 's1'], { shelf: 2, mode: 'position', offset: 50 })
+  expect(intact.kind).toBe('ok')
+  if (intact.kind !== 'ok') throw new Error('expected ok')
+  expect(intact.orderedBookIds).toEqual(['s1', 'c'])
+  expect(intact.totalWidth).toBe(250)
+  expect(intact.shelves).toEqual([1, 2])
+  expect(shelfRow(intact.after, 1).map(p => [p.bookId, p.elevation])).toEqual([['s2', undefined]])
+  expect(shelfRow(intact.after, 2).map(p => [p.bookId, p.offset, p.orientation])).toEqual([
+    ['x', 20, 'upright'],
+    ['s1', 50, 'stacked'],
+    ['c', 270, 'upright'],
+  ])
+  validateArrangement(intact.after, new Set(['s1', 's2', 'c', 'x']))
+  // Original placements remain untouched.
+  expect(intactPlacements.find(p => p.bookId === 's2')?.elevation).toBe(30)
+
+  // Moving both stacked books + upright exceeds 300 mm -> split-required.
+  const tooWide = previewGroupMove(placements, ['s1', 's2', 'c'], { shelf: 2, mode: 'position', offset: 0 })
+  expect(tooWide.kind).toBe('split-required')
+  if (tooWide.kind !== 'split-required') throw new Error('expected split')
+  expect(tooWide.totalWidth).toBe(317)
+  expect(tooWide.availableWidth).toBe(270)
+  expect(tooWide.split?.segments.map(s => [s.surface, s.bookIds])).toEqual([
+    [2, ['s1', 's2']],
+    [3, ['c']],
+  ])
+  validateArrangement(tooWide.split!.placements, new Set(['s1', 's2', 'c', 'x']))
+})
+
+test('previewGroupMove supports snap beside and all four alignments around locks and reserved gaps', () => {
+  const placed = [
+    planPlacement([], 'a', shelves[0][0], 'ca'),
+    planPlacement([], 'b', shelves[0][2], 'cb'),
+    planPlacement([], 'c', shelves[0][5], 'cc'),
+    { ...planPlacement([], 'guard', shelves[1][4], 'cg'), locked: true as const },
+  ]
+  const gap = planReservedGap(placed, emptyProtection, { shelf: 2, offset: 240, width: 60, label: 'Reserve' }, 'g1')
+  const protection: ShelfProtection = { lockedShelves: [3], reservedGaps: [gap] }
+
+  // Align left, center, right, distribute on Shelf 2 segment [0, 120] around locked guard at 120..150 and gap 240..300.
+  const left = previewGroupMove(placed, ['c', 'a', 'b'], { shelf: 2, mode: 'align', alignment: 'left' }, protection)
+  expect(left.kind === 'ok' && shelfRow(left.row, 2).map(p => [p.bookId, p.offset])).toEqual([
+    ['a', 0], ['b', 30], ['c', 60], ['guard', 120],
+  ])
+
+  const right = previewGroupMove(placed, ['a', 'b', 'c'], { shelf: 2, mode: 'align', alignment: 'right' }, protection)
+  expect(right.kind === 'ok' && shelfRow(right.row, 2).map(p => [p.bookId, p.offset])).toEqual([
+    ['guard', 120], ['a', 150], ['b', 180], ['c', 210],
+  ])
+
+  const center = previewGroupMove(placed, ['a', 'b', 'c'], { shelf: 2, mode: 'align', alignment: 'center' }, protection)
+  expect(center.kind === 'ok' && center.startOffset).toBe(150)
+
+  const distributed = previewGroupMove(placed, ['a', 'b', 'c'], { shelf: 1, mode: 'align', alignment: 'distribute' }, protection)
+  expect(distributed.kind === 'ok' && shelfRow(distributed.row, 1).map(p => [p.bookId, p.offset])).toEqual([
+    ['a', 0], ['b', 135], ['c', 270],
+  ])
+
+  // Snap before locked guard.
+  const snapped = previewGroupMove(placed, ['a', 'b'], { shelf: 2, mode: 'snap', neighbor: 'cg', side: 'before' }, protection)
+  expect(snapped.kind === 'ok' && shelfRow(snapped.row, 2).map(p => [p.bookId, p.offset])).toEqual([
+    ['a', 60], ['b', 90], ['guard', 120],
+  ])
+
+  // Locked shelf or locked member refuses move without modifying placements.
+  expect(() => previewGroupMove(placed, ['a', 'b'], { shelf: 3, mode: 'align', alignment: 'left' }, protection))
+    .toThrow(/Shelf 3 is locked/)
+  expect(() => previewGroupMove(placed, ['guard', 'a'], { shelf: 1, mode: 'align', alignment: 'left' }, protection))
+    .toThrow(/Unlock locked books/)
+})
+
+test('previewGroupMove flags undersized destinations with intact alternatives and validates saved groups', () => {
+  const placed = [
+    planPlacement([], 'a', shelves[0][0], 'ca'),
+    planPlacement([], 'b', shelves[0][1], 'cb'),
+    planPlacement([], 'c', shelves[0][2], 'cc'),
+    ...shelves[1].slice(0, 8).map((pos, i) => planPlacement([], `s2-${i}`, pos, `cs2-${i}`)),
+  ]
+  const res = previewGroupMove(placed, ['a', 'b', 'c'], { shelf: 2, mode: 'position', offset: 0 })
+  expect(res.kind).toBe('split-required')
+  if (res.kind !== 'split-required') throw new Error('expected split-required')
+  expect(res.availableWidth).toBe(60)
+  expect(res.totalWidth).toBe(90)
+  expect(res.intact[0]).toEqual({ shelf: 3, offset: 0, shifts: 0 })
+  expect(res.split?.segments).toEqual([
+    { surface: 2, bookIds: ['a', 'b'], offset: 240, width: 60 },
+    { surface: 3, bookIds: ['c'], offset: 0, width: 30 },
+  ])
+
+  // Desk fallback when remaining units cannot fit in relative order on any shelf.
+  const crowded = [
+    { ...planPlacement([], 'a', shelves[0][0], 'ca'), orientation: 'face-out' as const },
+    ...shelves[0].slice(5).map((pos, i) => planPlacement([], `s1-${i}`, pos, `cs1-${i}`)),
+    { ...planPlacement([], 'b', shelves[1][0], 'cb'), orientation: 'leaning' as const, offset: 0 },
+    { ...planPlacement([], 'c', shelves[1][4], 'cc'), orientation: 'leaning' as const, offset: 100 },
+    ...shelves[1].slice(7).map((pos, i) => planPlacement([], `s2-${i}`, pos, `cs2-${i}`)),
+    ...shelves[2].map((pos, i) => planPlacement([], `s3-${i}`, pos, `cs3-${i}`)),
+  ]
+  const deskSplit = previewGroupMove(crowded, ['a', 'b', 'c'], { shelf: 2, mode: 'position', offset: 0 })
+  expect(deskSplit.kind).toBe('split-required')
+  if (deskSplit.kind !== 'split-required') throw new Error('expected split-required')
+  expect(deskSplit.split?.segments).toEqual([
+    { surface: 2, bookIds: ['a'], offset: 0, width: 150 },
+    { surface: 1, bookIds: ['b'], offset: 0, width: 97 },
+    { surface: 'desk', bookIds: ['c'] },
+  ])
+  validateArrangement(deskSplit.split!.placements, new Set(crowded.map(p => p.bookId)))
+
+  const group = planShelfGroup(placed, ['c', 'a'], 'Favorites', 'g-1')
+  expect(group).toEqual({ id: 'g-1', name: 'Favorites', copyIds: ['ca', 'cc'] })
+  expect(normalizeGroups([group], placed)).toEqual([group])
+  const allIds = new Set(placed.map(p => p.bookId))
+  expect(() => validateArrangement(placed, allIds, undefined, [group])).not.toThrow()
+  expect(() => validateArrangement(placed, allIds, undefined, [{ id: 'g-1', copyIds: ['ca'] }])).toThrow(/group/)
+  expect(() => validateArrangement(placed, allIds, undefined, [
+    group,
+    { id: 'g-2', copyIds: ['ca', 'cb'] },
+  ] as ShelfGroup[])).toThrow(/member/)
+})
+
+test('previewGroupMove flags partial splits of a saved group and overflows to reading-order shelves first', () => {
+  const placed = [
+    planPlacement([], 'a', shelves[0][0], 'ca'),
+    planPlacement([], 'b', shelves[0][1], 'cb'),
+    planPlacement([], 'c', shelves[0][2], 'cc'),
+  ]
+  const group = planShelfGroup(placed, ['a', 'b', 'c'], 'Earthsea', 'g-earthsea')
+
+  // Moving 2 of 3 books of a saved group to Shelf 3 flags splitsGroups.
+  const partialCross = previewGroupMove(placed, ['a', 'b'], { shelf: 3, mode: 'position', offset: 0 }, emptyProtection, [group])
+  expect(partialCross.kind === 'ok' && partialCross.splitsGroups).toEqual([group])
+
+  // Aligning 2 of 3 books on the same shelf keeps all 3 on Shelf 1 (no split).
+  const partialSameShelf = previewGroupMove(placed, ['a', 'b'], { shelf: 1, mode: 'align', alignment: 'right' }, emptyProtection, [group])
+  expect(partialSameShelf.kind === 'ok' && partialSameShelf.splitsGroups).toBeUndefined()
+
+  // Reuniting a previously split subset back onto the remaining member's shelf does not nag.
+  const alreadySplit = [
+    { ...placed[0], shelf: 3, offset: 0 },
+    { ...placed[1], shelf: 3, offset: 30 },
+    placed[2],
+  ]
+  const reunite = previewGroupMove(alreadySplit, ['a', 'b'], { shelf: 1, mode: 'position', offset: 60 }, emptyProtection, [group])
+  expect(reunite.kind === 'ok' && reunite.splitsGroups).toBeUndefined()
+
+  // Starting a split on Shelf 2 when both Shelf 1 and Shelf 3 are available prefers Shelf 3 (reading order).
+  const onShelf2 = [
+    planPlacement([], 'x', shelves[0][0], 'cx'),
+    planPlacement([], 'y', shelves[0][1], 'cy'),
+    planPlacement([], 'z', shelves[2][0], 'cz'),
+    ...shelves[1].slice(0, 8).map((pos, i) => planPlacement([], `f-${i}`, pos, `cf-${i}`)),
+  ]
+  const readingOrderSplit = previewGroupMove(onShelf2, ['x', 'y', 'z'], { shelf: 2, mode: 'position', offset: 0 })
+  expect(readingOrderSplit.kind).toBe('split-required')
+  if (readingOrderSplit.kind !== 'split-required') throw new Error('expected split-required')
+  expect(readingOrderSplit.split?.segments).toEqual([
+    { surface: 2, bookIds: ['x', 'y'], offset: 240, width: 60 },
+    { surface: 3, bookIds: ['z'], offset: 0, width: 30 },
+  ])
 })

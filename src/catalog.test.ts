@@ -2,7 +2,8 @@ import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
   addCompletedBook, listCompletedBooks, openLibrary, placeBook, releaseGap,
-  reserveGap, searchCompletedBooks, setBookLocked, setShelfLocked, ShelfHistory, type GuestLibrary,
+  reserveGap, saveShelfGroup, searchCompletedBooks, setBookLocked, setShelfLocked, ShelfHistory, ungroupCopies,
+  type GuestLibrary,
 } from './catalog'
 import { shelves, shelfRow, validateArrangement } from './nook'
 
@@ -365,4 +366,108 @@ test('archiving or moving a lower volume settles what rested above it and locks 
     .rejects.toThrow(/Unlock the locked book resting above/)
   await expect(history.toDesk(locked.placements, middle.id)).rejects.toThrow(/Unlock the locked book/)
   expect(await openLibrary()).toEqual(locked)
+})
+
+test('ShelfHistory.confirmGroup moves intact groups, refuses silent splits, and undoes/redoes split moves atomically', async () => {
+  const a = await addCompletedBook({ ...book, title: 'Book 1' })
+  const b = await addCompletedBook({ ...book, title: 'Book 2' })
+  const c = await addCompletedBook({ ...book, title: 'Book 3' })
+  await placeBook(a.id, shelves[0][0])
+  await placeBook(b.id, shelves[0][1])
+  let library = await placeBook(c.id, shelves[0][2])
+  library = await saveShelfGroup([c.id, a.id, b.id], 'Earthsea')
+  expect(library.groups).toHaveLength(1)
+  expect(library.groups![0].name).toBe('Earthsea')
+
+  const history = new ShelfHistory()
+  const aligned = await history.confirmGroup(library.placements, [a.id, b.id, c.id], {
+    shelf: 1, mode: 'align', alignment: 'distribute',
+  })
+  expect(shelfRow(aligned.placements, 1).map(p => [p.bookId, p.offset])).toEqual([
+    [a.id, 0], [b.id, 135], [c.id, 270],
+  ])
+  expect(await history.undo()).toEqual(library)
+  expect(await history.redo()).toEqual(aligned)
+
+  // Crowd Shelf 2 to leave only 60 mm open.
+  for (let i = 0; i < 8; i++) {
+    const filler = await addCompletedBook({ ...book, title: `Filler ${i}` })
+    await placeBook(filler.id, shelves[1][i])
+  }
+  const current = await openLibrary()
+
+  // Attempting to move the 90 mm group onto Shelf 2 refuses without explicit split permission.
+  await expect(history.confirmGroup(current.placements, [a.id, b.id, c.id], {
+    shelf: 2, mode: 'position', offset: 0,
+  })).rejects.toThrow(/Confirm splitting/)
+  expect(await openLibrary()).toEqual(current)
+
+  // Explicit permission splits across Shelf 2 and Shelf 3 in relative order, with atomic undo/redo.
+  const split = await history.confirmGroup(current.placements, [a.id, b.id, c.id], {
+    shelf: 2, mode: 'position', offset: 0,
+  }, undefined, { allowSplit: true })
+  expect(shelfRow(split.placements, 1)).toHaveLength(0)
+  expect(shelfRow(split.placements, 2).slice(-2).map(p => p.bookId)).toEqual([a.id, b.id])
+  expect(shelfRow(split.placements, 3).map(p => p.bookId)).toEqual([c.id])
+  expect(split.groups![0].copyIds).toHaveLength(3)
+
+  expect(await history.undo()).toEqual(current)
+  expect(await history.redo()).toEqual(split)
+  expect(await openLibrary()).toEqual(split)
+
+  // Stale preview rejects concurrent move on Shelf 3.
+  const intruder = await addCompletedBook({ ...book, title: 'Intruder' })
+  await placeBook(intruder.id, shelves[2][1])
+  await expect(history.undo()).rejects.toThrow(/changed/)
+})
+
+test('saved groups prune when members leave shelves, restore on undo, and can be ungrouped explicitly', async () => {
+  const a = await addCompletedBook({ ...book, title: 'First' })
+  const b = await addCompletedBook({ ...book, title: 'Second' })
+  await placeBook(a.id, shelves[0][0])
+  await placeBook(b.id, shelves[0][1])
+  const grouped = await saveShelfGroup([a.id, b.id], 'Duo')
+  expect(grouped.groups).toHaveLength(1)
+
+  const history = new ShelfHistory()
+  const onDesk = await history.toDesk(grouped.placements, a.id)
+  expect(onDesk.groups).toBeUndefined()
+  expect(await history.undo()).toEqual(grouped)
+  expect(await history.redo()).toEqual(onDesk)
+
+  const restored = await history.undo()
+  const unshelved = await history.display(restored, b.id, { type: 'unshelve', bookId: b.id })
+  expect(unshelved.groups).toBeUndefined()
+  const undoneUnshelve = await history.undo()
+  expect(undoneUnshelve.placements).toEqual(restored.placements)
+  expect(undoneUnshelve.groups).toEqual(restored.groups)
+
+  const ungrouped = await ungroupCopies(grouped.groups![0].id)
+  expect(ungrouped.groups).toBeUndefined()
+  expect(ungrouped.placements).toEqual(restored.placements)
+})
+
+test('ShelfHistory.confirmGroup refuses splitting a saved group via partial selection unless allowSplit is true', async () => {
+  const a = await addCompletedBook({ ...book, title: 'One' })
+  const b = await addCompletedBook({ ...book, title: 'Two' })
+  const c = await addCompletedBook({ ...book, title: 'Three' })
+  await placeBook(a.id, shelves[0][0])
+  await placeBook(b.id, shelves[0][1])
+  await placeBook(c.id, shelves[0][2])
+  const grouped = await saveShelfGroup([a.id, b.id, c.id], 'Trilogy')
+
+  const history = new ShelfHistory()
+  // Refused even when caller omits options.groups (enforced under write lock against stored groups).
+  await expect(history.confirmGroup(grouped.placements, [a.id, b.id], {
+    shelf: 3, mode: 'position', offset: 0,
+  })).rejects.toThrow(/Moving only part of saved group “Trilogy” splits it across shelves/)
+  expect(await openLibrary()).toEqual(grouped)
+
+  const permitted = await history.confirmGroup(grouped.placements, [a.id, b.id], {
+    shelf: 3, mode: 'position', offset: 0,
+  }, undefined, { allowSplit: true, groups: grouped.groups })
+  expect(shelfRow(permitted.placements, 1).map(p => p.bookId)).toEqual([c.id])
+  expect(shelfRow(permitted.placements, 3).map(p => p.bookId)).toEqual([a.id, b.id])
+  expect(await history.undo()).toEqual(grouped)
+  expect(await history.redo()).toEqual(permitted)
 })
