@@ -1,5 +1,5 @@
 .nook-actions { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
-.nook-actions > .focus-trigger {
+.nook-actions > :is(.focus-trigger, .protect-trigger) {
   width: auto;
   min-height: 44px;
   padding: 8px 12px;
@@ -7,7 +7,7 @@
   border: 1px solid var(--pine);
   color: var(--pine);
 }
-.nook-actions > .focus-trigger:hover { background: #e4ece4; }
+.nook-actions > :is(.focus-trigger, .protect-trigger):hover { background: #e4ece4; }
 @media (max-width: 520px) {
   .nook-actions { order: 2; margin-left: 0; }
   .nook-actions .enter { margin-left: 0; }
@@ -135,6 +135,38 @@ dialog.shelf-focus button {
     text-shadow: 0 1px #55311c;
   }
   .shelf-focus .binding bdi { padding-bottom: 1.6em; }
+}
+.walnut button.binding[data-locked] {
+  box-shadow: inset 0 0 0 2px #efce87a6, inset 0 2px 2px #ffefb34d, -4px 0 8px #13080380;
+}
+.walnut button.binding[data-locked] bdi { padding-top: 1.9em; }
+.binding-lock {
+  position: absolute;
+  top: calc(6% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  color: #ffdfa1;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 1px #100802);
+}
+.walnut .reserved-slot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border: 2px dashed #efce87b8;
+  border-radius: 6px;
+  background: repeating-linear-gradient(-45deg, #efce8722 0 6px, #1a0c0640 6px 12px);
+  color: #ffebc0;
+  padding: 8px 4px;
+  overflow: hidden;
+}
+.walnut .reserved-slot bdi {
+  writing-mode: vertical-rl;
+  font: 600 clamp(12px, 1.3vw, 15px) var(--serif);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-height: 92%;
 }
 .walnut button.binding[aria-current] {
   transform: translateY(-7px);

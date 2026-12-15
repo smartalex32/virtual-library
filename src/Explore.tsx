@@ -5,7 +5,7 @@ import {
 } from 'lucide-react'
 import type { CompletedBook, GuestLibrary } from './catalog'
 import { FocusButton } from './ShelfFocus'
-import { isShelved, locationName } from './nook'
+import { isShelved, isShelfLocked, locationName } from './nook'
 import type { ZoneName } from './scene/layout'
 import type { explore } from './exploration'
 import './explore.css'
@@ -210,7 +210,10 @@ function Room({ library, catalog, demo, close, onCarry, panel, saving, cancelCar
         canvas.current?.focus()
       }}>View desk</button>}
       {book && copy ? <button className="selection" onClick={() => select(undefined)}>
-        <span aria-live="polite"><strong>{book.title}</strong> · {book.author}<br />{locationName(copy)}</span><X size={18} />
+        <span aria-live="polite">
+          <strong>{book.title}</strong> · {book.author}<br />
+          {locationName(copy)}{isShelved(copy) && (copy.locked || isShelfLocked(library.protection, copy.shelf)) ? ' · Locked' : ''}
+        </span><X size={18} />
       </button> : location && <button className="face" onClick={() => {
         magnify(false)
         engine.current?.face(location)

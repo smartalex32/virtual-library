@@ -22,7 +22,7 @@ export function Carry({ library, carrying, saving, error, cancel, confirm }: {
   const source = library.placements.find(p => p.bookId === book.id)!
   let problem = ''
   try {
-    previewDesk(library.placements, book.id)
+    previewDesk(library.placements, book.id, library.protection)
   } catch (cause) {
     if (!(cause instanceof PlacementConflict)) throw cause
     problem = cause.message

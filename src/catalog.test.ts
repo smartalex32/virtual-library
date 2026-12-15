@@ -1,6 +1,9 @@
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { addCompletedBook, listCompletedBooks, openLibrary, placeBook, searchCompletedBooks, ShelfHistory } from './catalog'
+import {
+  addCompletedBook, listCompletedBooks, openLibrary, placeBook, releaseGap,
+  reserveGap, searchCompletedBooks, setBookLocked, setShelfLocked, ShelfHistory,
+} from './catalog'
 import { shelves, shelfRow } from './nook'
 
 const book = { title: 'The Dispossessed', author: 'Ursula K. Le Guin', completed: true }
@@ -231,4 +234,81 @@ test('a full bookcase can free and refill one slot without counting the desk as 
   expect(shelfRow(filled.placements, 1)[0].bookId).toBe(last.id)
   expect(await history.undo()).toEqual(moved)
   expect(await history.undo()).toEqual(full)
+})
+
+test('shelf locks, book locks and reserved gaps survive reload and protect compaction with undo/redo', async () => {
+  const a = await addCompletedBook({ ...book, title: 'Book A' })
+  const b = await addCompletedBook({ ...book, title: 'Book B' })
+  const c = await addCompletedBook({ ...book, title: 'Book C' })
+  const d = await addCompletedBook({ ...book, title: 'Book D' })
+  await placeBook(a.id, shelves[0][0])
+  await placeBook(b.id, shelves[1][1])
+  await placeBook(c.id, shelves[1][3])
+  await placeBook(d.id, shelves[1][6])
+
+  await setShelfLocked(1, true)
+  await setBookLocked(c.id, true)
+  await reserveGap({ shelf: 2, offset: 120, width: 30, label: 'Future sequel' })
+
+  const reloaded = await openLibrary()
+  expect(reloaded.protection).toEqual({
+    lockedShelves: [1],
+    reservedGaps: [{ id: expect.any(String), shelf: 2, offset: 120, width: 30, label: 'Future sequel' }],
+  })
+  expect(reloaded.placements.find(p => p.bookId === c.id)).toMatchObject({ locked: true })
+
+  // Locked shelf prevents unlocking book or releasing gap, and blocks unshelving.
+  await setShelfLocked(2, true)
+  await expect(setBookLocked(c.id, false)).rejects.toThrow(/Shelf 2 is locked/)
+  await expect(releaseGap(reloaded.protection!.reservedGaps[0].id)).rejects.toThrow(/Shelf 2 is locked/)
+  const history = new ShelfHistory()
+  await expect(history.display(await openLibrary(), c.id, { type: 'unshelve', bookId: c.id }))
+    .rejects.toThrow(/Shelf 2 is locked/)
+  const unlockedShelf2 = await setShelfLocked(2, false)
+  await expect(history.display(unlockedShelf2, c.id, { type: 'unshelve', bookId: c.id }))
+    .rejects.toThrow(/book is locked/)
+
+  const compacted = await history.compact(unlockedShelf2.placements, 2, unlockedShelf2.protection)
+  expect(shelfRow(compacted.placements, 2).map(p => [p.bookId, p.offset])).toEqual([
+    [b.id, 0],
+    [c.id, 90],
+    [d.id, 150],
+  ])
+  expect(await history.undo()).toEqual(unlockedShelf2)
+  expect(await history.redo()).toEqual(compacted)
+  expect(await openLibrary()).toEqual(compacted)
+
+  await expect(history.compact(compacted.placements, 2, compacted.protection)).rejects.toThrow(/already compact/)
+
+  // Cross-shelf move and undo/redo work across shelves.
+  const cross = await history.confirm(compacted.placements, d.id, shelves[2][0], compacted.protection)
+  expect(shelfRow(cross.placements, 2).map(p => p.bookId)).toEqual([b.id, c.id])
+  expect(shelfRow(cross.placements, 3).map(p => [p.bookId, p.offset])).toEqual([[d.id, 0]])
+  expect(await history.undo()).toEqual(compacted)
+  expect(await history.redo()).toEqual(cross)
+})
+
+test('another tab adding a reserved gap or lock rejects stale compaction, move or undo', async () => {
+  const a = await addCompletedBook({ ...book, title: 'A' })
+  const b = await addCompletedBook({ ...book, title: 'B' })
+  const start = await placeBook(a.id, shelves[0][2])
+  const history = new ShelfHistory()
+
+  // Another tab reserves a gap before this tab compacts.
+  await reserveGap({ shelf: 1, offset: 0, width: 30 })
+  await expect(history.compact(start.placements, 1, start.protection)).rejects.toThrow(/changed/)
+
+  // Another tab locks the shelf before undo.
+  const latest = await openLibrary()
+  const compacted = await history.compact(latest.placements, 1, latest.protection)
+  expect(shelfRow(compacted.placements, 1)[0].offset).toBe(30)
+  await setShelfLocked(1, true)
+  await expect(history.undo()).rejects.toThrow(/changed/)
+  expect(await openLibrary()).toEqual({ ...compacted, protection: { ...compacted.protection!, lockedShelves: [1] } })
+
+  // Cross-shelf move rejects if destination shelf was locked concurrently.
+  await setShelfLocked(1, false)
+  const placedB = await placeBook(b.id, shelves[1][0])
+  await setShelfLocked(1, true)
+  await expect(history.confirm(placedB.placements, b.id, shelves[0][9], placedB.protection)).rejects.toThrow(/changed/)
 })

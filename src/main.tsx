@@ -17,7 +17,7 @@ import { Credit } from './OmnibusEditor'
 import { historyOf, overallRating } from './reading'
 import { ReadingNook } from './ReadingNook'
 import type { Carrying } from './Carry'
-import { isShelved, locationName, shelves } from './nook'
+import { isShelved, isShelfLocked, locationName, shelves } from './nook'
 import './style.css'
 
 function BookForm({ onAdded }: { onAdded: (library: GuestLibrary) => void }) {
@@ -185,7 +185,8 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
             {results.map(book => {
               const rating = overallRating(historyOf(book))
               const copy = placements.find(p => p.bookId === book.id)
-              const location = book.display?.archived ? 'Archived' : copy ? locationName(copy) : 'Unshelved'
+              const locked = !!(copy && isShelved(copy) && (copy.locked || isShelfLocked(library.protection, copy.shelf)))
+              const location = book.display?.archived ? 'Archived' : copy ? `${locationName(copy)}${locked ? ' · Locked' : ''}` : 'Unshelved'
               const omnibus = book.display?.omnibus
               const [primary, ...extras] = volumes(book)
               return (
@@ -213,7 +214,8 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
                   </div>
                   {!book.display?.archived && extras.map(({ book: volume, label }) => {
                     const position = placements.find(p => p.bookId === volume.id)
-                    const place = position ? locationName(position) : 'Unshelved'
+                    const extraLocked = !!(position && isShelved(position) && (position.locked || isShelfLocked(library.protection, position.shelf)))
+                    const place = position ? `${locationName(position)}${extraLocked ? ' · Locked' : ''}` : 'Unshelved'
                     return <div key={volume.id} className="extra-copy">
                       <div><strong><bdi>{label}</bdi></strong><p>{place}</p></div>
                       <div className="book-actions">

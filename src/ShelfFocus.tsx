@@ -1,13 +1,16 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ArrowLeft, BookOpen, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Library, RotateCcw, RotateCw, X, ZoomIn, ZoomOut,
+  ArrowLeft, BookOpen, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Library, Lock, RotateCcw, RotateCw, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import type { CompletedBook, GuestLibrary } from './catalog'
 import { BookJournal } from './BookJournal'
 import { inspectionVolumes, relatedVolumes, type Volume } from './inspection'
 import { editionLabel, historyOf, overallRating } from './reading'
-import { isShelved, locationName, shelfRow, shelves, shelfWidth, type Placement } from './nook'
+import {
+  gapLabel, isShelved, isShelfLocked, locationName, shelfGaps, shelfRow, shelves, shelfWidth,
+  type Placement, type ReservedGap,
+} from './nook'
 import './focus.css'
 
 type Props = {
@@ -57,6 +60,15 @@ function ShelfFocus({ library, selected, exit, onCarry }: Props & { exit: () => 
   const [zoom, setZoom] = useState(0)
   const [inspecting, inspect] = useState(false)
   const filled = shelfRow(library.placements, shelf)
+  const shelfLocked = isShelfLocked(library.protection, shelf)
+  const gaps = shelfGaps(library.protection, shelf)
+  const entries: (
+    | { kind: 'book'; offset: number; width: number; copy: Placement }
+    | { kind: 'gap'; offset: number; width: number; gap: ReservedGap }
+  )[] = [
+    ...filled.map(copy => ({ kind: 'book' as const, offset: copy.offset, width: copy.dimensions.thickness, copy })),
+    ...gaps.map(gap => ({ kind: 'gap' as const, offset: gap.offset, width: gap.width, gap })),
+  ].sort((a, b) => a.offset - b.offset)
   const [index, setIndex] = useState(() => selected ? filled.indexOf(selected) : 0)
   const active = filled[index]
   const indexById = useMemo(() => inspectionVolumes(library), [library])
@@ -89,7 +101,7 @@ function ShelfFocus({ library, selected, exit, onCarry }: Props & { exit: () => 
         : <h2>Shelf Focus</h2>}
       {!inspecting && <div className="shelf-nav">
         <button aria-label="Previous shelf" disabled={shelf === 1} onClick={() => browse(-1)}><ChevronUp /></button>
-        <strong aria-live="polite">Shelf {shelf} of {shelves.length}</strong>
+        <strong aria-live="polite">Shelf {shelf} of {shelves.length}{shelfLocked ? ' · Locked' : ''}</strong>
         <button aria-label="Next shelf" disabled={shelf === shelves.length} onClick={() => browse(1)}><ChevronDown /></button>
         <Zoom value={zoom} set={setZoom} step={50} />
       </div>}
@@ -98,18 +110,31 @@ function ShelfFocus({ library, selected, exit, onCarry }: Props & { exit: () => 
     <div hidden={inspecting}>
       <div className="shelf-window" key={shelf} role="group" aria-label={'Shelf ' + shelf}>
         <div className="walnut" data-zoom={zoom}>
-          {!filled.length && <span aria-hidden />}
-          {filled.map((copy, slot) => {
+          {!entries.length && <span aria-hidden />}
+          {entries.map((entry, slot) => {
+            const previous = entries[slot - 1]
+            const gapBefore = entry.offset - (previous ? previous.offset + previous.width : 0)
+            const trailing = slot === entries.length - 1 ? shelfWidth - entry.offset - entry.width : 0
+            const margins = {
+              marginLeft: `calc(var(--run) * ${gapBefore / shelfWidth})`,
+              marginRight: `calc(var(--run) * ${trailing / shelfWidth})`,
+            }
+            if (entry.kind === 'gap') {
+              const range = gapLabel(entry.gap)
+              const label = entry.gap.label
+                ? `Reserved gap, ${range} · ${entry.gap.label}`
+                : `Reserved gap, ${range}`
+              return <span className="reserved-slot" key={entry.gap.id} role="img" aria-label={label} title={label}
+                style={{ ...margins, width: `calc(var(--run) * ${entry.width / shelfWidth})` }}>
+                <bdi>{entry.gap.label ?? 'Reserved'}</bdi>
+              </span>
+            }
+            const copy = entry.copy
             const volume = indexById.get(copy.bookId)!.book
-            const previous = filled[slot - 1]
-            const gap = copy.offset - (previous ? previous.offset + previous.dimensions.thickness : 0)
-            const trailing = slot === filled.length - 1 ? shelfWidth - copy.offset - copy.dimensions.thickness : 0
+            const copyLocked = !!(copy.locked || shelfLocked)
             return <button className="binding" key={copy.copyId}
-              style={{
-                marginLeft: `calc(var(--run) * ${gap / shelfWidth})`,
-                marginRight: `calc(var(--run) * ${trailing / shelfWidth})`,
-              }}
-              aria-label={`Inspect ${volume.title} by ${volume.author} · ${locationName(copy)}`}
+              style={margins}
+              aria-label={`Inspect ${volume.title} by ${volume.author} · ${locationName(copy)}${copyLocked ? ' · Locked' : ''}`}
               aria-current={active === copy || undefined}
               ref={active === copy ? spine : null}
               onFocus={event => {
@@ -117,8 +142,10 @@ function ShelfFocus({ library, selected, exit, onCarry }: Props & { exit: () => 
                 if (event.currentTarget.matches(':focus-visible')) setIndex(filled.indexOf(copy))
               }}
               onClick={() => { setIndex(filled.indexOf(copy)); inspect(true) }}
-              data-binding={parseInt(copy.bookId[0], 16) % 3}>
+              data-binding={parseInt(copy.bookId[0], 16) % 3}
+              data-locked={copy.locked || undefined}>
               <bdi>{volume.title}</bdi>
+              {copy.locked && <Lock className="binding-lock" size={13} aria-hidden />}
             </button>
           })}
         </div>
@@ -127,7 +154,7 @@ function ShelfFocus({ library, selected, exit, onCarry }: Props & { exit: () => 
         {book && active ? <>
           <button aria-label="Previous book" disabled={index === 0} onClick={() => setIndex(index - 1)}><ChevronLeft /></button>
           <button className="pull" onClick={() => inspect(true)} aria-live="polite">
-            <span><bdi>{book.title}</bdi> · <bdi>{book.author}</bdi><small>{locationName(active)} · Inspect</small></span>
+            <span><bdi>{book.title}</bdi> · <bdi>{book.author}</bdi><small>{locationName(active)}{active.locked || shelfLocked ? ' · Locked' : ''} · Inspect</small></span>
           </button>
           <button aria-label="Next book" disabled={index === filled.length - 1} onClick={() => setIndex(index + 1)}><ChevronRight /></button>
         </> : <p role="status">This shelf is empty.</p>}
@@ -159,7 +186,9 @@ function Inspect({ library, index, initial, onCarry, exit }: Inspection & {
   const [open, setOpen] = useState(false)
   const groups = useMemo(() => relatedVolumes(library, index, volume), [library, index, volume])
   const { book, work, edition, copy } = volume
-  const location = work.display?.archived ? 'Archived' : copy ? locationName(copy)
+  const copyLocked = !!(copy && isShelved(copy) && (copy.locked || isShelfLocked(library.protection, copy.shelf)))
+  const location = work.display?.archived ? 'Archived'
+    : copy ? `${locationName(copy)}${copyLocked ? ' · Locked' : ''}`
     : volume.unbound ? 'No display copy' : 'Unshelved'
 
   return <>
