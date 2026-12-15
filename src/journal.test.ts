@@ -2,7 +2,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { encodeCatalog } from './backup'
 import {
-  addCompletedBook, exportCatalog, openLibrary, placeBook, planBook, previewCsv, previewImportUndo,
+  addCompletedBook, changeJournalEntry, exportCatalog, openLibrary, placeBook, planBook, previewCsv, previewImportUndo,
   restoreCatalog, saveNote, saveRead, separateImport, trackReading,
 } from './catalog'
 import { historyOf } from './reading'
@@ -33,7 +33,7 @@ test('notes retain their own precision, writing times and attachments across edi
   vi.stubGlobal('indexedDB', new IDBFactory())
   const restored = await restoreCatalog(file)
   expect(restored.books[0].journal).toEqual([
-    { ...original, text: 'Snow on the train home.\nWith Dad.', createdAt, modifiedAt, eventDate: '~1995' },
+    { ...original, text: 'Snow on the train home.\nWith Dad.', createdAt, modifiedAt, revisions: [{ ...note, modifiedAt: createdAt }], eventDate: '~1995' },
     ...draft.books[0].journal!.slice(1),
   ])
   expect(restored.books[0].journal).toMatchObject([{ eventDate: '~1995' },
@@ -165,6 +165,77 @@ test('reject references with missing editions or invalid locations on write and 
   for (const passage of [null, { kind: 'Other', value: '45' }, { kind: 'Page', value: 12 }]) {
     Object.assign(entry, { passage })
     await expect(restoreCatalog(await encodeCatalog(saved))).rejects.toThrow()
+  }
+  expect((await openLibrary()).books).toHaveLength(0)
+})
+
+test('restoring a review keeps its writing time, event precision and the displaced draft', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  const book = await addCompletedBook(work)
+  const review = { ...note, writing: 'Review', text: '**Keep** ||the ending||.' } as const
+  const first = (await saveNote(book.id, null, review)).books[0].journal![0]
+  expect((await saveNote(book.id, first, review)).books[0].journal).toEqual([first])
+  const rewrite = { ...review, text: 'Second draft', eventDate: '1997-08' }
+  const second = (await saveNote(book.id, first, rewrite)).books[0].journal![0]
+  await expect(changeJournalEntry(book.id, first, 'trash')).rejects.toThrow(/changed/)
+  await expect(changeJournalEntry(book.id, second, { restore: 2 })).rejects.toThrow(/unavailable/)
+  vi.setSystemTime(new Date('2030-01-01'))
+  const restored = (await changeJournalEntry(book.id, second, { restore: 0 })).books[0].journal![0]
+  expect(restored).toEqual({ ...first, modifiedAt: new Date().toISOString(),
+    revisions: [{ ...review, modifiedAt: first.modifiedAt }, { ...rewrite, modifiedAt: second.modifiedAt }] })
+  await expect(saveNote(book.id, first, rewrite)).rejects.toThrow(/changed/)
+  expect((await changeJournalEntry(book.id, restored, { restore: 1 })).books[0].journal![0]).toMatchObject(rewrite)
+})
+
+test('trash survives backup without extending its 30 days or reviving an expired reflection', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  const book = await planBook(work)
+  const saved = await saveNote(book.id, null, { ...note, writing: 'Reflection' })
+  const first = saved.unfinished![0].journal![0]
+  const next = await saveNote(book.id, first, { ...first, text: 'A new thought' })
+  const latest = next.unfinished![0].journal![0]
+  const trash = await changeJournalEntry(book.id, latest, 'trash')
+  const removed = trash.unfinished![0].journal![0]
+  await expect(saveNote(book.id, latest, first)).rejects.toThrow(/changed/)
+  await expect(saveNote(book.id, removed, first)).rejects.toThrow(/Recover/)
+  await expect(changeJournalEntry(book.id, removed, 'trash')).rejects.toThrow()
+  const file = await exportCatalog()
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  const expiry = Date.now() + 30 * 86400000
+  vi.setSystemTime(expiry - 1)
+  await expect(restoreCatalog(JSON.stringify({ ...JSON.parse(file), version: 7 }))).rejects.toThrow()
+  expect(await restoreCatalog(file)).toEqual(trash)
+  expect(await changeJournalEntry(book.id, removed, 'recover')).toEqual(next)
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  await restoreCatalog(file)
+  vi.setSystemTime(expiry)
+  await expect(changeJournalEntry(book.id, removed, 'recover')).rejects.toThrow()
+  expect((await openLibrary()).unfinished![0].journal).toEqual([])
+  expect(await exportCatalog()).not.toContain(note.text)
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  expect((await restoreCatalog(file)).unfinished![0].journal).toEqual([])
+})
+
+test('damaged versions and trash are refused and v9 clients cannot expose deleted entries', async () => {
+  const storage = indexedDB
+  const old = { open: (name: string) => storage.open(name, 9) }
+  vi.stubGlobal('indexedDB', old)
+  const book = await addCompletedBook(work)
+  const original = await saveNote(book.id, null, note)
+  const first = original.books[0].journal![0]
+  vi.stubGlobal('indexedDB', storage)
+  expect(await openLibrary()).toEqual(original)
+  const second = (await saveNote(book.id, first, { ...note, text: 'A revision' })).books[0].journal![0]
+  const trash = await changeJournalEntry(book.id, second, 'trash')
+  vi.stubGlobal('indexedDB', old)
+  await expect(exportCatalog()).rejects.toMatchObject({ name: 'VersionError' })
+  await expect(saveNote(book.id, second, note)).rejects.toMatchObject({ name: 'VersionError' })
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  for (const patch of [{ deletedAt: 'never' }, { revisions: {} }, { writing: 'Unknown' },
+    { revisions: [{ ...first, eventDate: '2000-02-30' }] }, { revisions: [{ ...first, text: '' }] }]) {
+    const bad = structuredClone(trash)
+    Object.assign(bad.books[0].journal![0], patch)
+    await expect(restoreCatalog(await encodeCatalog(bad))).rejects.toThrow()
   }
   expect((await openLibrary()).books).toHaveLength(0)
 })

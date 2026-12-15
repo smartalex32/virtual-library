@@ -3,13 +3,14 @@ import { ChevronLeft, ChevronRight, LockKeyhole } from 'lucide-react'
 import type { Volume } from './inspection'
 import { attachments, type JournalEntry } from './journal'
 import { dateLabel, editionLabel, historyOf, overallRating } from './reading'
-import { Quotation } from './Quotation'
+import { JournalText } from './JournalText'
 import './book-journal.css'
 
 function journalPages({ work, edition }: Volume) {
   const targets = attachments(work)
   const entries = new Map<string, JournalEntry[]>()
   for (const note of work.journal ?? []) {
+    if (note.deletedAt) continue
     const group = entries.get(note.target) ?? []
     group.push(note)
     entries.set(note.target, group)
@@ -48,8 +49,7 @@ export function BookJournal({ volume, location }: { volume: Volume; location: st
       <article key={page} tabIndex={0} aria-label={section} aria-live="polite">
         {pages.length === 1 && <h3>{section}</h3>}
         {entry ? <>
-          {entry.passage ? <Quotation text={entry.text} passage={entry.passage} edition={section} />
-            : <p className="passage" dir="auto">{entry.text}</p>}
+          <JournalText note={entry} label={section} openBook />
           <p>Event · {dateLabel(entry.eventDate)}</p>
           <p>Written · <time dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleDateString()}</time></p>
           {entry.modifiedAt !== entry.createdAt && <p>Edited · <time dateTime={entry.modifiedAt}>

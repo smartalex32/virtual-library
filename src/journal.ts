@@ -4,8 +4,28 @@ import { checkDate, dateLabel, editionLabel, historyOf, ReadingError } from './r
 export type Attachment = 'work' | `edition:${string}` | `read:${string}`
 export const referenceKinds = ['Page', 'Chapter', 'Ebook location', 'Percentage', 'Timestamp', 'Custom', 'Unknown'] as const
 export type Passage = { kind: typeof referenceKinds[number]; value: string }
-export type Note = { target: Attachment; text: string; eventDate: string | null; passage?: Passage }
-export type JournalEntry = Note & { id: string; createdAt: string; modifiedAt: string }
+export type Writing = 'Review' | 'Reflection'
+export type Note = { writing?: Writing; target: Attachment; text: string; eventDate: string | null; passage?: Passage }
+export type Revision = Note & { modifiedAt: string }
+export type JournalEntry = Revision & {
+  id: string
+  createdAt: string
+  revisions?: Revision[]
+  deletedAt?: string
+}
+
+export function expiresAt(deletedAt: string) {
+  return Date.parse(deletedAt) + 30 * 24 * 60 * 60 * 1000
+}
+
+export function expireTrash(book: CatalogBook) {
+  if (!book.journal?.some(entry => entry.deletedAt)) return false
+  const now = Date.now()
+  const kept = book.journal.filter(entry => !entry.deletedAt || expiresAt(entry.deletedAt) > now)
+  if (kept.length === book.journal.length) return false
+  book.journal = kept
+  return true
+}
 
 export function passageLabel({ kind, value }: Passage) {
   switch (kind) {
@@ -64,30 +84,73 @@ export function validateJournal(book: CatalogBook) {
     if (!entry || typeof entry.id !== 'string' || !entry.id.trim() || ids.has(entry.id) ||
         !timestamp(entry.createdAt) || !timestamp(entry.modifiedAt)) throw new ReadingError('Invalid journal entry.')
     ids.add(entry.id)
-    if (!targets.has(entry.target)) throw new ReadingError('A journal entry needs this edition or read.')
-    if (entry.passage !== undefined) validatePassage(entry.passage, entry.target)
-    if (typeof entry.text !== 'string' || !entry.text.trim()) {
-      throw new ReadingError(entry.passage ? 'Enter a quotation before saving.' : 'Write a note before saving.')
+    if (entry.deletedAt !== undefined && (!timestamp(entry.deletedAt) || !new Date(expiresAt(entry.deletedAt)).toJSON()) ||
+        entry.revisions !== undefined && !Array.isArray(entry.revisions)) {
+      throw new ReadingError('Invalid journal history.')
     }
-    checkDate(entry.eventDate, 'Enter a valid date.')
+    for (const version of [entry, ...(entry.revisions ?? [])]) {
+      if (!version || !timestamp(version.modifiedAt) || version.writing !== entry.writing ||
+          version.writing !== undefined && !['Review', 'Reflection'].includes(version.writing) ||
+          !!version.passage !== !!entry.passage || version.writing && version.passage) {
+        throw new ReadingError('Invalid journal revision.')
+      }
+      if (!targets.has(version.target)) throw new ReadingError('A journal entry needs this edition or read.')
+      if (version.passage !== undefined) validatePassage(version.passage, version.target)
+      if (typeof version.text !== 'string' || !version.text.trim()) {
+        throw new ReadingError(version.passage ? 'Enter a quotation before saving.' : 'Write a note before saving.')
+      }
+      checkDate(version.eventDate, 'Enter a valid date.')
+    }
   }
+}
+
+function fields({ text, eventDate, target, passage, writing }: Note): Note {
+  return { text, eventDate, target, ...(passage !== undefined && { passage }), ...(writing !== undefined && { writing }) }
+}
+
+// Compare the complete snapshot under the catalog write lock. Two tabs can
+// edit in the same millisecond, including a restore to identical text.
+function current(book: CatalogBook, previous: JournalEntry) {
+  const saved = book.journal?.find(entry => entry.id === previous.id)
+  if (!saved || JSON.stringify(saved) !== JSON.stringify(previous)) {
+    throw new ReadingError('This entry changed in another tab. Copy your text before reloading.')
+  }
+  return saved
 }
 
 export function writeNote(book: CatalogBook, previous: JournalEntry | null, note: Note) {
   const journal = book.journal ??= []
   const now = new Date().toISOString()
-  const { text, eventDate, target, passage } = note
-  const fields = { text, eventDate, target, ...(passage !== undefined && { passage }) }
+  const next = fields(note)
   if (!previous) {
-    journal.push({ id: crypto.randomUUID(), createdAt: now, modifiedAt: now, ...fields })
+    journal.push({ id: crypto.randomUUID(), createdAt: now, modifiedAt: now, ...next })
     return
   }
-  const saved = journal.find(entry => entry.id === previous.id)
-  if (!saved || saved.modifiedAt !== previous.modifiedAt || saved.text !== previous.text ||
-      saved.eventDate !== previous.eventDate || saved.target !== previous.target ||
-      saved.passage?.kind !== previous.passage?.kind || saved.passage?.value !== previous.passage?.value) {
-    throw new ReadingError('This note changed in another tab. Copy your text before reloading.')
+  const saved = current(book, previous)
+  if (saved.deletedAt) throw new ReadingError('Recover this entry before editing it.')
+  if (saved.writing !== note.writing || !!saved.passage !== !!note.passage) {
+    throw new ReadingError('Keep the original entry type and passage reference.')
   }
-  if (saved.passage && passage === undefined) throw new ReadingError('Keep the quotation’s passage reference.')
-  Object.assign(saved, fields, { modifiedAt: now })
+  const before = fields(saved)
+  if (JSON.stringify(before) === JSON.stringify(next)) return
+  const revisions = saved.revisions ??= []
+  revisions.push({ ...before, modifiedAt: saved.modifiedAt })
+  Object.assign(saved, next, { modifiedAt: now })
+}
+
+export type JournalAction = 'trash' | 'recover' | { restore: number }
+
+export function changeEntry(book: CatalogBook, previous: JournalEntry, action: JournalAction) {
+  const saved = current(book, previous)
+  if (action === 'recover') {
+    if (!saved.deletedAt || Date.now() >= expiresAt(saved.deletedAt)) throw new ReadingError('Recovery unavailable.')
+    delete saved.deletedAt
+  } else if (action === 'trash') {
+    if (saved.deletedAt) throw new ReadingError('This entry is already in Trash.')
+    saved.deletedAt = new Date().toISOString()
+  } else {
+    const version = saved.revisions?.[action.restore]
+    if (!Number.isInteger(action.restore) || !version) throw new ReadingError('Revision unavailable.')
+    writeNote(book, previous, version)
+  }
 }

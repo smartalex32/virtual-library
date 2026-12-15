@@ -1,13 +1,14 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { LockKeyhole, PenLine, Quote, X } from 'lucide-react'
-import { saveNote, type CatalogBook, type GuestLibrary } from './catalog'
-import { attachments, referenceKinds, type Attachment, type JournalEntry, type Passage } from './journal'
+import { BookOpenText, Feather, LockKeyhole, PenLine, Quote, Trash2, X } from 'lucide-react'
+import { changeJournalEntry, saveNote, type CatalogBook, type GuestLibrary } from './catalog'
+import { attachments, expiresAt, referenceKinds, type JournalAction, type Revision, type Writing, type Attachment, type JournalEntry, type Passage } from './journal'
 import { dateLabel, editionLabel, historyOf, ReadingError } from './reading'
-import { Quotation } from './Quotation'
+import { JournalText } from './JournalText'
+import { WritingEditor } from './WritingEditor'
 import './history.css'
 import './journal.css'
 
-type Editor = { book: CatalogBook; entry: JournalEntry | null; quote: boolean }
+type Editor = { book: CatalogBook; entry: JournalEntry | null; quote?: boolean; writing?: Writing }
 
 const examples = {
   Page: '42 or 42–45', Chapter: 'The Crossing', 'Ebook location': '1240–1256',
@@ -44,6 +45,24 @@ function Written({ at }: { at: string }) {
   })}</time>
 }
 
+function EntryHistory({ versions, targets, saving, restore }: {
+  versions: Revision[]
+  targets: Map<Attachment, string>
+  saving: boolean
+  restore: (index: number) => void
+}) {
+  const [expanded, expand] = useState(false)
+  return <details className="revisions" onToggle={event => expand(event.currentTarget.open)}>
+    <summary>History ({versions.length})</summary>
+    {expanded && versions.map((version, index) => <section key={index}>
+      <p>Version {index + 1} · <Written at={version.modifiedAt} /></p>
+      <JournalText note={version} label={targets.get(version.target)!} />
+      <p>Event · {dateLabel(version.eventDate)}</p>
+      <button className="secondary" disabled={saving} onClick={() => restore(index)}>Restore version {index + 1}</button>
+    </section>).reverse()}
+  </details>
+}
+
 export function JournalDialog({ library, workId, onSaved, exit }: {
   library: GuestLibrary
   workId?: string
@@ -54,6 +73,7 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
   const heading = useRef<HTMLHeadingElement>(null)
   const alert = useRef<HTMLDivElement>(null)
   const [editor, edit] = useState<Editor>()
+  const [trash, showTrash] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -61,12 +81,15 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
   const work = books.find(book => book.id === workId)
   const context = editor?.book ?? work
   const canQuote = work?.completed && historyOf(work).editions.length > 0
-  const noun = editor?.quote ? 'quote' : 'note'
-  const entries = (work ? [work] : books).flatMap(book => {
+  const noun = editor?.writing?.toLowerCase() ?? (editor?.quote ? 'quote' : 'note')
+  const all = (work ? [work] : books).flatMap(book => {
     if (!book.journal?.length) return []
     const targets = attachments(book)
-    return book.journal.map(entry => ({ book, entry, label: targets.get(entry.target)! }))
+    return book.journal.map(entry => ({ book, entry, targets }))
   }).sort((a, b) => b.entry.modifiedAt.localeCompare(a.entry.modifiedAt))
+
+  const removed = all.filter(({ entry }) => entry.deletedAt && expiresAt(entry.deletedAt) > Date.now())
+  const entries = trash ? removed : all.filter(({ entry }) => !entry.deletedAt)
 
   useLayoutEffect(() => {
     const modal = dialog.current!
@@ -77,12 +100,30 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
   useLayoutEffect(() => {
     heading.current?.focus({ preventScroll: true })
     dialog.current!.scrollTop = 0
-  }, [editor])
+  }, [editor, trash])
 
   function changeEditor(next?: Editor) {
     setNotice('')
     setError('')
     edit(next)
+  }
+
+  async function change(book: CatalogBook, entry: JournalEntry, action: JournalAction) {
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      onSaved(await changeJournalEntry(book.id, entry, action))
+      if (action === 'recover') showTrash(false)
+      setNotice(action === 'trash' ? 'Moved to Trash for 30 days.' :
+        action === 'recover' ? 'Entry recovered.' : 'Revision restored. Your previous version is in History.')
+    } catch (cause) {
+      setError(cause instanceof ReadingError ? cause.message : 'Change not saved. Please try again.')
+    } finally {
+      setSaving(false)
+      heading.current?.focus()
+      dialog.current!.scrollTop = 0
+    }
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -115,16 +156,18 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
     onCancel={event => {
       event.preventDefault()
       if (saving) return
-      if (editor) changeEditor()
+      if (editor?.writing) dialog.current!.querySelector('form')!.requestSubmit()
+      else if (editor) changeEditor()
       else exit()
     }}>
-    {!editor && <button className="dismiss" aria-label="Close journal" onClick={exit}><X size={20} aria-hidden /></button>}
+    {!editor && <button className="dismiss" aria-label="Close journal" disabled={saving} onClick={exit}><X size={20} aria-hidden /></button>}
     <h2 id="journal-heading" ref={heading} tabIndex={-1}>
-      {editor ? (editor.entry ? 'Edit ' : 'New ') + noun : work ? 'Book journal' : 'Reading journal'}
+      {editor ? (editor.entry ? 'Edit ' : 'New ') + noun : trash ? 'Journal trash' : work ? 'Book journal' : 'Reading journal'}
     </h2>
     {context && <p className="journal-book"><bdi>{context.title}</bdi> · <bdi>{context.author}</bdi></p>}
-    <p className="privacy"><LockKeyhole size={15} aria-hidden />Private · Saved in this browser</p>
-    {editor ? <form onSubmit={save}>
+    <p className="privacy"><LockKeyhole size={15} aria-hidden />Private · This browser only</p>
+    {editor?.writing ? <WritingEditor book={editor.book} entry={editor.entry} writing={editor.writing}
+      onSaved={onSaved} done={() => changeEditor()} /> : editor ? <form onSubmit={save}>
       <fieldset disabled={saving}>
         {editor.quote ? <PassageFields book={editor.book} entry={editor.entry} /> : <label>Attach to
           <select name="target" defaultValue={editor.entry?.target ?? 'work'}>
@@ -146,27 +189,50 @@ export function JournalDialog({ library, workId, onSaved, exit }: {
       </fieldset>
     </form> : <>
       <div role="status">{notice}</div>
-      {work && <div className="journal-actions">
-        <button onClick={() => changeEditor({ book: work, entry: null, quote: false })}>
+      <div role="alert">{error}</div>
+      {work && !trash && <fieldset disabled={saving} className="journal-actions">
+        <button onClick={() => changeEditor({ book: work, entry: null, writing: 'Review' })}>
+          <BookOpenText size={18} aria-hidden />Write a review
+        </button>
+        <button className="secondary" onClick={() => changeEditor({ book: work, entry: null, writing: 'Reflection' })}>
+          <Feather size={18} aria-hidden />Reflect
+        </button>
+        <button className="secondary" onClick={() => changeEditor({ book: work, entry: null })}>
           <PenLine size={18} aria-hidden />Write a note
         </button>
         {canQuote ? <button className="secondary" onClick={() => changeEditor({ book: work, entry: null, quote: true })}>
           <Quote size={18} aria-hidden />Add a quote
         </button> : work.completed && <p>To add a quote, save an edition in Reading history first.</p>}
-      </div>}
-      {!entries.length && <p>{work ? 'No notes for this book yet.' : 'Choose Journal beside a book to write your first note.'}</p>}
-      {entries.map(({ book, entry, label }) => <article key={book.id + ':' + entry.id}>
+      </fieldset>}
+      {(trash || removed.length > 0) && <button className="secondary trash-toggle" disabled={saving}
+        onClick={() => { changeEditor(); showTrash(!trash) }}>
+        {trash ? 'Back to journal' : 'Trash (' + removed.length + ')'}
+      </button>}
+      {trash && <p>Entries stay here for 30 days after deletion.</p>}
+      {!trash && !entries.length && <p>{work ? 'No notes for this book yet.' : 'Choose Journal beside a book to write your first note.'}</p>}
+      {entries.map(({ book, entry, targets }) => <article key={book.id + ':' + entry.id}>
         {!work && <h3><bdi>{book.title}</bdi> · <bdi>{book.author}</bdi></h3>}
-        {entry.passage ? <Quotation text={entry.text} passage={entry.passage} edition={label} /> : <>
-          <p className="attachment"><bdi>{label}</bdi></p>
-          <p className="note-text" dir="auto">{entry.text}</p>
-        </>}
+        <JournalText note={entry} label={targets.get(entry.target)!} />
         <p>Event · {dateLabel(entry.eventDate)}</p>
         <p>Written · <Written at={entry.createdAt} /></p>
         {entry.modifiedAt !== entry.createdAt && <p>Edited · <Written at={entry.modifiedAt} /></p>}
-        <button className="secondary" onClick={() => changeEditor({ book, entry, quote: !!entry.passage })}>
-          {entry.passage ? 'Edit quote' : 'Edit note'}
-        </button>
+        {entry.deletedAt ? <>
+          <p>Recover before <Written at={new Date(expiresAt(entry.deletedAt)).toISOString()} /></p>
+          <button className="secondary" disabled={saving} onClick={() => change(book, entry, 'recover')}>Recover entry</button>
+        </> : <>
+          <div className="entry-actions">
+            <button className="secondary" disabled={saving}
+              onClick={() => changeEditor({ book, entry, quote: !!entry.passage, writing: entry.writing })}>
+              Edit {entry.writing?.toLowerCase() ?? (entry.passage ? 'quote' : 'note')}
+            </button>
+            <button className="secondary" disabled={saving} onClick={() => change(book, entry, 'trash')}>
+              <Trash2 size={16} aria-hidden />Trash
+            </button>
+          </div>
+          {!!entry.revisions?.length && <EntryHistory key={entry.revisions.length}
+            versions={entry.revisions} targets={targets} saving={saving}
+            restore={index => change(book, entry, { restore: index })} />}
+        </>}
       </article>)}
     </>}
   </dialog>
