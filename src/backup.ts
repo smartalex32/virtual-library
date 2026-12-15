@@ -1,7 +1,7 @@
 import { packPhoto, unpackPhoto } from './photo'
 import { expireTrash, validateJournal, type JournalEntry } from './journal'
 import { historyOf, validateAttempts, validateHistory, validateImportRecord, listState } from './reading'
-import type { GuestLibrary } from './catalog'
+import type { CatalogBook, GuestLibrary } from './catalog'
 import { validateArrangement } from './nook'
 import { validateDisplay, volumes } from './display'
 
@@ -17,6 +17,11 @@ function needsHistory(entry: JournalEntry) {
   return entry.writing !== undefined || entry.revisions !== undefined || entry.deletedAt !== undefined
 }
 
+function hasPreferences(book: CatalogBook) {
+  return book.favorite !== undefined || book.excludeAnniversaries !== undefined ||
+    book.journal?.some(entry => entry.tags !== undefined || entry.excludeAnniversaries !== undefined)
+}
+
 export async function encodeCatalog(library: GuestLibrary) {
   // Older readers ignore unknown top-level fields, so require a newer
   // reader for reading lists, display choices, private notes, series and quotations.
@@ -27,7 +32,8 @@ export async function encodeCatalog(library: GuestLibrary) {
       if (entry.photo) photos.set(entry, await packPhoto(entry.photo))
     }
   }
-  const version = photos.size ? 9 : books.some(book => book.journal?.some(needsHistory)) ? 8
+  const version = library.anniversaries !== undefined || books.some(hasPreferences) ? 10
+    : photos.size ? 9 : books.some(book => book.journal?.some(needsHistory)) ? 8
     : library.books.some(book => book.journal?.some(entry => entry.passage !== undefined)) ? 7
     : library.books.some(book => book.series !== undefined) ? 6
     : books.some(book => book.journal !== undefined) ? 5
@@ -43,9 +49,10 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ([3, 4, 5, 6, 7, 8, 9].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ([3, 4, 5, 6, 7, 8, 9, 10].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
+      (library.anniversaries !== undefined && (data.version < 10 || typeof library.anniversaries !== 'boolean')) ||
       data.sha256 !== await checksum(library)) {
     throw new Error('Damaged or unsupported catalog.')
   }
@@ -96,6 +103,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
         entry.photo = await unpackPhoto(entry.photo)
       }
     }
+    if (data.version < 10 && hasPreferences(book)) throw new Error('Unsupported journal preferences.')
     validateJournal(book)
     if (data.version < 7 && book.journal?.some(entry => entry.passage !== undefined)) {
       throw new Error('Unsupported quotation.')

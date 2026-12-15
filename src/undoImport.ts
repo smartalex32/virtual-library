@@ -235,6 +235,9 @@ export function planUndo(catalog: CatalogBook[], placed: Set<string>, batchId: s
     try {
       const updated = reverseBook(structuredClone(book), batchId, placed.has(id), details)
       if (!updated && book.journal?.length) throw new ReadingError('A journal entry needs this book.')
+      if (!updated && (book.favorite || book.excludeAnniversaries)) {
+        throw new ReadingError('Your favorite or anniversary settings need this book.')
+      }
       if (updated) validateJournal(updated)
       changes.set(id, updated)
       items.push({ title, author, details })

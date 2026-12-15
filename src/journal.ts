@@ -11,6 +11,8 @@ export type Revision = Note & { modifiedAt: string }
 export type JournalEntry = Revision & {
   id: string
   createdAt: string
+  tags?: string[]
+  excludeAnniversaries?: boolean
   photo?: MemoryPhoto
   revisions?: Revision[]
   deletedAt?: string
@@ -78,6 +80,9 @@ function timestamp(value: string) {
 }
 
 export function validateJournal(book: CatalogBook) {
+  if ([book.favorite, book.excludeAnniversaries].some(flag => flag !== undefined && typeof flag !== 'boolean')) {
+    throw new ReadingError('Invalid book preferences.')
+  }
   if (book.journal === undefined) return
   if (!Array.isArray(book.journal)) throw new ReadingError('Invalid journal.')
   const targets = attachments(book)
@@ -86,6 +91,12 @@ export function validateJournal(book: CatalogBook) {
     if (!entry || typeof entry.id !== 'string' || !entry.id.trim() || ids.has(entry.id) ||
         !timestamp(entry.createdAt) || !timestamp(entry.modifiedAt)) throw new ReadingError('Invalid journal entry.')
     ids.add(entry.id)
+    if (entry.excludeAnniversaries !== undefined && typeof entry.excludeAnniversaries !== 'boolean' ||
+        entry.tags !== undefined && (!Array.isArray(entry.tags) ||
+          entry.tags.some(tag => typeof tag !== 'string' || !tag.trim() || tag.includes(',') || tag !== tag.trim()) ||
+          new Set(entry.tags.map(tagKey)).size !== entry.tags.length)) {
+      throw new ReadingError('Invalid journal preferences.')
+    }
     if (entry.photo !== undefined && (!entry.photo || !(entry.photo.original instanceof Blob) ||
         typeof entry.photo.caption !== 'string' || !entry.photo.caption.trim() ||
         typeof entry.photo.inserted !== 'boolean')) throw new ReadingError('Enter a caption for your photo.')
@@ -143,7 +154,21 @@ export function writeNote(book: CatalogBook, previous: JournalEntry | null, note
   Object.assign(saved, next, { modifiedAt: now })
 }
 
+export function tagKey(value: string) {
+  return value.normalize('NFKC').trim().replace(/\s+/g, ' ').toUpperCase()
+}
+
+export function personalTags(tags: string[]) {
+  const unique = new Map<string, string>()
+  for (const tag of tags) {
+    const key = tagKey(tag)
+    if (key && !unique.has(key)) unique.set(key, tag.trim())
+  }
+  return [...unique.values()]
+}
+
 export type JournalAction = 'trash' | 'recover' | { restore: number }
+  | { tags: string[] } | { excludeAnniversaries: boolean }
   | { attach: Blob; caption: string } | { insert: boolean }
 
 export function changeEntry(book: CatalogBook, previous: JournalEntry, action: JournalAction) {
@@ -154,8 +179,13 @@ export function changeEntry(book: CatalogBook, previous: JournalEntry, action: J
   } else if (action === 'trash') {
     if (saved.deletedAt) throw new ReadingError('This entry is already in Trash.')
     saved.deletedAt = new Date().toISOString()
+  } else if (saved.deletedAt) {
+    throw new ReadingError('Recover this entry before editing it.')
+  } else if ('tags' in action) {
+    saved.tags = personalTags(action.tags)
+  } else if ('excludeAnniversaries' in action) {
+    saved.excludeAnniversaries = action.excludeAnniversaries
   } else if ('attach' in action || 'insert' in action) {
-    if (saved.deletedAt) throw new ReadingError('Recover this entry before editing it.')
     if ('attach' in action) {
       if (saved.photo) throw new ReadingError('This entry already has a photo.')
       saved.photo = { original: action.attach, caption: action.caption.trim(), inserted: true }

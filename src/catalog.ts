@@ -23,6 +23,8 @@ type Work = {
   attempts?: Attempt[]
   listSource?: ImportRecord
   journal?: JournalEntry[]
+  favorite?: boolean
+  excludeAnniversaries?: boolean
   completionDate: null
   edition: null
   isbn: null
@@ -34,16 +36,18 @@ export type UnfinishedBook = Work & { completed: false; attempts: Attempt[]; rea
 export type CatalogBook = CompletedBook | UnfinishedBook
 
 // Keep the original stores and insertion keys. Older clients cannot safely
-// protect notes or series membership on undo, distinguish live entries from trash or export original photos.
+// protect notes or series membership on undo, distinguish live entries from trash or respect anniversary exclusions.
 const storeName = 'completed-books'
 const placementStore = 'nook-placements'
 const stageStore = 'csv-stage'
 const historyStore = 'import-history'
+const preferences = 'journal-preferences'
 
 function openCatalog(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('virtual-library-guest', 11)
+    const request = indexedDB.open('virtual-library-guest', 12)
     request.onupgradeneeded = event => {
+      if (!request.result.objectStoreNames.contains(preferences)) request.result.createObjectStore(preferences)
       if (event.oldVersion < 1) {
         // The generated key records insertion order independently of reading dates.
         request.result.createObjectStore(storeName, { autoIncrement: true })
@@ -76,7 +80,7 @@ async function transact<T>(
 ): Promise<T> {
   const database = await openCatalog()
   try {
-    const tx = database.transaction([storeName, placementStore, stageStore, historyStore], mode)
+    const tx = database.transaction([storeName, placementStore, stageStore, historyStore, preferences], mode)
     const committed = new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve()
       tx.onabort = () => reject(tx.error ?? new Error('Library transaction aborted.'))
@@ -100,10 +104,11 @@ export function listCompletedBooks(): Promise<CompletedBook[]> {
   return openLibrary().then(library => library.books)
 }
 
-export type GuestLibrary = { books: CompletedBook[]; unfinished?: UnfinishedBook[]; placements: DisplayPlacement[] }
+export type GuestLibrary = { anniversaries?: boolean; books: CompletedBook[]; unfinished?: UnfinishedBook[]; placements: DisplayPlacement[] }
 
-function partition(catalog: CatalogBook[], placements: DisplayPlacement[]): GuestLibrary {
+async function partition(books: IDBObjectStore, catalog: CatalogBook[], placements: DisplayPlacement[]): Promise<GuestLibrary> {
   const library: GuestLibrary = { books: [], placements }
+  if (await result(books.transaction.objectStore(preferences).get('anniversaries')) === true) library.anniversaries = true
   for (const book of catalog.reverse()) {
     if (book.completed) library.books.push(book)
     else (library.unfinished ??= []).push(book)
@@ -127,7 +132,7 @@ async function snapshot(books: IDBObjectStore, placements: IDBObjectStore): Prom
   const [catalog, arrangement] = await Promise.all([
     readBooks(books), result(placements.getAll()),
   ])
-  return partition(catalog, arrangement)
+  return partition(books, catalog, arrangement)
 }
 
 export function openLibrary() {
@@ -388,7 +393,7 @@ async function commitCsv(books: IDBObjectStore, placements: IDBObjectStore, hist
     readBooks(books), result(books.getAllKeys()), result(placements.getAll()),
   ])
   const key = new Map(catalog.map((book, i) => [book.id, keys[i]]))
-  const library = partition(catalog, arrangement)
+  const library = await partition(books, catalog, arrangement)
   const current = reviewCsv(csv, mapping, library).rows.filter(row => selected.has(row.selectionId))
   if (current.every(row => row.imported)) return { library, added: 0 }
   if (!sameSelection(current, reviewed)) {
@@ -484,6 +489,7 @@ export function separateImport(previous: CompletedBook, action: Separation) {
       const moved = book.journal?.filter(entry => entry.target === `read:${action.readId}`)
       if (action.link === undefined && moved?.length) {
         other.journal = moved
+        if (book.excludeAnniversaries) other.excludeAnniversaries = true
         book.journal = book.journal!.filter(entry => !moved.includes(entry))
       }
       validateHistory(split.history)
@@ -515,7 +521,21 @@ function editBook(bookId: string, edit: (
     catalog[index] = book
     for (const id of remove) await result(placements.delete(id))
     await result(books.put(book, keys[index]))
-    return partition(catalog, arrangement.filter(p => !remove.has(p.bookId)))
+    return partition(books, catalog, arrangement.filter(p => !remove.has(p.bookId)))
+  })
+}
+
+export function setAnniversaries(enabled: boolean) {
+  return transact('readwrite', async (books, placements) => {
+    await result(books.transaction.objectStore(preferences).put(enabled, 'anniversaries'))
+    return snapshot(books, placements)
+  })
+}
+
+export function setBookPreference(bookId: string, key: 'favorite' | 'excludeAnniversaries', enabled: boolean) {
+  return editBook(bookId, book => {
+    book[key] = enabled
+    return book
   })
 }
 
@@ -708,6 +728,7 @@ export async function restoreCatalog(file: string) {
     if (await result(books.count()) || await result(placements.count())) {
       throw new CatalogOccupied('Restore in an empty guest library to protect your current books.')
     }
+    await result(books.transaction.objectStore(preferences).put(library.anniversaries === true, 'anniversaries'))
     for (const book of library.books.reverse()) await result(books.add(book))
     for (const book of library.unfinished?.reverse() ?? []) await result(books.add(book))
     for (const copy of library.placements) await result(placements.add(copy))
