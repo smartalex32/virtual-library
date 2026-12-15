@@ -405,3 +405,44 @@ test('previewGroupMove flags undersized destinations with intact alternatives an
     { id: 'g-2', copyIds: ['ca', 'cb'] },
   ] as ShelfGroup[])).toThrow(/member/)
 })
+
+test('previewGroupMove flags partial splits of a saved group and overflows to reading-order shelves first', () => {
+  const placed = [
+    planPlacement([], 'a', shelves[0][0], 'ca'),
+    planPlacement([], 'b', shelves[0][1], 'cb'),
+    planPlacement([], 'c', shelves[0][2], 'cc'),
+  ]
+  const group = planShelfGroup(placed, ['a', 'b', 'c'], 'Earthsea', 'g-earthsea')
+
+  // Moving 2 of 3 books of a saved group to Shelf 3 flags splitsGroups.
+  const partialCross = previewGroupMove(placed, ['a', 'b'], { shelf: 3, mode: 'position', offset: 0 }, emptyProtection, [group])
+  expect(partialCross.kind === 'ok' && partialCross.splitsGroups).toEqual([group])
+
+  // Aligning 2 of 3 books on the same shelf keeps all 3 on Shelf 1 (no split).
+  const partialSameShelf = previewGroupMove(placed, ['a', 'b'], { shelf: 1, mode: 'align', alignment: 'right' }, emptyProtection, [group])
+  expect(partialSameShelf.kind === 'ok' && partialSameShelf.splitsGroups).toBeUndefined()
+
+  // Reuniting a previously split subset back onto the remaining member's shelf does not nag.
+  const alreadySplit = [
+    { ...placed[0], shelf: 3, offset: 0 },
+    { ...placed[1], shelf: 3, offset: 30 },
+    placed[2],
+  ]
+  const reunite = previewGroupMove(alreadySplit, ['a', 'b'], { shelf: 1, mode: 'position', offset: 60 }, emptyProtection, [group])
+  expect(reunite.kind === 'ok' && reunite.splitsGroups).toBeUndefined()
+
+  // Starting a split on Shelf 2 when both Shelf 1 and Shelf 3 are available prefers Shelf 3 (reading order).
+  const onShelf2 = [
+    planPlacement([], 'x', shelves[0][0], 'cx'),
+    planPlacement([], 'y', shelves[0][1], 'cy'),
+    planPlacement([], 'z', shelves[2][0], 'cz'),
+    ...shelves[1].slice(0, 8).map((pos, i) => planPlacement([], `f-${i}`, pos, `cf-${i}`)),
+  ]
+  const readingOrderSplit = previewGroupMove(onShelf2, ['x', 'y', 'z'], { shelf: 2, mode: 'position', offset: 0 })
+  expect(readingOrderSplit.kind).toBe('split-required')
+  if (readingOrderSplit.kind !== 'split-required') throw new Error('expected split-required')
+  expect(readingOrderSplit.split?.segments).toEqual([
+    { surface: 2, bookIds: ['x', 'y'], offset: 240, width: 60 },
+    { surface: 3, bookIds: ['z'], offset: 0, width: 30 },
+  ])
+})

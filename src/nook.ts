@@ -95,6 +95,7 @@ export type GroupMovePreview =
     row: Placement[]
     after: DisplayPlacement[]
     unchanged: boolean
+    splitsGroups?: ShelfGroup[]
   }
   | {
     kind: 'split-required'
@@ -105,6 +106,7 @@ export type GroupMovePreview =
     reason: string
     intact: GroupIntactAlternative[]
     split?: GroupSplitPlan
+    splitsGroups?: ShelfGroup[]
   }
 
 export const emptyProtection: ShelfProtection = { lockedShelves: [], reservedGaps: [] }
@@ -509,6 +511,38 @@ export function sameGroups(a: ShelfGroup[] | undefined, b: ShelfGroup[] | undefi
 
 export function groupOf(groups: ShelfGroup[] | undefined, copyId: string): ShelfGroup | undefined {
   return groups?.find(g => g.copyIds.includes(copyId))
+}
+
+export function splitSavedGroups(
+  placements: DisplayPlacement[],
+  nextPlacements: DisplayPlacement[],
+  movedBookIds: Iterable<string>,
+  groups: ShelfGroup[] | undefined,
+): ShelfGroup[] {
+  if (!groups?.length) return []
+  const beforeByCopy = new Map(placements.map(p => [p.copyId, p]))
+  const afterByCopy = new Map(nextPlacements.map(p => [p.copyId, p]))
+  const movedSet = new Set(movedBookIds)
+  const movedCopyIds = new Set(placements.filter(p => movedSet.has(p.bookId)).map(p => p.copyId))
+  const surface = (p: DisplayPlacement) => isShelved(p) ? p.shelf : 'desk'
+
+  return groups.filter(group => {
+    const moved = group.copyIds.filter(id => movedCopyIds.has(id))
+    const stayed = group.copyIds.filter(id => !movedCopyIds.has(id))
+    if (!moved.length || !stayed.length) return false
+    const afterSurfaces = new Set(
+      group.copyIds
+        .map(id => afterByCopy.get(id) ?? beforeByCopy.get(id))
+        .filter((p): p is DisplayPlacement => !!p)
+        .map(surface),
+    )
+    const movedChangedSurface = moved.some(id => {
+      const before = beforeByCopy.get(id)
+      const after = afterByCopy.get(id)
+      return !!before && !!after && surface(before) !== surface(after)
+    })
+    return afterSurfaces.size > 1 && movedChangedSurface
+  })
 }
 
 export function planShelfGroup(
@@ -1218,6 +1252,7 @@ function buildGroupSplitPlan(
     .filter(s => s !== preferredShelf && !isShelfLocked(protection, s))
     .sort((a, b) =>
       Number(sourceSet.has(a)) - Number(sourceSet.has(b)) ||
+      Number(a < preferredShelf) - Number(b < preferredShelf) ||
       Math.abs(a - preferredShelf) - Math.abs(b - preferredShelf) || a - b,
     )
   const shelfCandidates = [preferredShelf, ...otherUnlocked]
@@ -1330,6 +1365,7 @@ export function previewGroupMove(
   bookIds: string[],
   target: GroupDestination,
   protection: ShelfProtection = emptyProtection,
+  groups?: ShelfGroup[],
 ): GroupMovePreview {
   const { shelf } = target
   if (!shelves.some(row => row[0].shelf === shelf)) {
@@ -1385,6 +1421,17 @@ export function previewGroupMove(
       protection,
       target.mode === 'position' ? target.offset : undefined,
     )
+    const splitsGroups = split
+      ? (() => {
+        const affectedSet = new Set(split.shelves)
+        const usesDesk = split.placements.some(p => !isShelved(p))
+        const fullAfter = [
+          ...placements.filter(p => (isShelved(p) ? !affectedSet.has(p.shelf) : !usesDesk)),
+          ...split.placements,
+        ]
+        return splitSavedGroups(placements, fullAfter, orderedBookIds, groups)
+      })()
+      : []
     return {
       kind: 'split-required',
       shelf,
@@ -1394,6 +1441,7 @@ export function previewGroupMove(
       reason,
       intact,
       split,
+      ...(splitsGroups.length ? { splitsGroups } : {}),
     }
   }
 
@@ -1525,6 +1573,9 @@ export function previewGroupMove(
   })
   const movedSet = new Set(orderedBookIds)
   const placedMoving = destRow.filter(p => movedSet.has(p.bookId))
+  const affectedSet = new Set(affectedShelves)
+  const fullAfter = [...placements.filter(p => !isShelved(p) || !affectedSet.has(p.shelf)), ...after]
+  const splitsGroups = splitSavedGroups(placements, fullAfter, orderedBookIds, groups)
   return {
     kind: 'ok',
     shelf,
@@ -1536,6 +1587,7 @@ export function previewGroupMove(
     row: destRow,
     after,
     unchanged,
+    ...(splitsGroups.length ? { splitsGroups } : {}),
   }
 }
 

@@ -118,8 +118,17 @@ export function ReadingNook({
     setError('')
     setNotice(undefined)
     try {
-      const saved = await history.confirmGroup(placements, bookIds, target, library.protection, { allowSplit })
-      const text = allowSplit
+      const saved = await history.confirmGroup(placements, bookIds, target, library.protection, {
+        allowSplit,
+        groups: library.groups,
+      })
+      const movedSurfaces = new Set(
+        bookIds
+          .map(id => saved.placements.find(p => p.bookId === id))
+          .filter((p): p is NonNullable<typeof p> => !!p)
+          .map(p => (isShelved(p) ? p.shelf : 'desk')),
+      )
+      const text = movedSurfaces.size > 1
         ? `Moved ${bookIds.length} grouped books across surfaces in order.`
         : `Moved ${bookIds.length} books as a group to Shelf ${target.shelf}.`
       onGrouping?.(false)

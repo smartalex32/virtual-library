@@ -446,3 +446,28 @@ test('saved groups prune when members leave shelves, restore on undo, and can be
   expect(ungrouped.groups).toBeUndefined()
   expect(ungrouped.placements).toEqual(restored.placements)
 })
+
+test('ShelfHistory.confirmGroup refuses splitting a saved group via partial selection unless allowSplit is true', async () => {
+  const a = await addCompletedBook({ ...book, title: 'One' })
+  const b = await addCompletedBook({ ...book, title: 'Two' })
+  const c = await addCompletedBook({ ...book, title: 'Three' })
+  await placeBook(a.id, shelves[0][0])
+  await placeBook(b.id, shelves[0][1])
+  await placeBook(c.id, shelves[0][2])
+  const grouped = await saveShelfGroup([a.id, b.id, c.id], 'Trilogy')
+
+  const history = new ShelfHistory()
+  // Refused even when caller omits options.groups (enforced under write lock against stored groups).
+  await expect(history.confirmGroup(grouped.placements, [a.id, b.id], {
+    shelf: 3, mode: 'position', offset: 0,
+  })).rejects.toThrow(/Moving only part of saved group “Trilogy” splits it across shelves/)
+  expect(await openLibrary()).toEqual(grouped)
+
+  const permitted = await history.confirmGroup(grouped.placements, [a.id, b.id], {
+    shelf: 3, mode: 'position', offset: 0,
+  }, undefined, { allowSplit: true, groups: grouped.groups })
+  expect(shelfRow(permitted.placements, 1).map(p => p.bookId)).toEqual([c.id])
+  expect(shelfRow(permitted.placements, 3).map(p => p.bookId)).toEqual([a.id, b.id])
+  expect(await history.undo()).toEqual(grouped)
+  expect(await history.redo()).toEqual(permitted)
+})

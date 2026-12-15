@@ -69,9 +69,15 @@ test('move, align, save, and individually inspect a group offline by keyboard wi
   await page.reload()
   await expect(spine(page, /Shelf 1, 135 mm from left · The Tombs of Atuan by/)).toBeVisible()
 
-  // Select the persisted group and move it as one unit centered on Shelf 2.
+  // Select a strict subset of a saved group and choose another shelf: permission is required before splitting.
   await button(page, 'Move group').press('Enter')
-  await page.getByRole('button', { name: 'Select Earthsea', exact: true }).press('Enter')
+  await page.getByRole('checkbox', { name: /A Wizard of Earthsea/ }).check()
+  await page.getByRole('checkbox', { name: /The Tombs of Atuan/ }).check()
+  await page.getByRole('combobox', { name: 'Destination shelf' }).selectOption('3')
+  await expect(page.getByText('Moving only part of saved group “Earthsea” splits it across shelves.')).toBeVisible()
+  await expect(button(page, 'Confirm split move')).toBeDisabled()
+  await button(page, 'Select full group').press('Enter')
+  await expect(page.getByText('Select books (3 selected)')).toBeVisible()
   await page.getByRole('combobox', { name: 'Destination shelf' }).selectOption('2')
   await page.getByRole('combobox', { name: 'Alignment' }).selectOption('center')
   await expect(page.getByText('Move 3 books together to Shelf 2, 105–195 mm.')).toBeVisible()

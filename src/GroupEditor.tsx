@@ -107,7 +107,7 @@ export function GroupEditor({
   let conflict = ''
   if (orderedBookIds.length >= 2) {
     try {
-      preview = previewGroupMove(placements, orderedBookIds, target, protection)
+      preview = previewGroupMove(placements, orderedBookIds, target, protection, groups)
     } catch (cause) {
       if (!(cause instanceof PlacementConflict)) throw cause
       conflict = cause.message
@@ -155,16 +155,17 @@ export function GroupEditor({
     }
   }
 
-  function applySavedGroup(group: ShelfGroup) {
+  function applySavedGroup(group: ShelfGroup, targetShelf?: number) {
     clearPreviewState()
     setSnap('')
     const members = group.copyIds
       .map(id => shelvedByCopy.get(id))
       .filter((copy): copy is Placement => !!copy)
     setSelectedIds(members.map(m => m.bookId))
-    if (members.length) setShelf(members[0].shelf)
+    if (targetShelf !== undefined) setShelf(targetShelf)
+    else if (members.length) setShelf(members[0].shelf)
     setAlignment('position')
-    setOffsetInput(members.length ? String(members[0].offset) : '0')
+    setOffsetInput(targetShelf !== undefined ? '0' : members.length ? String(members[0].offset) : '0')
   }
 
   function fineTune(next: string) {
@@ -201,14 +202,18 @@ export function GroupEditor({
     ? `${splitSurfaces.slice(0, -1).join(', ')} and ${splitSurfaces.at(-1)}`
     : splitSurfaces[0] ?? 'multiple shelves'
 
+  const splitsSavedGroups = preview?.kind === 'ok' ? (preview.splitsGroups ?? []) : []
+  const needsPartialGroupPermission = preview?.kind === 'ok' && !preview.unchanged && splitsSavedGroups.length > 0
+  const needsSplitPermission = (preview?.kind === 'split-required' && !!preview.split) || needsPartialGroupPermission
+
   const canConfirm = !saving && orderedBookIds.length >= 2 && !conflict && !!preview && (
-    (preview.kind === 'ok' && !preview.unchanged) ||
+    (preview.kind === 'ok' && !preview.unchanged && (!needsPartialGroupPermission || allowSplit)) ||
     (preview.kind === 'split-required' && !!preview.split && allowSplit)
   )
 
   const confirmLabel = saving
     ? 'Saving…'
-    : preview?.kind === 'split-required'
+    : needsSplitPermission
       ? 'Confirm split move'
       : alignment !== 'position' && orderedSelected.every(p => p.shelf === shelf)
         ? 'Confirm alignment'
@@ -330,10 +335,6 @@ export function GroupEditor({
         matchingGroup ? (
           <div className="save-group-bar">
             <span>Saved group{matchingGroup.name ? `: “${matchingGroup.name}”` : ''}</span>
-            <button type="button" className="secondary" disabled={saving} onClick={() => {
-              clearPreviewState()
-              ungroup(matchingGroup.id)
-            }}>Ungroup</button>
           </div>
         ) : (
           <div className="save-group-bar">
@@ -430,7 +431,7 @@ export function GroupEditor({
             setAlignment('position')
             setSnap(event.target.value)
           }}>
-            <option value="">Custom or aligned</option>
+            <option value="">None</option>
             {snapOptions.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
           </select>
         </label>
@@ -542,6 +543,34 @@ export function GroupEditor({
                 <span>Group width {preview.totalWidth} of {shelfWidth} mm</span>
                 <span>Span {preview.startOffset}–{preview.endOffset} mm</span>
               </p>
+              {needsPartialGroupPermission && (
+                <div className="split-prompt">
+                  <p>
+                    Moving only part of{' '}
+                    {splitsSavedGroups.length === 1
+                      ? `saved group${splitsSavedGroups[0].name ? ` “${splitsSavedGroups[0].name}”` : ''}`
+                      : 'saved groups'}{' '}
+                    splits it across shelves.
+                  </p>
+                  {splitsSavedGroups.length === 1 && (
+                    <div className="alternatives">
+                      <button type="button" className="secondary" disabled={saving}
+                        onClick={() => applySavedGroup(splitsSavedGroups[0], shelf)}>
+                        Select full group
+                      </button>
+                    </div>
+                  )}
+                  <label className="split-permission">
+                    <input type="checkbox" checked={allowSplit} disabled={saving}
+                      onChange={e => setAllowSplit(e.target.checked)} />
+                    Allow splitting{' '}
+                    {splitsSavedGroups.length === 1
+                      ? `saved group${splitsSavedGroups[0].name ? ` “${splitsSavedGroups[0].name}”` : ''}`
+                      : 'saved groups'}{' '}
+                    across shelves
+                  </label>
+                </div>
+              )}
             </>
           )
         ) : null}

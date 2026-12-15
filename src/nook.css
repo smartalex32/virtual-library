@@ -572,6 +572,17 @@
   .group-volumes li { align-items: stretch; }
   .group-inspect { margin-left: auto; }
 }
+@media (max-width: 640px) {
+  .group-editor .placement {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+    background: #fffef9;
+    margin-top: 10px;
+    padding: 10px 0 2px;
+    border-top: 1px solid var(--line);
+  }
+}
 @media (min-width: 630px) and (max-height: 530px) {
   .group-editor { display: block; }
   .group-editor .placement { margin-top: 12px; }

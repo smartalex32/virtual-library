@@ -15,7 +15,7 @@ import { completedEditions, intendedVolumes, validateDisplay, volumes, type Disp
 import {
   emptyProtection, filterProtection, isShelved, isShelfLocked, normalizeGroups, normalizeProtection, occupiedHeight,
   PlacementConflict, planPlacement, planReservedGap, planShelfGroup, previewCompact, previewDesk,
-  previewGroupMove, previewMove, sameGroups, sameProtection, settleShelfRemoval, shelfRow, shelves, validateArrangement,
+  previewGroupMove, previewMove, sameGroups, sameProtection, settleShelfRemoval, shelfRow, shelves, splitSavedGroups, validateArrangement,
   type Destination, type DisplayPlacement, type GroupDestination, type Placement, type Position, type ShelfGroup, type ShelfProtection,
 } from './nook'
 
@@ -1006,6 +1006,7 @@ type ShelfChange = {
   protection: ShelfProtection
   groupsBefore?: ShelfGroup[]
   groupsAfter?: ShelfGroup[]
+  checkSavedGroupSplit?: boolean
 }
 
 function samePlacement(a: DisplayPlacement, b: DisplayPlacement) {
@@ -1032,7 +1033,7 @@ function sameGroupMembers(a: ShelfGroup[] | undefined, b: ShelfGroup[] | undefin
   })
 }
 
-function saveShelf({ shelves: targetShelves, bookId, bookIds, before, after, protection, groupsBefore, groupsAfter }: ShelfChange) {
+function saveShelf({ shelves: targetShelves, bookId, bookIds, before, after, protection, groupsBefore, groupsAfter, checkSavedGroupSplit }: ShelfChange) {
   return transact('readwrite', async (books, placements) => {
     const library = await snapshot(books, placements)
     // Compare just the affected surfaces and their protection rules,
@@ -1064,6 +1065,15 @@ function saveShelf({ shelves: targetShelves, bookId, bookIds, before, after, pro
       return { copy, saved }
     })
     const prevGroups = library.groups
+    if (checkSavedGroupSplit) {
+      const broken = splitSavedGroups(library.placements, nextPlacements, tracked, prevGroups)
+      if (broken.length) {
+        const label = broken[0].name ? ` “${broken[0].name}”` : ''
+        throw new PlacementConflict(
+          `Moving only part of saved group${label} splits it across shelves. Confirm splitting the group or select all its books.`,
+        )
+      }
+    }
     const nextGroups = groupsAfter !== undefined
       ? normalizeGroups(groupsAfter, nextPlacements)
       : normalizeGroups(prevGroups, nextPlacements)
@@ -1121,14 +1131,14 @@ export class ShelfHistory {
     bookIds: string[],
     target: GroupDestination,
     protection: ShelfProtection = emptyProtection,
-    options?: { allowSplit?: boolean },
+    options?: { allowSplit?: boolean; groups?: ShelfGroup[] },
   ) {
     const uniqueIds = [...new Set(bookIds)]
     const selected = uniqueIds.map(id => placements.find(p => p.bookId === id))
     if (selected.length < 2 || selected.some(p => !p || !isShelved(p))) {
       throw new PlacementConflict('Select at least two shelved books to move together.')
     }
-    const preview = previewGroupMove(placements, uniqueIds, target, protection)
+    const preview = previewGroupMove(placements, uniqueIds, target, protection, options?.groups)
     const sourceShelves = (selected as Placement[]).map(p => p.shelf)
 
     if (preview.kind === 'split-required') {
@@ -1152,6 +1162,12 @@ export class ShelfHistory {
     if (preview.unchanged) {
       throw new PlacementConflict('This group is already in that position.')
     }
+    if (preview.splitsGroups?.length && !options?.allowSplit) {
+      const label = preview.splitsGroups[0].name ? ` “${preview.splitsGroups[0].name}”` : ''
+      throw new PlacementConflict(
+        `Moving only part of saved group${label} splits it across shelves. Confirm splitting the group or select all its books.`,
+      )
+    }
     const targetShelves = [...new Set([...sourceShelves, ...preview.shelves])].sort((a, b) => a - b)
     const before = targetShelves.flatMap(s => shelfRow(placements, s))
     return this.accept({
@@ -1160,6 +1176,7 @@ export class ShelfHistory {
       before,
       after: preview.after,
       protection: filterProtection(protection, targetShelves),
+      ...(options?.allowSplit ? {} : { checkSavedGroupSplit: true }),
     })
   }
 
@@ -1261,6 +1278,7 @@ export class ShelfHistory {
       ...change,
       before: change.after,
       after: change.before,
+      checkSavedGroupSplit: false,
       ...(change.groupsBefore !== undefined ? { groupsBefore: change.groupsAfter ?? [], groupsAfter: change.groupsBefore } : {}),
     })
     this.past.pop()
@@ -1271,7 +1289,10 @@ export class ShelfHistory {
   async redo() {
     const change = this.future.at(-1)
     if (!change) throw new PlacementConflict('Nothing to redo.')
-    const { library } = await saveShelf(change)
+    const { library } = await saveShelf({
+      ...change,
+      checkSavedGroupSplit: false,
+    })
     this.future.pop()
     this.past.push(change)
     return library
