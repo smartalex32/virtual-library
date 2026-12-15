@@ -176,3 +176,19 @@ test('naming a series between undo and redo preserves the original binding acros
   expect((await history.redo()).placements).toEqual(placed.placements)
   expect((await history.redo()).placements).toEqual(moved.placements)
 })
+
+test('genre survives restore and clearing it keeps placements and concurrent edits safe', async () => {
+  const before = await twoCopies()
+  const id = before.books[0].id
+  const tagged = await changeDisplay(before, id, { type: 'genre', name: '  Fiction ' })
+  expect(tagged.books[0].genre).toBe('Fiction')
+  expect(tagged.placements).toEqual(before.placements)
+  await expect(changeDisplay(before, id, { type: 'genre', name: '' })).rejects.toThrow(/changed/)
+  const backup = await exportCatalog()
+  await expect(verifyCatalog(JSON.stringify({ ...JSON.parse(backup), version: 12 }))).rejects.toThrow(/genre/)
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  expect(await restoreCatalog(backup)).toEqual(tagged)
+  expect(await changeDisplay(tagged, id, { type: 'genre', name: '' })).toEqual(before)
+  tagged.books[0].genre = ' '
+  await expect(verifyCatalog(await encodeCatalog(tagged))).rejects.toThrow(/genre/)
+})

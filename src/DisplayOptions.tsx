@@ -15,7 +15,7 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
-  const [editing, setEditing] = useState<'series' | 'omnibus'>()
+  const [editing, setEditing] = useState<'series' | 'genre' | 'omnibus'>()
   const omnibus = book.display?.omnibus
   const [confirm, setConfirm] = useState<DisplayAction>()
   const [busy, setBusy] = useState(false)
@@ -47,6 +47,7 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
       setEditing(undefined)
       setNotice({
         series: 'Series updated.',
+        genre: 'Genre updated.',
         omnibus: 'Volume saved. Your original reading is unchanged.',
         add: 'Copy added. Choose its shelf position in the catalog.',
         unshelve: 'Copy unshelved. It’s still waiting for a place.',
@@ -75,24 +76,25 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
   return <dialog ref={dialog} className="history display-options" aria-labelledby="display-title"
     onCancel={event => { event.preventDefault(); cancel() }}>
     <button className="dismiss" aria-label="Close display options" onClick={exit} disabled={busy}><X size={20} /></button>
-    <h2 id="display-title" ref={heading} tabIndex={-1}>{editing === 'series' ? 'Edit series' : editing ? 'Omnibus or anthology' : 'Display options'}</h2>
+    <h2 id="display-title" ref={heading} tabIndex={-1}>{editing === 'omnibus' ? 'Omnibus or anthology' : editing ? 'Edit ' + editing : 'Display options'}</h2>
     <p className="work"><bdi>{book.title}</bdi> · <bdi>{book.author}</bdi></p>
     {error && <p role="alert">{error}</p>}
     {!confirm && !editing && !error && <p role="status">{notice}</p>}
-    {editing === 'series' ? <form onSubmit={event => {
+    {editing && editing !== 'omnibus' ? <form onSubmit={event => {
       event.preventDefault()
-      void save({ type: 'series', name: String(new FormData(event.currentTarget).get('series')) })
+      void save({ type: editing, name: String(new FormData(event.currentTarget).get(editing)) })
     }}>
-      <p>Use the same name on each book to browse the series during inspection. Leave blank to remove it.</p>
-      <label>Series name
-        <input name="series" dir="auto" defaultValue={book.series} disabled={busy} list="series-names" />
+      <p>{editing === 'series' ? 'Use the same name on each book to browse the series during inspection.' :
+        'Choose a genre to compare books in Reading patterns.'} Leave blank to remove it.</p>
+      <label>{editing === 'series' ? 'Series' : 'Genre'} name
+        <input name={editing} dir="auto" defaultValue={book[editing]} disabled={busy} list="classification-names" />
       </label>
-      <datalist id="series-names">
-        {[...new Set(library.books.map(b => b.series))].map(name => name && <option key={name} value={name} />)}
+      <datalist id="classification-names">
+        {[...new Set(library.books.map(b => b[editing]))].map(name => name && <option key={name} value={name} />)}
       </datalist>
       <div className="history-actions">
         <button type="button" className="secondary" disabled={busy} onClick={cancel}>Cancel</button>
-        <button disabled={busy}>Save series</button>
+        <button disabled={busy}>Save {editing}</button>
       </div>
     </form> : editing ? <OmnibusEditor book={book} library={library} busy={busy} cancel={cancel}
       save={draft => save({ type: 'omnibus', draft })} /> : confirm ? <>
@@ -112,12 +114,12 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
           {omnibus ? 'Edit volume' : 'Omnibus or anthology'}
         </button>
       </div>
-      <div className="volume-settings">
-        {book.series && <p>Series · <strong><bdi>{book.series}</bdi></strong></p>}
-        <button className="secondary" disabled={busy} onClick={() => { setError(''); setEditing('series') }}>
-          {book.series ? 'Edit series' : 'Add series'}
+      {(['series', 'genre'] as const).map(field => <div className="volume-settings" key={field}>
+        {book[field] && <p>{field === 'series' ? 'Series' : 'Genre'} · <strong><bdi>{book[field]}</bdi></strong></p>}
+        <button className="secondary" disabled={busy} onClick={() => { setError(''); setEditing(field) }}>
+          {book[field] ? 'Edit' : 'Add'} {field}
         </button>
-      </div>
+      </div>)}
       {archived ? <>
         <p>This book is off display. Restore it to make its copies available for placement.</p>
         <button disabled={busy} onClick={() => save({ type: 'restore' })}>Restore book</button>
