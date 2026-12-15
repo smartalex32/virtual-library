@@ -120,6 +120,7 @@
 .import-log div { padding: 10px 0; border-top: 1px solid var(--line); }
 .csv .import-log p { margin-top: 3px; }
 .csv .import-log button { margin-top: 10px; }
+.undo-preview { overflow-wrap: anywhere; }
 .undo-preview h3 { color: var(--pine); }
 .undo-preview p { margin-top: 4px; }
 .undo-preview > h3:not(:first-child) { margin: 20px 0 8px; }

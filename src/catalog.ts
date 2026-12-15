@@ -405,7 +405,7 @@ async function commitCsv(books: IDBObjectStore, placements: IDBObjectStore, hist
   const changed = new Set<CompletedBook>()
   let promoted = false
   const additions = new Map<number, CompletedBook>()
-  const newReadIds = new Map<number, string>()
+  const selectedReads = new Map<number, { book: CompletedBook; readId: string }>()
   for (const row of current) {
     const { selectionId, status, choices: options, defaultChoice, reason, imported, update, ...record } = row
     if (update) {
@@ -439,12 +439,14 @@ async function commitCsv(books: IDBObjectStore, placements: IDBObjectStore, hist
       }
       continue
     }
-    const readId = choice?.linkSelection ? newReadIds.get(choice.linkSelection) : choice?.readId
-    if (choice?.linkSelection && !readId) {
+    const linked = choice?.linkSelection ? selectedReads.get(choice.linkSelection) : undefined
+    if (choice?.linkSelection && !linked) {
       throw new ReadingError('Select row ' + choice.afterLine + ' with the matching read before linking row ' + row.line + '.')
     }
     let book: CompletedBook
-    if (choice?.afterLine) {
+    if (linked) {
+      book = linked.book
+    } else if (choice?.afterLine) {
       const earlier = additions.get(choice.afterLine)
       if (!earlier) throw new ReadingError('Select row ' + choice.afterLine + ' before adding its reread.')
       book = earlier
@@ -465,8 +467,9 @@ async function commitCsv(books: IDBObjectStore, placements: IDBObjectStore, hist
       additions.set(row.line, book)
     }
     book.readingHistory ??= historyOf(book)
+    const readId = linked?.readId ?? choice?.readId
     importRead(book.readingHistory, { ...record, batchId }, readId)
-    if (!readId) newReadIds.set(selectionId, book.readingHistory.reads.at(-1)!.id)
+    selectedReads.set(selectionId, { book, readId: readId ?? book.readingHistory.reads.at(-1)!.id })
   }
   for (const book of [...changed, ...additions.values()]) {
     validateHistory(book.readingHistory!)

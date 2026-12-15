@@ -276,14 +276,19 @@ export function reviewCsv({ headers, records }: Csv, mapping: CsvMapping, librar
       pending.set(id, [candidate])
       if (!local) return { ...candidate, status: 'list' }
     }
-    if (local && group) {
-      const match = suggest(candidate, group)
-      return { ...candidate, status: 'match', reason: 'Both a completed book and a book journal match. Choose where to save this record.',
-        choices: [...match.choices.slice(0, -1), ...local, { label: 'Different work' }] }
-    }
     if (local) {
-      return { ...candidate, status: 'match', reason: 'A book journal has this title and author. Choose where to save this record.',
-        choices: [...local, { label: 'Different work' }] }
+      // Picking a journal chooses the work. Another row can still describe
+      // the very same reading experience, including one in another format.
+      const match = group ? suggest(candidate, group).choices.slice(0, -1) : []
+      const earlier = first && first.line !== line ? suggestInFile(candidate, targets) : undefined
+      if (!state && !earlier) {
+        targets.push(candidate)
+        pending.set(id, targets)
+      }
+      const links = earlier?.choices.filter(choice => 'linkSelection' in choice) ?? []
+      const reason = group ? 'A completed book and a book journal match.' : 'A book journal has this title and author.'
+      return { ...candidate, status: 'match', reason: reason + ' ' + (earlier?.reason ?? 'Choose where to save this record.'),
+        choices: [...match, ...local, { label: 'Different work' }, ...links] }
     }
     // Keep the original mapper conservative for anonymous, imprecise repeats.
     if ((first || group) && !candidate.source && !format && !candidate.recordId && !rating && finishDate(candidate)?.length !== 10) {

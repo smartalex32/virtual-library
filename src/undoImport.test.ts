@@ -636,3 +636,27 @@ test('a work note keeps no unused editions, scores or completions and can be edi
   expect(overallRating(historyOf(finished.books[0]))).toBeNull()
   expect(finished.books[0].journal).toEqual(local.journal)
 })
+
+test('re-importing two formats can link both rows to one read on the retained journal', async () => {
+  const rows = first + '\n' + audio.replace('2001-02-04', '2001-02-03')
+  const { books: [book] } = await importRows('Diary', rows, { 3: 2 })
+  expect(historyOf(book).reads).toHaveLength(1)
+  const saved = await saveNote(book.id, null, { text: 'On the train', eventDate: null, target: 'work' })
+  const local = await (await previewImportUndo(await batch('Diary'))).apply()
+  const preview = await previewCsv('Title,Author,Finished,Format,Edition,Rating,ID\n' + rows, {
+    source: 'Diary', title: 0, author: 1, finished: 2, format: 3, edition: 4, rating: 5, recordId: 6,
+  })
+  const journal = preview.rows[0].choices!.findIndex(option => option.workId === book.id)
+  const link = preview.rows[1].choices!.findIndex(option => option.label === 'Link to row 2')
+  await expect(preview.apply([3], { 3: link })).rejects.toThrow(/Select row 2/)
+  expect(await openLibrary()).toEqual(local)
+  const { library } = await preview.apply([2, 3], { 2: journal, 3: link })
+  expect(library.unfinished).toBeUndefined()
+  expect(library.books).toHaveLength(1)
+  expect(library.books[0].id).toBe(book.id)
+  expect(library.books[0].journal).toEqual(saved.books[0].journal)
+  const { reads } = historyOf(library.books[0])
+  expect(reads).toHaveLength(1)
+  expect(reads[0].editionIds).toHaveLength(2)
+  expect(evidence(reads[0]).map(record => record.recordId)).toEqual(['a', 'c'])
+})

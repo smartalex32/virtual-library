@@ -298,7 +298,7 @@ export function CsvImport({ onSaved, close }: {
         {!!changes.length && <h3 tabIndex={-1} id="undo-changes">Proposed changes</h3>}
         {changes.map((item, i) => <div className="undo-book" key={i}>
           <strong><bdi>{item.title}</bdi> · <bdi>{item.author}</bdi></strong>
-          {item.details.map((detail, j) => <p key={j}>{detail}</p>)}
+          {item.details.map((detail, j) => <p key={j}><KeepDates text={detail} /></p>)}
         </div>)}
       </section>}
       {progress && <div className="csv-progress">
