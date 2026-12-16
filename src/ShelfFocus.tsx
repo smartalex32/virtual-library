@@ -4,7 +4,8 @@ import {
   ArrowLeft, BookOpen, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Library, Lock, RotateCcw, RotateCw, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import { BindingDialog } from './BindingDialog'
-import { bindingCssVars, bindingDataAttrs, recordedDimensionsFor, resolveBinding } from './binding'
+import { bindingCssVars, bindingDataAttrs, recordedDimensionsFor, resolveBinding, volumeBindingKey } from './binding'
+import { EnrichEditionDialog } from './EnrichEditionDialog'
 import type { CompletedBook, GuestLibrary, ShelfHistory } from './catalog'
 import { BookJournal } from './BookJournal'
 import { FormatMark, useBlobUrl } from './FormatMark'
@@ -345,9 +346,12 @@ function Cover({ library, history, onSaved, volume, location, carry }: {
   const coverUrl = useBlobUrl(resolved.coverImage)
   const spineUrl = useBlobUrl(resolved.spineImage)
   const recorded = recordedDimensionsFor(work, book.id)
+  const enrichment = work.bindings?.[volumeBindingKey(work.id, book.id)]?.enrichment
   const activeDims = copy?.dimensions ?? recorded ?? defaultDimensions
   const [editingBinding, setEditingBinding] = useState(false)
+  const [enriching, setEnriching] = useState(false)
   const bindingTrigger = useRef<HTMLButtonElement>(null)
+  const enrichTrigger = useRef<HTMLButtonElement>(null)
   const [yaw, turn] = useState(20)
   const [pitch, tilt] = useState(-8)
   const [zoom, setZoom] = useState(0)
@@ -416,6 +420,12 @@ function Cover({ library, history, onSaved, volume, location, carry }: {
         {recorded && !sameDimensions(recorded, activeDims) && (
           <p>Recorded size · {recorded.thickness} × {recorded.height} × {recorded.depth} mm</p>
         )}
+        {(enrichment?.publisher || enrichment?.publishYear !== undefined) && (
+          <p>{[enrichment.publisher, enrichment.publishYear].filter(Boolean).join(' · ')}</p>
+        )}
+        {enrichment?.isbn && <p>ISBN {enrichment.isbn}</p>}
+        {enrichment?.pages !== undefined && <p>{enrichment.pages} pages (edition)</p>}
+        {enrichment && <p>Source · {enrichment.provider}</p>}
         {rating !== null && <p>Overall · {rating} / 5</p>}
       </div>
       <div className="rotate">
@@ -426,9 +436,14 @@ function Cover({ library, history, onSaved, volume, location, carry }: {
       </div>
       <Zoom value={zoom} set={setZoom} step={25} />
       {history && onSaved && (
-        <button ref={bindingTrigger} type="button" className="secondary" onClick={() => setEditingBinding(true)}>
-          Personalize binding
-        </button>
+        <div className="inspect-volume-actions">
+          <button ref={bindingTrigger} type="button" className="secondary" onClick={() => setEditingBinding(true)}>
+            Personalize binding
+          </button>
+          <button ref={enrichTrigger} type="button" className="secondary" onClick={() => setEnriching(true)}>
+            Enrich edition
+          </button>
+        </div>
       )}
       {carry && <button className="carry-action" onClick={carry}>Carry to desk</button>}
     </div>
@@ -443,6 +458,20 @@ function Cover({ library, history, onSaved, volume, location, carry }: {
         exit={() => {
           setEditingBinding(false)
           requestAnimationFrame(() => bindingTrigger.current?.focus())
+        }}
+      />,
+      document.body,
+    )}
+    {enriching && onSaved && createPortal(
+      <EnrichEditionDialog
+        library={library}
+        work={work}
+        volumeBookId={book.id}
+        edition={edition}
+        onSaved={onSaved}
+        exit={() => {
+          setEnriching(false)
+          requestAnimationFrame(() => enrichTrigger.current?.focus())
         }}
       />,
       document.body,

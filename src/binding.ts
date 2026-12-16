@@ -1,4 +1,5 @@
 import type { CompletedBook } from './catalog'
+import { validateEditionEnrichment, type EditionEnrichment } from './enrichment'
 import { defaultDimensions, isValidDimensions, type Dimensions } from './nook'
 import { photoTypes } from './photo'
 import { historyOf, ReadingError, type Edition } from './reading'
@@ -81,6 +82,7 @@ export type BindingCustomization = {
 export type VolumeCustomization = {
   binding?: BindingCustomization
   recordedDimensions?: Dimensions
+  enrichment?: EditionEnrichment
 }
 
 export type BookBindings = Record<string, VolumeCustomization>
@@ -265,6 +267,8 @@ export function estimateVolumeDimensions(
     read.pages?.amount && (!effectiveEdition || read.editionIds.some(id => printEditionIds.has(id)) || !read.editionIds.length),
   )?.pages?.amount
   const directPages = matchingReads.find(read => read.pages?.amount)?.pages?.amount ?? reads.find(read => read.pages?.amount)?.pages?.amount
+  const enrichedPages = book.bindings?.[volumeBindingKeyFromBookId(book.id)]?.enrichment?.pages
+  const effectivePages = directPages ?? enrichedPages
   const audioMinutes = matchingReads.find(read => read.audioMinutes?.amount)?.audioMinutes?.amount ??
     reads.find(read => read.audioMinutes?.amount)?.audioMinutes?.amount
 
@@ -283,6 +287,13 @@ export function estimateVolumeDimensions(
         basis: `Estimated from ${audioMinutes} min audiobook runtime`,
       }
     }
+    if (enrichedPages) {
+      const thickness = clamp(Math.round(12 + enrichedPages / 24), 14, 72)
+      return {
+        dimensions: { thickness, height: enrichedPages > 500 ? 235 : 220, depth: enrichedPages > 500 ? 160 : 150 },
+        basis: `Estimated from enriched edition (${enrichedPages} pages)`,
+      }
+    }
     return {
       dimensions: { thickness: 24, height: 200, depth: 150 },
       basis: 'Estimated for audiobook edition',
@@ -290,11 +301,11 @@ export function estimateVolumeDimensions(
   }
 
   if (effectiveEdition?.format === 'Ebook') {
-    if (directPages) {
-      const thickness = clamp(Math.round(12 + directPages / 28), 12, 60)
+    if (effectivePages) {
+      const thickness = clamp(Math.round(12 + effectivePages / 28), 12, 60)
       return {
         dimensions: { thickness, height: 210, depth: 140 },
-        basis: `Estimated from ${directPages} pages (ebook)`,
+        basis: `Estimated from ${effectivePages} pages (ebook)`,
       }
     }
     return {
@@ -303,11 +314,11 @@ export function estimateVolumeDimensions(
     }
   }
 
-  if (directPages) {
-    const thickness = clamp(Math.round(12 + directPages / 24), 14, 72)
+  if (effectivePages) {
+    const thickness = clamp(Math.round(12 + effectivePages / 24), 14, 72)
     return {
-      dimensions: { thickness, height: directPages > 500 ? 235 : 220, depth: directPages > 500 ? 160 : 150 },
-      basis: `Estimated from ${directPages} pages`,
+      dimensions: { thickness, height: effectivePages > 500 ? 235 : 220, depth: effectivePages > 500 ? 160 : 150 },
+      basis: `Estimated from ${effectivePages} pages`,
     }
   }
 
@@ -354,12 +365,13 @@ export function validateBookBindings(book: CompletedBook) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
       throw new ReadingError('Invalid binding customization.')
     }
-    if (!entry.binding && !entry.recordedDimensions) {
+    if (!entry.binding && !entry.recordedDimensions && !entry.enrichment) {
       throw new ReadingError('Invalid empty copy binding record.')
     }
     if (entry.recordedDimensions !== undefined && !isValidDimensions(entry.recordedDimensions)) {
       throw new ReadingError('Recorded volume dimensions must be valid whole millimetres.')
     }
+    if (entry.enrichment !== undefined) validateEditionEnrichment(entry.enrichment)
     if (entry.binding !== undefined) {
       const b = entry.binding
       if (!b || typeof b !== 'object' || Array.isArray(b)) {

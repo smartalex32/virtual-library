@@ -1,7 +1,7 @@
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
-  addCompletedBook, assignCollectionDestination, createManualCollection, listCompletedBooks, openLibrary, placeBook,
+  addCompletedBook, applyEditionEnrichment, assignCollectionDestination, createManualCollection, listCompletedBooks, openLibrary, placeBook,
   releaseGap, reserveGap, saveShelfGroup, saveVolumeBinding, searchCompletedBooks, setBookLocked, setShelfLocked,
   ShelfHistory, ungroupCopies,
   type GuestLibrary,
@@ -9,6 +9,7 @@ import {
 import { previewArrivals } from './destinations'
 import { defaultDimensions, isShelved, shelves, shelfRow, validateArrangement } from './nook'
 import { previewOrganization } from './organize'
+import { historyOf } from './reading'
 
 const book = { title: 'The Dispossessed', author: 'Ursula K. Le Guin', completed: true }
 
@@ -544,4 +545,94 @@ test('saveVolumeBinding updates appearance and recorded dimensions without shift
 
   const deskCopy = await history.toDesk(withRule.placements, b.id)
   expect(deskCopy.placements.some(p => !isShelved(p) && p.bookId === b.id)).toBe(true)
+})
+
+test('applyEditionEnrichment creates missing edition details, preserves reader binding overrides and placed dimensions, and rejects restricted cover art', async () => {
+  const a = await addCompletedBook({ ...book, title: 'Dune', author: 'Frank Herbert' })
+  const b = await addCompletedBook({ ...book, title: 'Dune Messiah', author: 'Frank Herbert' })
+  await placeBook(a.id, shelves[0][0])
+  await placeBook(b.id, shelves[0][1])
+
+  await saveVolumeBinding(a.id, a.id, {
+    binding: { palette: 'indigo', material: 'leather', spineType: 'modern-sans' },
+  })
+
+  const coverPng = new Blob([
+    Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')),
+  ], { type: 'image/png' })
+
+  const enriched = await applyEditionEnrichment(a.id, a.id, {
+    match: {
+      id: 'OL7353617M',
+      source: 'Open Library',
+      sourceHost: 'openlibrary.org',
+      sourceUrl: 'https://openlibrary.org/books/OL7353617M',
+      title: 'Dune (Authorized)',
+      author: 'F. Herbert',
+      format: 'Print',
+      editionName: 'Ace Books (1965)',
+      isbn: '9780441172719',
+      publisher: 'Ace Books',
+      publishYear: 1965,
+      pages: 688,
+      genre: 'Science fiction',
+      series: 'Dune Chronicles',
+      dimensions: { thickness: 41, height: 235, depth: 160 },
+      cover: { permission: 'permitted', attribution: 'Open Library Covers', blob: coverPng, squareArt: true },
+    },
+    selectedFields: ['editionName', 'isbn', 'publisher', 'publishYear', 'pages', 'genre', 'series', 'recordedDimensions', 'coverImage'],
+    enrichedAt: '2026-12-15T12:00:00.000Z',
+  })
+
+  const updated = enriched.books.find(entry => entry.id === a.id)!
+  expect(updated.title).toBe('Dune')
+  expect(updated.author).toBe('Frank Herbert')
+  expect(updated.genre).toBe('Science fiction')
+  expect(updated.series).toBe('Dune Chronicles')
+  expect(updated.completionDate).toBeNull()
+  expect(updated.edition).toBeNull()
+  expect(updated.isbn).toBeNull()
+  expect(updated.cover).toBeNull()
+
+  const history = historyOf(updated)
+  expect(history.reads).toHaveLength(1)
+  expect(history.editions).toHaveLength(1)
+  expect(history.editions[0]).toMatchObject({ format: 'Print', name: 'Ace Books (1965)' })
+  expect(history.reads[0].editionIds).toEqual([history.editions[0].id])
+
+  const entry = updated.bindings?.primary
+  expect(entry?.binding?.palette).toBe('indigo')
+  expect(entry?.binding?.material).toBe('leather')
+  expect(entry?.binding?.spineType).toBe('modern-sans')
+  expect(entry?.binding?.frameSquareArt).toBe(true)
+  expect(entry?.binding?.coverImage).toBeInstanceOf(Blob)
+  expect(entry?.recordedDimensions).toEqual({ thickness: 41, height: 235, depth: 160 })
+  expect(entry?.enrichment).toMatchObject({
+    provider: 'Open Library',
+    recordId: 'OL7353617M',
+    isbn: '9780441172719',
+    publisher: 'Ace Books',
+    publishYear: 1965,
+    pages: 688,
+    artworkStatus: 'applied',
+  })
+
+  // Shelf placements stay fixed (ADR 0003).
+  expect(shelfRow(enriched.placements, 1).map(p => [p.bookId, p.offset, p.dimensions])).toEqual([
+    [a.id, 0, defaultDimensions],
+    [b.id, 30, defaultDimensions],
+  ])
+
+  // Restricted cover art cannot be applied.
+  await expect(applyEditionEnrichment(a.id, a.id, {
+    match: {
+      id: 'OL999M',
+      source: 'Open Library',
+      sourceHost: 'openlibrary.org',
+      title: 'Dune',
+      author: 'Frank Herbert',
+      cover: { permission: 'restricted', attribution: 'Open Library' },
+    },
+    selectedFields: ['coverImage'],
+  })).rejects.toThrow(/unavailable or restricted/)
 })

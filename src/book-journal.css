@@ -99,8 +99,8 @@ dialog.shelf-focus .page-turn button:hover:enabled { background: #e6d5b4; }
   .frontispiece h2 { margin: 4px 0; font-size: 21px; padding: 0; }
   .frontispiece p { font-size: 16px; padding-bottom: 0; }
   .leaf { gap: 8px; }
-  .inspect .turntable { height: clamp(135px, 96dvh - 420px, 40dvh); }
-  .inspect .metadata { max-height: min(20dvh, 150px); }
+  .inspect .turntable { height: clamp(135px, 96dvh - 460px, 31dvh); }
+  .inspect .metadata { max-height: clamp(140px, 28dvh, 230px); }
 }
 @media (max-width: 370px) {
   .inspect-actions { gap: 6px; }
