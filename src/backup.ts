@@ -61,9 +61,13 @@ export async function encodeCatalog(library: GuestLibrary) {
   const hasArrangements = library.placements.some(p =>
     isShelved(p) && (p.orientation !== 'upright' || p.elevation !== undefined))
   const hasCustomBindings = library.books.some(book => book.bindings !== undefined)
+  const hasEnrichment = library.books.some(book =>
+    Object.values(book.bindings ?? {}).some(entry => entry?.enrichment !== undefined),
+  )
   const hasCustomDimensions = library.placements.some(p => !isDefaultDimensions(p.dimensions)) ||
     (library.layoutSnapshots ?? []).some(snapshot => snapshot.placements.some(p => !isDefaultDimensions(p.dimensions)))
-  const version = hasCustomBindings || hasCustomDimensions ? 21
+  const version = hasEnrichment ? 22
+    : hasCustomBindings || hasCustomDimensions ? 21
     : library.placementRules !== undefined ? 20
     : library.layoutSnapshots !== undefined ? 19
     : library.collections !== undefined ? 18
@@ -95,7 +99,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       (library.anniversaries !== undefined && (data.version < 10 || typeof library.anniversaries !== 'boolean')) ||
@@ -137,6 +141,9 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
           throw new Error('Invalid binding customization.')
         }
         for (const entry of Object.values(book.bindings)) {
+          if (entry?.enrichment !== undefined && data.version < 22) {
+            throw new Error('Unsupported edition enrichment.')
+          }
           if (entry?.binding?.coverImage !== undefined) {
             entry.binding.coverImage = await unpackImageBlob(entry.binding.coverImage)
           }

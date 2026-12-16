@@ -314,7 +314,8 @@ dialog.shelf-focus button {
   text-align: center;
 }
 .book-details { display: grid; justify-items: center; gap: 14px; }
-.metadata { max-height: clamp(100px, 96dvh - 180px, 45dvh); overflow: auto; }
+.inspect-volume-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.metadata { max-height: clamp(100px, 96dvh - 180px, 45dvh); overflow: auto; scrollbar-color: #d3a76b #29180f; scrollbar-width: thin; }
 .metadata:focus-visible { outline-color: #ffdfa0; }
 .metadata h2 { font-size: clamp(24px, 3vw, 38px); line-height: 1.15; margin: 8px 0; }
 .metadata p:first-child { color: #e4bb7d; font-size: 14px; }
