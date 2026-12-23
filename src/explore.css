@@ -276,6 +276,7 @@ body:has(.explore[open]) { overflow: hidden; }
   .explore .arrange { top: 8px; right: 8px; height: calc(100% - 16px); max-height: none; padding: 8px 12px; }
   .explore .arrange .planner { gap: 8px; justify-content: space-between; }
   .explore.arranging .tools { right: 374px; }
+  .explore.arranging .tools button { padding-inline: 8px; }
   .explore.arranging .focus-trigger { display: none; }
   .explore.arranging .planner-status { min-height: 0; }
 }

@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Layers, Lock, Minus, Plus } from 'lucide-react'
 import type { CompletedBook, GuestLibrary } from './catalog'
 import { CatalogInspection } from './ShelfFocus'
-import { ReservedGaps, Spines } from './ShelfEditor'
+import { ReservedGaps, ShelfDividers, shelfProps, Spines } from './ShelfEditor'
+import type { BookcaseConfig } from './scene/layout'
 import {
   emptyProtection, groupMovingUnits, groupOf, groupOrder, isShelved, isShelfLocked, locationName,
-  PlacementConflict, previewGroupMove, settleShelfRemoval, shelfGaps, shelfRow,
-  shelfUnits, shelves, shelfWidth, suggestGroupIntactAlternatives,
+  PlacementConflict, previewGroupMove, settleShelfRemoval, shelfGaps, shelfNumbers, shelfRow,
+  shelfUnits, suggestGroupIntactAlternatives,
   type DisplayPlacement, type GroupAlignment, type GroupDestination, type GroupMovePreview,
   type Placement, type ShelfGroup, type ShelfProtection,
 } from './nook'
@@ -21,6 +22,7 @@ type GroupEditorProps = {
     protection?: ShelfProtection
     groups?: ShelfGroup[]
   }
+  config: BookcaseConfig
   saving: boolean
   confirm: (bookIds: string[], target: GroupDestination, allowSplit: boolean) => void
   saveGroup: (bookIds: string[], name?: string) => void
@@ -31,7 +33,7 @@ type GroupEditorProps = {
 }
 
 export function GroupEditor({
-  catalog, library, saving, confirm, saveGroup, ungroup, cancel, clearError, coordinate,
+  catalog, library, config, saving, confirm, saveGroup, ungroup, cancel, clearError, coordinate,
 }: GroupEditorProps) {
   const { books, placements, protection = emptyProtection, groups } = library
   const heading = useRef<HTMLHeadingElement>(null)
@@ -108,7 +110,7 @@ export function GroupEditor({
   let conflict = ''
   if (orderedBookIds.length >= 2) {
     try {
-      preview = previewGroupMove(placements, orderedBookIds, target, protection, groups)
+      preview = previewGroupMove(placements, orderedBookIds, target, protection, groups, config)
     } catch (cause) {
       if (!(cause instanceof PlacementConflict)) throw cause
       conflict = cause.message
@@ -117,15 +119,15 @@ export function GroupEditor({
 
   const intactAlternatives = useMemo(
     () => (conflict && orderedBookIds.length >= 2
-      ? suggestGroupIntactAlternatives(placements, orderedBookIds, shelf, protection, true)
+      ? suggestGroupIntactAlternatives(placements, orderedBookIds, shelf, protection, true, config)
       : []),
-    [conflict, orderedBookIds, placements, protection, shelf],
+    [conflict, orderedBookIds, placements, protection, shelf, config],
   )
 
   const displayedOffset = (snapOption || alignment !== 'position') && preview?.kind === 'ok'
     ? String(preview.startOffset)
     : offsetInput
-  const maxOffset = Math.max(0, shelfWidth - totalWidth)
+  const maxOffset = Math.max(0, config.width - totalWidth)
   const shelfLocked = isShelfLocked(protection, shelf)
   const gaps = shelfGaps(protection, shelf)
 
@@ -276,19 +278,19 @@ export function GroupEditor({
             }}>Clear selection</button>
           )}
         </div>
-        {shelves.map(([pos]) => {
-          const row = shelfRow(placements, pos.shelf)
+        {shelfNumbers(config).map(number => {
+          const row = shelfRow(placements, number)
           if (!row.length) return null
-          const rowLocked = isShelfLocked(protection, pos.shelf)
+          const rowLocked = isShelfLocked(protection, number)
           const picks = (rowLocked ? row : row.filter(p => !p.locked)).map(p => p.bookId)
           const allRowSelected = (picks.length ? picks : row.map(p => p.bookId)).every(id => selectedBookSet.has(id))
           return (
-            <div className="group-shelf" key={pos.shelf}>
+            <div className="group-shelf" key={number}>
               <div className="group-shelf-head">
-                <span>Shelf {pos.shelf}{rowLocked ? ' · Locked' : ''}</span>
+                <span>Shelf {number}{rowLocked ? ' · Locked' : ''}</span>
                 <button type="button" className="secondary" disabled={saving}
-                  onClick={() => toggleShelfSelection(pos.shelf)}>
-                  {allRowSelected ? `Deselect Shelf ${pos.shelf}` : `Select Shelf ${pos.shelf}`}
+                  onClick={() => toggleShelfSelection(number)}>
+                  {allRowSelected ? `Deselect Shelf ${number}` : `Select Shelf ${number}`}
                 </button>
               </div>
               <ul className="group-volumes">
@@ -382,13 +384,16 @@ export function GroupEditor({
             return (
               <div className="editor-row" key={segShelf}>
                 <strong>Shelf {segShelf}{segLocked ? ' · Locked' : ''} · Split preview</strong>
-                <div className="shelf" role="group" aria-label={`Shelf ${segShelf} split preview`} data-locked={segLocked || undefined}>
+                <div className="shelf" role="group" aria-label={`Shelf ${segShelf} split preview`} data-locked={segLocked || undefined}
+                  {...shelfProps(config, segShelf)}>
+                  <ShelfDividers config={config} shelf={segShelf} />
                   <Spines
                     books={books}
                     placements={shelfRow(preview.split!.placements, segShelf)}
                     highlights={selectedBookSet}
+                    config={config}
                   />
-                  <ReservedGaps gaps={shelfGaps(protection, segShelf)} />
+                  <ReservedGaps gaps={shelfGaps(protection, segShelf)} config={config} />
                 </div>
               </div>
             )
@@ -399,13 +404,16 @@ export function GroupEditor({
           <strong>
             Shelf {shelf}{shelfLocked ? ' · Locked' : ''} · {preview?.kind === 'ok' ? 'Preview' : 'Saved positions'}
           </strong>
-          <div className="shelf" role="group" aria-label="Group shelf arrangement" data-locked={shelfLocked || undefined}>
+          <div className="shelf" role="group" aria-label="Group shelf arrangement" data-locked={shelfLocked || undefined}
+            {...shelfProps(config, shelf)}>
+            <ShelfDividers config={config} shelf={shelf} />
             <Spines
               books={books}
               placements={preview?.kind === 'ok' ? preview.row : destRowSaved}
               highlights={preview?.kind === 'ok' ? selectedBookSet : undefined}
+              config={config}
             />
-            <ReservedGaps gaps={gaps} />
+            <ReservedGaps gaps={gaps} config={config} />
           </div>
         </div>
       )}
@@ -418,7 +426,7 @@ export function GroupEditor({
             setSnap('')
             setOffsetInput('0')
           }}>
-            {shelves.map(([p]) => <option key={p.shelf} value={p.shelf}>Shelf {p.shelf}</option>)}
+            {shelfNumbers(config).map(n => <option key={n} value={n}>Shelf {n}</option>)}
           </select>
         </label>
         <label>Alignment
@@ -549,7 +557,7 @@ export function GroupEditor({
                 ? neighborShifts.map((shift, i) => <p key={i}>{shift}</p>)
                 : <p>No other books move.</p>}
               <p className="clearance">
-                <span>Group width {preview.totalWidth} of {shelfWidth} mm</span>
+                <span>Group width {preview.totalWidth} of {config.width} mm</span>
                 <span>Span {preview.startOffset}–{preview.endOffset} mm</span>
               </p>
               {needsPartialGroupPermission && (

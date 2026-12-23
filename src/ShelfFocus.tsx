@@ -6,18 +6,21 @@ import {
 import { BindingDialog } from './BindingDialog'
 import { bindingCssVars, bindingDataAttrs, recordedDimensionsFor, resolveBinding, volumeBindingKey } from './binding'
 import { EnrichEditionDialog } from './EnrichEditionDialog'
-import type { CompletedBook, GuestLibrary, ShelfHistory } from './catalog'
+import { caseConfig, type CompletedBook, type GuestLibrary, type ShelfHistory } from './catalog'
 import { BookJournal } from './BookJournal'
 import { FormatMark, useBlobUrl } from './FormatMark'
 import { PanoramaSlice } from './PanoramaSlice'
 import { inspectionVolumes, relatedVolumes, type Volume } from './inspection'
 import { editionLabel, historyOf, overallRating } from './reading'
 import {
-  caseView, defaultDimensions, footprint, gapLabel, groupOf, isDefaultDimensions, isShelved, isShelfLocked,
-  locationName, onLockedShelf, placementCaseId, placeName, sameDimensions, shelfGaps, shelfHeight, shelfRow, shelfUnits, shelves, shelfWidth,
+  caseView, clearHeight, defaultDimensions, footprint, gapLabel, groupOf, isDefaultDimensions, isShelved, isShelfLocked,
+  locationName, onLockedShelf, placementCaseId, placeName, sameDimensions, shelfDividers, shelfGaps, shelfNumbers, shelfRow, shelfUnits,
   type Placement, type ReservedGap, type ShelfUnit,
 } from './nook'
-import { activeBookcases, DEFAULT_BOOKCASE_ID } from './scene/layout'
+import {
+  activeBookcases, DEFAULT_BOOKCASE_ID, defaultBookcaseConfig, DIVIDER_THICKNESS, sameBookcaseStructure,
+  type BookcaseConfig, type ShelfDivider,
+} from './scene/layout'
 import { leaningClip } from './ShelfEditor'
 import './focus.css'
 
@@ -75,6 +78,7 @@ function FocusBinding({
   margins,
   shelfLocked,
   active,
+  config,
   spineRef,
   onFocusSelect,
   onInspect,
@@ -85,6 +89,7 @@ function FocusBinding({
   margins: CSSProperties
   shelfLocked: boolean
   active: boolean
+  config: BookcaseConfig
   spineRef: Ref<HTMLButtonElement> | null
   onFocusSelect: () => void
   onInspect: () => void
@@ -95,21 +100,23 @@ function FocusBinding({
   const spineUrl = useBlobUrl(resolved.spineImage)
   const copyLocked = !!(copy.locked || shelfLocked)
   const fp = footprint(copy.dimensions, copy.orientation)
-  const customSize = !isDefaultDimensions(copy.dimensions)
+  // On the original case a standard volume fills its whole slot; everything else is drawn to scale.
+  const customSize = !isDefaultDimensions(copy.dimensions) || !sameBookcaseStructure(config, defaultBookcaseConfig)
+  const clear = clearHeight(config, copy.shelf)
   const showFaceArt = (copy.orientation === 'face-out' || copy.orientation === 'angled') && coverUrl
   const style: CSSProperties = plain
     ? {
       ...margins,
       ...bindingCssVars(resolved),
       ...(customSize ? {
-        width: `calc(var(--run) * ${fp.width / shelfWidth})`,
-        height: `calc(var(--shelf-h) * ${fp.height / shelfHeight})`,
+        width: `calc(var(--run) * ${fp.width / config.width})`,
+        height: `calc(var(--shelf-h) * ${fp.height / clear})`,
         minHeight: 0,
       } : {}),
     }
     : {
       ...bindingCssVars(resolved),
-      height: `${fp.height / shelfHeight * 100}%`,
+      height: `${fp.height / clear * 100}%`,
       ...(copy.orientation === 'leaning' ? { clipPath: leaningClip(copy) } : {}),
     }
   return (
@@ -153,6 +160,8 @@ function ShelfFocus({ library, history, onSaved, selected, caseId, exit, onCarry
   const bookcases = activeBookcases(library.bookcases)
   const browsing = selected ? placementCaseId(selected) : caseId ?? bookcases[0]?.id ?? DEFAULT_BOOKCASE_ID
   const view = useMemo(() => caseView(library, browsing), [library, browsing])
+  const config = caseConfig(library, browsing)
+  const numbers = shelfNumbers(config)
   const caseName = bookcases.length > 1 && bookcases.find(entry => entry.id === browsing)?.name
   const [shelf, setShelf] = useState(selected?.shelf ?? view.placements.find(isShelved)?.shelf ?? 1)
   const [zoom, setZoom] = useState(0)
@@ -163,9 +172,12 @@ function ShelfFocus({ library, history, onSaved, selected, caseId, exit, onCarry
   const entries: (
     | { kind: 'book'; offset: number; width: number; unit: ShelfUnit }
     | { kind: 'gap'; offset: number; width: number; gap: ReservedGap }
+    | { kind: 'divider'; offset: number; width: number; divider: ShelfDivider }
   )[] = [
     ...shelfUnits(filled).map(unit => ({ kind: 'book' as const, offset: unit.offset, width: unit.width, unit })),
     ...gaps.map(gap => ({ kind: 'gap' as const, offset: gap.offset, width: gap.width, gap })),
+    ...shelfDividers(config, shelf).map(divider =>
+      ({ kind: 'divider' as const, offset: divider.offset, width: DIVIDER_THICKNESS, divider })),
   ].sort((a, b) => a.offset - b.offset)
   const [index, setIndex] = useState(() => Math.max(0, selected ? filled.findIndex(p => p.copyId === selected.copyId) : 0))
   const active = filled[index]
@@ -199,23 +211,32 @@ function ShelfFocus({ library, history, onSaved, selected, caseId, exit, onCarry
         : <h2>Shelf Focus{caseName && <small> · {caseName}</small>}</h2>}
       {!inspecting && <div className="shelf-nav">
         <button aria-label="Previous shelf" disabled={shelf === 1} onClick={() => browse(-1)}><ChevronUp /></button>
-        <strong aria-live="polite">Shelf {shelf} of {shelves.length}{shelfLocked ? ' · Locked' : ''}</strong>
-        <button aria-label="Next shelf" disabled={shelf === shelves.length} onClick={() => browse(1)}><ChevronDown /></button>
+        <strong aria-live="polite">Shelf {shelf} of {numbers.length}{shelfLocked ? ' · Locked' : ''}</strong>
+        <button aria-label="Next shelf" disabled={shelf === numbers.length} onClick={() => browse(1)}><ChevronDown /></button>
         <Zoom value={zoom} set={setZoom} step={50} />
       </div>}
       <button onClick={exit} aria-label="Exit Shelf Focus"><X /></button>
     </div>
     <div hidden={inspecting}>
       <div className="shelf-window" key={shelf} role="group" aria-label={'Shelf ' + shelf}>
-        <div className="walnut" data-zoom={zoom}>
+        <div className="walnut" data-zoom={zoom} data-finish={config.finish}
+          data-custom={!sameBookcaseStructure(config, defaultBookcaseConfig) || undefined} style={{
+          '--shelf-scale': clearHeight(config, shelf) / Math.max(defaultBookcaseConfig.shelfHeights[0], ...config.shelfHeights),
+          '--width-scale': config.width / defaultBookcaseConfig.width,
+        } as CSSProperties}>
           {!entries.length && <span aria-hidden />}
           {entries.map((entry, slot) => {
             const previous = entries[slot - 1]
             const gapBefore = entry.offset - (previous ? previous.offset + previous.width : 0)
-            const trailing = slot === entries.length - 1 ? shelfWidth - entry.offset - entry.width : 0
+            const trailing = slot === entries.length - 1 ? config.width - entry.offset - entry.width : 0
             const margins = {
-              marginLeft: `calc(var(--run) * ${gapBefore / shelfWidth})`,
-              marginRight: `calc(var(--run) * ${trailing / shelfWidth})`,
+              marginLeft: `calc(var(--run) * ${gapBefore / config.width})`,
+              marginRight: `calc(var(--run) * ${trailing / config.width})`,
+            }
+            if (entry.kind === 'divider') {
+              const label = `Divider, ${entry.offset} mm from left`
+              return <span className="focus-divider" key={entry.divider.id} role="img" aria-label={label} title={label}
+                style={{ ...margins, width: `calc(var(--run) * ${entry.width / config.width})` }} />
             }
             if (entry.kind === 'gap') {
               const range = gapLabel(entry.gap)
@@ -223,7 +244,7 @@ function ShelfFocus({ library, history, onSaved, selected, caseId, exit, onCarry
                 ? `Reserved gap, ${range} · ${entry.gap.label}`
                 : `Reserved gap, ${range}`
               return <span className="reserved-slot" key={entry.gap.id} role="img" aria-label={label} title={label}
-                style={{ ...margins, width: `calc(var(--run) * ${entry.width / shelfWidth})` }}>
+                style={{ ...margins, width: `calc(var(--run) * ${entry.width / config.width})` }}>
                 <bdi>{entry.gap.label ?? 'Reserved'}</bdi>
               </span>
             }
@@ -240,6 +261,7 @@ function ShelfFocus({ library, history, onSaved, selected, caseId, exit, onCarry
                   margins={margins}
                   shelfLocked={shelfLocked}
                   active={active === copy}
+                  config={config}
                   spineRef={active === copy ? spine : null}
                   onFocusSelect={() => setIndex(filled.indexOf(copy))}
                   onInspect={() => { setIndex(filled.indexOf(copy)); inspect(true) }}
@@ -250,7 +272,7 @@ function ShelfFocus({ library, history, onSaved, selected, caseId, exit, onCarry
             if (unit.items.length === 1 && first.orientation === 'upright') return binding(first)
             return <div className="binding-stack" key={first.copyId} role={unit.items.length > 1 ? 'group' : undefined}
               aria-label={unit.items.length > 1 ? `Stack of ${unit.items.length} books` : undefined}
-              style={{ ...margins, width: `calc(var(--run) * ${unit.width / shelfWidth})` }}>
+              style={{ ...margins, width: `calc(var(--run) * ${unit.width / config.width})` }}>
               {unit.items.map(binding)}
             </div>
           })}

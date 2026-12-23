@@ -2,10 +2,13 @@ import { recordedDimensionsFor } from './binding'
 import type { CompletedBook, GuestLibrary } from './catalog'
 import { collectionsForWork, type ReaderCollection } from './collections'
 import { intendedVolumes } from './display'
-import { activeBookcases, DEFAULT_BOOKCASE_ID } from './scene/layout'
 import {
-  caseView, emptyProtection, isShelved, isShelfLocked, maxDepthOverhang, occupiedWidth,
-  shelfDepth, shelfGaps, shelfHeight, shelfRow, shelves, shelfUnits, shelfWidth, withCase,
+  activeBookcases, bookcaseConfigLimits, DEFAULT_BOOKCASE_ID, defaultBookcaseConfig, DIVIDER_THICKNESS,
+  resolveBookcaseConfig, type BookcaseConfig,
+} from './scene/layout'
+import {
+  caseView, emptyProtection, isShelved, isShelfLocked, occupiedWidth,
+  shelfDividers, shelfGaps, shelfNumbers, shelfRow, shelfUnits, takesUpright, withCase,
   type DisplayPlacement, type Placement, type ShelfProtection,
 } from './nook'
 import {
@@ -85,7 +88,6 @@ export type EffectiveShelfRule = {
   }
 }
 
-const validShelfNumbers = new Set(shelves.map(row => row[0].shelf))
 const validModes = new Set<OrganizationMode>(['manual', 'assisted', 'automatic'])
 const allowedRuleKeys = new Set([
   'bookcaseMode', 'bookcaseOrder', 'bookcaseDensity', 'shelfRules', 'assignments', 'decisions',
@@ -99,7 +101,8 @@ export function isOrganizationMode(value: unknown): value is OrganizationMode {
 }
 
 export function isValidShelfNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && validShelfNumbers.has(value)
+  // Rules cover every shelf a bookcase can have, so shrinking one never discards them.
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= bookcaseConfigLimits.shelfCount.max
 }
 
 export function formatDestination(target: DestinationLocation): string {
@@ -395,9 +398,11 @@ export function allowedShelvesForDestination(
   protection: ShelfProtection | undefined,
   target: DestinationLocation,
   modeFilter: 'automatic' | 'assisted' | 'all' = 'all',
+  config: BookcaseConfig = defaultBookcaseConfig,
 ): number[] {
-  const shelfNums = shelves.map(row => row[0].shelf)
+  const shelfNums = shelfNumbers(config)
   if (target.scope === 'shelf') {
+    if (!shelfNums.includes(target.shelf)) return []
     if (isShelfLocked(protection, target.shelf)) return []
     const shelfMode = effectiveShelfRule(rules, target.shelf).mode
     if (shelfMode === 'manual') return []
@@ -628,7 +633,9 @@ export function previewArrivals(
 ): ArrivalsPreview {
   // Arrivals join one bookcase: the one asked for, else the first one standing.
   const standing = activeBookcases(library.bookcases)
-  const caseId = (standing.find(entry => entry.id === options?.caseId) ?? standing[0])?.id
+  const entry = standing.find(b => b.id === options?.caseId) ?? standing[0]
+  const caseId = entry?.id
+  const config = resolveBookcaseConfig(entry)
   const view = caseView(library, caseId ?? DEFAULT_BOOKCASE_ID)
   const modeFilter = options?.modeFilter ?? 'all'
   const onlySet = options?.onlyBookIds ? new Set(options.onlyBookIds) : undefined
@@ -643,14 +650,13 @@ export function previewArrivals(
   )
 
   const shelfSlots = new Map<number, ShelfArrivalSlot>()
-  for (const [first] of shelves) {
-    const shelfNum = first.shelf
+  for (const shelfNum of shelfNumbers(config)) {
     const locked = isShelfLocked(protection, shelfNum)
     const effective = effectiveShelfRule(rules, shelfNum)
     const existingRow = shelfRow(view.placements, shelfNum)
     const gaps = shelfGaps(protection, shelfNum)
     const reservedMm = gaps.reduce((sum, gap) => sum + gap.width, 0)
-    const usableMm = Math.max(0, shelfWidth - reservedMm)
+    const usableMm = Math.max(0, config.width - reservedMm - shelfDividers(config, shelfNum).length * DIVIDER_THICKNESS)
     const usedBeforeMm = shelfUnits(existingRow).reduce((sum, unit) => sum + unit.width, 0)
     const preset = densityPreset(effective.density)
     const targetBudgetMm = locked ? usedBeforeMm : Math.floor(usableMm * preset.maxRatio)
@@ -664,7 +670,7 @@ export function previewArrivals(
       usedBeforeMm,
       remainingBudgetMm,
       addedCount: 0,
-      segments: locked ? [] : buildOpenSegments(existingRow, gaps),
+      segments: locked ? [] : buildOpenSegments(existingRow, gaps, config, shelfNum),
       placed: existingRow.map(copy => ({ ...copy })),
     })
   }
@@ -777,19 +783,19 @@ export function previewArrivals(
     const workId = workIdForVolume(volume.book.id)
     const copyId = volume.copyId ?? `arr-${volume.book.id}`
     const target = resolution.target!
-    const allowed = caseId === undefined ? [] : allowedShelvesForDestination(rules, protection, target, modeFilter)
+    const allowed = caseId === undefined ? [] : allowedShelvesForDestination(rules, protection, target, modeFilter, config)
     const dimensions = recordedDimensionsFor(volume.book, volume.book.id) ?? defaultBookDimensions
     const thickness = dimensions.thickness
-    const fitsUpright = thickness <= shelfWidth &&
-      dimensions.height <= shelfHeight &&
-      dimensions.depth <= shelfDepth + maxDepthOverhang
+    const missingShelf = caseId !== undefined && target.scope === 'shelf' && !shelfSlots.has(target.shelf)
+    const fitsUpright = (target.scope === 'shelf' ? [target.shelf] : shelfNumbers(config))
+      .some(shelf => takesUpright(config, shelf, dimensions))
 
     let placed: Placement | undefined
     let chosenSlot: ShelfArrivalSlot | undefined
     if (fitsUpright) {
       for (const shelfNum of allowed) {
         const slot = shelfSlots.get(shelfNum)
-        if (!slot || slot.locked || slot.remainingBudgetMm < thickness) continue
+        if (!slot || slot.locked || !takesUpright(config, shelfNum, dimensions) || slot.remainingBudgetMm < thickness) continue
         const segment = slot.segments.find(seg => seg.end - seg.cursor >= thickness)
         if (!segment) continue
         placed = withCase<Placement>({
@@ -832,7 +838,9 @@ export function previewArrivals(
       })
     } else {
       let reason: string
-      if (!fitsUpright) {
+      if (missingShelf) {
+        reason = `${formatDestination(target)} is not part of this bookcase. Change the collection destination or add a shelf.`
+      } else if (!fitsUpright) {
         reason = `Dimensions (${dimensions.thickness} × ${dimensions.height} × ${dimensions.depth} mm) exceed upright shelf clearance.`
       } else if (caseId === undefined) {
         reason = 'There is no bookcase in the nook. Add one from the floor plan.'
@@ -863,8 +871,7 @@ export function previewArrivals(
   }
 
   const items = waiting.map(volume => results.get(volume.book.id)!)
-  const shelfSummaries: ArrivalShelfSummary[] = shelves.map(([first]) => {
-    const slot = shelfSlots.get(first.shelf)!
+  const shelfSummaries: ArrivalShelfSummary[] = [...shelfSlots.values()].map(slot => {
     const usedAfterMm = shelfUnits(slot.placed).reduce((sum, unit) => sum + unit.width, 0)
     return {
       shelf: slot.shelf,

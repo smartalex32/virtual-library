@@ -6,7 +6,7 @@ import {
   type BindingCustomization, type BindingMaterial, type BindingPaletteId, type BindingWear,
   type CoverStyle, type FormatMarker, type SpineType,
 } from './binding'
-import { saveVolumeBinding, ShelfHistory, type CompletedBook, type GuestLibrary } from './catalog'
+import { caseConfig, saveVolumeBinding, ShelfHistory, type CompletedBook, type GuestLibrary } from './catalog'
 import { intendedVolumes, volumes } from './display'
 import { FormatMark, useBlobUrl } from './FormatMark'
 import {
@@ -15,7 +15,8 @@ import {
 } from './nook'
 import { checkOriginal, photoTypes } from './photo'
 import { editionLabel, ReadingError, type Edition } from './reading'
-import { ReservedGaps, Spines } from './ShelfEditor'
+import { DEFAULT_BOOKCASE_ID } from './scene/layout'
+import { ReservedGaps, ShelfDividers, shelfProps, Spines } from './ShelfEditor'
 import './binding.css'
 
 export function BindingDialog({
@@ -49,6 +50,7 @@ export function BindingDialog({
   // Resizing only considers the bookcase this copy stands in.
   const view = useMemo(() => placed && isShelved(placed) ? caseView(library, placementCaseId(placed)) : library,
     [library, placed])
+  const config = caseConfig(library, placed && isShelved(placed) ? placementCaseId(placed) : DEFAULT_BOOKCASE_ID)
   const key = volumeBindingKey(activeWork.id, volumeBookId)
   const savedEntry = activeWork.bindings?.[key]
   const savedBinding = savedEntry?.binding
@@ -118,8 +120,8 @@ export function BindingDialog({
 
   const resizePlan = useMemo(() => {
     if (!placed || !previewingResize || !parsedDimensions) return undefined
-    return previewResize(view.placements, volumeBookId, parsedDimensions, view.protection)
-  }, [placed, previewingResize, parsedDimensions, view, volumeBookId])
+    return previewResize(view.placements, volumeBookId, parsedDimensions, view.protection, config)
+  }, [placed, previewingResize, parsedDimensions, view, volumeBookId, config])
 
   const allVolumes = useMemo(() => intendedVolumes(library.books), [library.books])
   const titleFor = (bookId: string) => allVolumes.find(v => v.book.id === bookId)?.book.title ?? 'Book'
@@ -216,7 +218,7 @@ export function BindingDialog({
       if (!savedRecorded || !sameDimensions(savedRecorded, parsedDimensions)) {
         await saveVolumeBinding(activeWork.id, volumeBookId, { recordedDimensions: parsedDimensions })
       }
-      const saved = await history.resize(view.placements, volumeBookId, parsedDimensions, view.protection)
+      const saved = await history.resize(view.placements, volumeBookId, parsedDimensions, view.protection, config)
       const nextPlaced = saved.placements.find(p => p.bookId === volumeBookId)
       setPreviewingResize(false)
       onSaved(saved)
@@ -583,13 +585,16 @@ export function BindingDialog({
             {resizePlan.surface !== 'desk' ? (
               <div className="editor-row resize-shelf-preview">
                 <strong>Shelf {resizePlan.surface} · {resizePlan.problem ? 'Blocked' : 'Resize preview'}</strong>
-                <div className="shelf" role="group" aria-label="Resize shelf preview">
+                <div className="shelf" role="group" aria-label="Resize shelf preview"
+                  {...shelfProps(config, resizePlan.surface)}>
+                  <ShelfDividers config={config} shelf={resizePlan.surface} />
                   <Spines
                     books={allVolumes.map(v => v.book)}
                     placements={resizePlan.row}
                     highlight={resizePlan.problem ? undefined : volumeBookId}
+                    config={config}
                   />
-                  <ReservedGaps gaps={shelfGaps(view.protection, resizePlan.surface)} />
+                  <ReservedGaps gaps={shelfGaps(view.protection, resizePlan.surface)} config={config} />
                 </div>
               </div>
             ) : (

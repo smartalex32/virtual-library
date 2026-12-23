@@ -3,6 +3,7 @@ import {
   floorBoards, freestone, glow, ivyLeaf, leather, linen, panelling, pile, quarries, rug, rugFringe, tufting,
   stone, tartan, walnut, type Rng,
 } from './textures'
+import type { BookcaseFinish } from './layout'
 
 /** Shared materials. `userData.uv` gives metres per texture tile for box-projected UVs. */
 export function makeMaterials(rng: Rng, q: number) {
@@ -25,7 +26,31 @@ export function makeMaterials(rng: Rng, q: number) {
   }
   const n = (s: number) => new THREE.Vector2(s, s)
 
+  // Every finish is the same timber under another stain, so none adds a texture. The multipliers
+  // are linear and may pass 1, which lifts the dark walnut grain to a pale wood.
+  type Stain = [number, number, number]
+  const stained = (name: string, body: Stain, carved: Stain, back: Stain, trim: string, roughness: number) => {
+    const timber = (part: string, [red, green, blue]: Stain, rough: number, relief: number, tile: number) => {
+      const m = std(`${name} ${part}`, { map: wood.map, normalMap: wood.normal, roughness: rough, normalScale: n(relief) }, [tile, tile])
+      m.color.setRGB(red, green, blue)
+      return m
+    }
+    return {
+      body: timber('case', body, roughness, 0.31, 0.6),
+      carved: timber('carving', carved, roughness + 0.02, 0.6, 0.6),
+      back: timber('back', back, roughness + 0.14, 0.4, 0.5),
+      trim: std(`${name} trim`, { color: trim, metalness: 0.72, roughness: 0.42 }),
+    }
+  }
+  const finishes = {
+    'ebonized-oak': stained('ebonized oak', [0.2, 0.24, 0.32], [0.3, 0.35, 0.44], [0.4, 0.42, 0.46], '#b08d4c', 0.4),
+    'warm-cherry': stained('warm cherry', [1.6, 1.12, 0.86], [1.38, 0.95, 0.72], [1.4, 1.02, 0.8], '#b98a48', 0.42),
+    'aged-pine': stained('aged pine', [2.7, 2.95, 2.75], [2.35, 2.5, 2.3], [2.1, 2.15, 1.9], '#8d6a35', 0.62),
+  }
+
   return {
+    /** Bookcase finishes other than the room's own walnut. */
+    finishes,
     floor: std('floor', { map: floor.map, normalMap: floor.normal, roughnessMap: floor.rough, roughness: 1, normalScale: n(0.26) }, [2, 2]),
     ceiling: std('ceiling', { map: floor.map, normalMap: floor.normal, color: '#ba8663', roughness: 0.85 }, [2, 2]),
     panel: std('panelling', { map: panel.map, normalMap: panel.normal, roughness: 0.76, normalScale: n(0.56) }, [1.05, 4.2]),
@@ -62,3 +87,10 @@ export function makeMaterials(rng: Rng, q: number) {
 }
 
 export type Materials = ReturnType<typeof makeMaterials>
+
+/** What a bookcase of this finish is made of. Walnut borrows the room's own timber and brass. */
+export function bookcaseMaterials(mat: Materials, finish: BookcaseFinish) {
+  return finish === 'walnut'
+    ? { body: mat.walnut, carved: mat.oak, back: mat.caseBack, trim: mat.agedBrass }
+    : mat.finishes[finish]
+}

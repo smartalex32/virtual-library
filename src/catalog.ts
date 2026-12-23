@@ -31,15 +31,18 @@ import {
   normalizeIsbn, type EditionEnrichment, type EnrichmentFieldKey, type EnrichmentMatch,
 } from './enrichment'
 import {
-  normalizeBookcases, planBookcaseTransfer, planBookcaseUnshelving, previewBookcaseAdd, previewBookcaseMove,
-  requireValidRoom, sameBookcases, type RoomContents,
+  normalizeBookcases, planBookcaseTransfer, planBookcaseUnshelving, previewBookcaseAdd, previewBookcaseCustomization,
+  previewBookcaseMove, requireValidRoom, sameBookcases, type CustomizationMode, type RoomContents,
 } from './bookcases'
-import { activeBookcases, DEFAULT_BOOKCASE_ID, type Bookcase, type BookcasePose } from './scene/layout'
+import {
+  activeBookcases, bookcaseConfigLimits, DEFAULT_BOOKCASE_ID, resolveBookcaseConfig,
+  type Bookcase, type BookcaseConfig, type BookcasePose,
+} from './scene/layout'
 import {
   casePlacements, caseProtection, caseView, emptyProtection, filterProtection, isShelved, isShelfLocked,
   isValidDimensions, normalizeGroups, normalizeProtection, occupiedHeight, onLockedShelf, placementCaseId, PlacementConflict, planPlacement, planReservedGap, planShelfGroup, replaceCaseProtection,
   previewCompact, previewDesk, previewGroupHeight, previewGroupMove, previewMove, previewResize, sameGroups, sameProtection,
-  settleShelfRemoval, shelfRow, shelves, splitSavedGroups, validateArrangement, withCase,
+  settleShelfRemoval, shelfNumbers, shelfRow, splitSavedGroups, validateArrangement, withCase,
   type Destination, type Dimensions, type DisplayPlacement, type GroupDestination, type Placement,
   type Position, type ShelfGroup, type ShelfProtection,
 } from './nook'
@@ -175,6 +178,11 @@ export type GuestLibrary = {
   bookcases?: Bookcase[]
 }
 
+/** How a bookcase is built: its size, shelves, dividers and finish. */
+export function caseConfig(library: Pick<GuestLibrary, 'bookcases'>, caseId: string): BookcaseConfig {
+  return resolveBookcaseConfig(activeBookcases(library.bookcases).find(entry => entry.id === caseId))
+}
+
 /** The bookcase to use: the one asked for, else the first one standing. */
 function requireBookcase(library: GuestLibrary, caseId?: string) {
   const bookcases = activeBookcases(library.bookcases)
@@ -265,7 +273,7 @@ export function placeBook(bookId: string, position: Position, caseId?: string) {
     }
     const dims = initialDimensionsFor(volume.book, bookId)
     const view = caseView(library, target)
-    const copy = withCase(planPlacement(view.placements, bookId, position, volume.copyId, view.protection, dims), target)
+    const copy = withCase(planPlacement(view.placements, bookId, position, volume.copyId, view.protection, dims, caseConfig(library, target)), target)
     if (!library.placements.includes(copy)) {
       await result(placements.add(copy))
       library.placements.push(copy)
@@ -1722,12 +1730,12 @@ export function ungroupCopies(groupId: string) {
 }
 
 export function setShelfLocked(shelf: number, locked: boolean, caseId?: string) {
-  if (!shelves.some(row => row[0].shelf === shelf)) {
-    return Promise.reject(new PlacementConflict('Choose a shelf on the bookcase.'))
-  }
   return transact('readwrite', async (books, placements) => {
     const library = await snapshot(books, placements)
     const target = requireBookcase(library, caseId)
+    if (!shelfNumbers(caseConfig(library, target)).includes(shelf)) {
+      throw new PlacementConflict('Choose a shelf on the bookcase.')
+    }
     const current = caseProtection(library.protection, target)
     const lockedShelves = locked
       ? [...current.lockedShelves, shelf]
@@ -1764,7 +1772,7 @@ export function reserveGap(draft: { shelf: number; offset: number; width: number
     const library = await snapshot(books, placements)
     const target = requireBookcase(library, caseId)
     const current = caseProtection(library.protection, target)
-    const gap = planReservedGap(casePlacements(library.placements, target), current, draft)
+    const gap = planReservedGap(casePlacements(library.placements, target), current, draft, undefined, caseConfig(library, target))
     await saveProtectionRules(books.transaction.objectStore(protectionStore),
       replaceCaseProtection(library.protection, target, { ...current, reservedGaps: [...current.reservedGaps, gap] }))
     return snapshot(books, placements)
@@ -1805,7 +1813,7 @@ type ShelfChange = {
   saveSnapshotName?: string
 }
 
-/** A bookcase moved, added or removed, with everything it carries. */
+/** A bookcase moved, customized, added or removed, with everything it carries. */
 type RoomChange = { before: RoomState; after: RoomState }
 type RoomState = RoomContents & { bookcases: Bookcase[] }
 
@@ -1988,6 +1996,7 @@ export class ShelfHistory {
     protection: ShelfProtection = emptyProtection,
     initialDimensions?: Dimensions,
     toCaseId?: string,
+    config?: BookcaseConfig,
   ) {
     const current = placements.find(p => p.bookId === bookId)
     const caseId = toCaseId ?? (current && isShelved(current) ? placementCaseId(current) : DEFAULT_BOOKCASE_ID)
@@ -1996,7 +2005,7 @@ export class ShelfHistory {
       : [target.shelf]
     const before: DisplayPlacement[] = targetShelves.flatMap(s => shelfRow(placements, s))
     if (current && !isShelved(current)) before.push(current)
-    const movedRow = previewMove(placements, bookId, target, crypto.randomUUID(), protection, initialDimensions)
+    const movedRow = previewMove(placements, bookId, target, crypto.randomUUID(), protection, initialDimensions, config)
     // Leaving a stack settles whatever rested above the volume.
     const after: DisplayPlacement[] = current && isShelved(current) && current.shelf !== target.shelf
       ? [...shelfRow(settleShelfRemoval(placements, [bookId], protection), current.shelf), ...movedRow]
@@ -2016,8 +2025,9 @@ export class ShelfHistory {
     bookId: string,
     dimensions: Dimensions,
     protection: ShelfProtection = emptyProtection,
+    config?: BookcaseConfig,
   ) {
-    const preview = previewResize(placements, bookId, dimensions, protection)
+    const preview = previewResize(placements, bookId, dimensions, protection, config)
     if (preview.problem) throw new PlacementConflict(preview.problem)
     if (preview.unchanged) throw new PlacementConflict('This copy already has those display dimensions.')
     const targetShelves = preview.surface === 'desk' ? [] : [preview.surface]
@@ -2040,8 +2050,9 @@ export class ShelfHistory {
     bookIds: string[],
     targetHeight: number,
     protection: ShelfProtection = emptyProtection,
+    config?: BookcaseConfig,
   ) {
-    const preview = previewGroupHeight(placements, bookIds, targetHeight, protection)
+    const preview = previewGroupHeight(placements, bookIds, targetHeight, protection, config)
     if (preview.conflicts.length) throw new PlacementConflict(preview.conflicts[0].reason)
     if (preview.unchanged) throw new PlacementConflict('These books already stand at that height.')
     return this.accept({
@@ -2060,13 +2071,14 @@ export class ShelfHistory {
     target: GroupDestination,
     protection: ShelfProtection = emptyProtection,
     options?: { allowSplit?: boolean; groups?: ShelfGroup[] },
+    config?: BookcaseConfig,
   ) {
     const uniqueIds = [...new Set(bookIds)]
     const selected = uniqueIds.map(id => placements.find(p => p.bookId === id))
     if (selected.length < 2 || selected.some(p => !p || !isShelved(p))) {
       throw new PlacementConflict('Select at least two shelved books to move together.')
     }
-    const preview = previewGroupMove(placements, uniqueIds, target, protection, options?.groups)
+    const preview = previewGroupMove(placements, uniqueIds, target, protection, options?.groups, config)
     const sourceShelves = (selected as Placement[]).map(p => p.shelf)
 
     if (preview.kind === 'split-required') {
@@ -2114,9 +2126,10 @@ export class ShelfHistory {
     placements: DisplayPlacement[],
     shelf: number,
     protection: ShelfProtection = emptyProtection,
+    config?: BookcaseConfig,
   ) {
     const before = shelfRow(placements, shelf)
-    const after = previewCompact(placements, shelf, protection)
+    const after = previewCompact(placements, shelf, protection, config)
     if (before.every((copy, index) => samePlacement(copy, after[index]))) {
       throw new PlacementConflict(`Shelf ${shelf} is already compact.`)
     }
@@ -2206,8 +2219,8 @@ export class ShelfHistory {
         `Applying this arrangement splits saved group${label}. Allow splitting groups or adjust density first.`,
       )
     }
-    const allShelves = shelves.map(row => row[0].shelf)
     const caseId = preview.caseId ?? requireBookcase(library)
+    const allShelves = shelfNumbers(caseConfig(library, caseId))
     const beforeShelved = casePlacements(library.placements, caseId)
     const afterShelved = preview.placements.filter(isShelved).map(copy => (
       copy.copyId.startsWith('org-') ? { ...copy, copyId: crypto.randomUUID() } : { ...copy }
@@ -2247,7 +2260,13 @@ export class ShelfHistory {
         reservedGaps.some(gap => !standing.has(placementCaseId(gap)))) {
       throw new PlacementConflict('This layout uses a bookcase that is no longer in the nook.')
     }
-    const allShelves = shelves.map(row => row[0].shelf)
+    try {
+      validateArrangement(normalized.placements, new Set(normalized.placements.map(p => p.bookId)),
+        normalized.protection, normalized.groups, activeBookcases(library.bookcases))
+    } catch {
+      throw new PlacementConflict('This layout was saved for a bookcase of another size. Change the bookcase back to restore it.')
+    }
+    const allShelves = Array.from({ length: bookcaseConfigLimits.shelfCount.max }, (_, i) => i + 1)
     const before = library.placements.map(p => ({ ...p }))
     const after = normalized.placements.map(p => ({ ...p }))
     const trackedBookIds = [...new Set([...before.map(p => p.bookId), ...after.map(p => p.bookId)])]
@@ -2299,6 +2318,15 @@ export class ShelfHistory {
     const preview = previewBookcaseAdd(library.bookcases, draft, crypto.randomUUID())
     if (preview.problem) throw new PlacementConflict(preview.problem)
     return this.acceptRoom(library, preview.bookcases)
+  }
+
+  /** Rebuild a bookcase around its books, moving or unshelving those that no longer fit. */
+  async customizeBookcase(library: GuestLibrary, caseId: string, config: BookcaseConfig, mode: CustomizationMode = 'reflow') {
+    const preview = previewBookcaseCustomization(library, caseId, config, mode)
+    if (preview.unchanged) throw new PlacementConflict('The bookcase is already built this way.')
+    if (preview.problem) throw new PlacementConflict(preview.problem)
+    const { placements, protection, groups } = preview
+    return this.acceptRoom(library, preview.bookcases, preview.materialOnly ? undefined : { placements, protection, groups })
   }
 
   /** Take a bookcase away once the reader has chosen what happens to its books. */

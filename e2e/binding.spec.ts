@@ -184,7 +184,7 @@ test.describe('3D Explore personalized bindings', () => {
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.getByRole('button', { name: 'Explore' }).click()
     await expect(page.getByRole('button', { name: 'Entrance' })).toHaveAttribute('aria-current', 'location', { timeout: 25_000 })
-    await page.getByRole('button', { name: 'Bookcase' }).click()
+    await page.getByRole('button', { name: 'Bookcase', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Bookcase', exact: true })).toHaveAttribute('aria-current', 'location', { timeout: 25_000 })
     await page.getByRole('button', { name: 'Face bookcase' }).press('Enter')
     await expect(page.getByLabel('Reading Nook view')).toBeVisible()

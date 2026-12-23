@@ -1,12 +1,13 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { intendedVolumes, volumes } from './display'
 import { FocusButton } from './ShelfFocus'
 import { Carry, type Carrying } from './Carry'
 import { Explore } from './Explore'
-import { BookCopy, Layers, Lock, Map as MapIcon, Plus, Redo2, Route, SlidersHorizontal, Undo2 } from 'lucide-react'
-import { saveShelfGroup, ShelfHistory, ungroupCopies, type CompletedBook, type GuestLibrary } from './catalog'
+import { BookCopy, Layers, Lock, Map as MapIcon, Plus, Redo2, Route, Ruler, SlidersHorizontal, Undo2 } from 'lucide-react'
+import { caseConfig, saveShelfGroup, ShelfHistory, ungroupCopies, type CompletedBook, type GuestLibrary } from './catalog'
 import { previewArrivals } from './destinations'
-import { ReservedGaps, ShelfEditor, Spines } from './ShelfEditor'
+import { CustomizeBookcaseDialog } from './CustomizeBookcaseDialog'
+import { ReservedGaps, ShelfDividers, ShelfEditor, shelfProps, Spines } from './ShelfEditor'
 import { FloorPlanDialog } from './FloorPlanDialog'
 import { GroupEditor } from './GroupEditor'
 import { OrganizeDialog } from './OrganizeDialog'
@@ -17,10 +18,10 @@ import { ReadingError } from './reading'
 import { bindingCssVars, bindingDataAttrs, initialDimensionsFor, resolveBinding } from './binding'
 import { FormatMark } from './FormatMark'
 import {
-  casePlacements, caseView, hasOpenQuickSlot, isDefaultDimensions, isShelved, isShelfLocked, locationName,
-  placementCaseId, placeName, PlacementConflict, shelfGaps, shelfRow, shelves, type Destination, type GroupDestination, type Position,
+  casePlacements, caseShelves, caseView, hasOpenQuickSlot, isDefaultDimensions, isShelved, isShelfLocked, locationName,
+  placementCaseId, placeName, PlacementConflict, shelfGaps, shelfRow, type Destination, type GroupDestination, type Position,
 } from './nook'
-import { activeBookcases, bookcaseLocation, DEFAULT_BOOKCASE_ID } from './scene/layout'
+import { activeBookcases, bookcaseDimensions3D, bookcaseLocation, DEFAULT_BOOKCASE_ID } from './scene/layout'
 import armchair from './armchair.svg'
 import table from './table.svg'
 import './nook.css'
@@ -65,6 +66,8 @@ export function ReadingNook({
   const [chosenCase, setChosenCase] = useState<string>()
   const [planning, setPlanning] = useState(false)
   const planTrigger = useRef<HTMLButtonElement>(null)
+  const [customizing, setCustomizing] = useState(false)
+  const customizeTrigger = useRef<HTMLButtonElement>(null)
   // A book already on a shelf is edited in its own bookcase.
   const selectedCopy = catalog.placements.find(p => p.bookId === (selected ?? carrying?.book)?.id)
   const active = bookcases.find(entry => entry.id === (selectedCopy && isShelved(selectedCopy)
@@ -74,6 +77,7 @@ export function ReadingNook({
   const library = useMemo(() => caseView(room3d, activeId), [room3d, activeId])
   const seriesView = useMemo(() => caseView(catalog, activeId), [catalog, activeId])
   const { books, placements } = library
+  const config = caseConfig(catalog, activeId)
   const [precise, setPrecise] = useState(false)
   const [protecting, setProtecting] = useState(false)
   const [organizing, setOrganizing] = useState(false)
@@ -95,8 +99,8 @@ export function ReadingNook({
   const shelvedCount = placements.filter(isShelved).length
   const editing = precise || !!current ||
     (!!selectedDimensions && !isDefaultDimensions(selectedDimensions)) ||
-    (!!selected && shelves.every(row =>
-      row.every(position => !hasOpenQuickSlot(placements, library.protection, position)),
+    (!!selected && caseShelves(config).every(row =>
+      row.every(position => !hasOpenQuickSlot(placements, library.protection, position, config, selectedDimensions)),
     ))
   const [preview, setPreview] = useState<Position>()
   const [saving, setSaving] = useState(false)
@@ -155,7 +159,7 @@ export function ReadingNook({
       const saved = await history.confirmGroup(placements, bookIds, target, library.protection, {
         allowSplit,
         groups: library.groups,
-      })
+      }, config)
       const movedSurfaces = new Set(
         bookIds
           .map(id => saved.placements.find(p => p.bookId === id))
@@ -234,7 +238,7 @@ export function ReadingNook({
         saved = await history[action]()
         text = action === 'undo' ? 'Shelf change undone.' : 'Shelf change redone.'
       } else {
-        saved = await history.confirm(placements, selected!.id, action, library.protection, selectedDimensions, activeId)
+        saved = await history.confirm(placements, selected!.id, action, library.protection, selectedDimensions, activeId, config)
         const copy = saved.placements.find(p => p.bookId === selected!.id)!
         text = `${current ? 'Moved' : 'Placed'} “${selected!.title}” on ${placeName(copy, saved.bookcases)}.`
       }
@@ -302,6 +306,13 @@ export function ReadingNook({
           {!demo && !carrying && <button ref={planTrigger} className="secondary floorplan-trigger" aria-haspopup="dialog" onClick={openPlan}>
             <MapIcon size={17} aria-hidden />Floor plan
           </button>}
+          {!demo && !carrying && active && <button ref={customizeTrigger} className="secondary customize-trigger" aria-haspopup="dialog" onClick={() => {
+            setError('')
+            setNotice(undefined)
+            setCustomizing(true)
+          }}>
+            <Ruler size={17} aria-hidden />Customize bookcase
+          </button>}
           {!demo && !carrying && active && <button ref={protectTrigger} className="secondary protect-trigger" onClick={() => setProtecting(true)}>
             <Lock size={17} aria-hidden />Protect shelves
           </button>}
@@ -356,10 +367,10 @@ export function ReadingNook({
           <span aria-live="polite">{bookcaseLocation(active)}</span>
         </div>
       )}
-      {grouping ? <GroupEditor catalog={catalog} library={library} saving={saving}
+      {grouping ? <GroupEditor catalog={catalog} library={library} config={config} saving={saving}
         confirm={saveGroupMove} saveGroup={persistGroup} ungroup={removeSavedGroup}
         cancel={cancelGroup} clearError={() => setError('')} coordinate={coordinate} />
-        : selected && editing ? <ShelfEditor key={activeId} {...library} selected={selected} start={current && isShelved(current) ? current : preview}
+        : selected && editing ? <ShelfEditor key={activeId} {...library} config={config} selected={selected} start={current && isShelved(current) ? current : preview}
         initialDimensions={selectedDimensions}
         saving={saving} confirm={save} onDesk={() => save('desk', selected.id)}
         onUnshelve={current ? unshelve : undefined} cancel={cancel} clearError={() => setError('')} /> : <>
@@ -370,29 +381,34 @@ export function ReadingNook({
           {!active ? <div className="no-bookcase">
             <p><strong>No bookcase stands here.</strong> Your books are safe in the catalog.</p>
             {!demo && !carrying && !selected && <button onClick={openPlan}>Add bookcase</button>}
-          </div> : <div className="bookcase">
-            {shelves.map(row => {
-              const shelfNum = row[0].shelf
+          </div> : <div className="bookcase" data-finish={config.finish} style={{
+            '--case-scale': bookcaseDimensions3D(config).outerWidth / bookcaseDimensions3D().outerWidth,
+          } as CSSProperties}>
+            {caseShelves(config).map((row, shelfIndex) => {
+              const shelfNum = shelfIndex + 1
+              const { style, ...finish } = shelfProps(config, shelfNum)
               const locked = isShelfLocked(library.protection, shelfNum)
               const gaps = shelfGaps(library.protection, shelfNum)
               return (
-                <div className="shelf" key={shelfNum} data-locked={locked || undefined}>
-                  <Spines books={books} placements={shelfRow(placements, shelfNum)} />
-                  <ReservedGaps gaps={gaps} />
+                <div className="shelf" key={shelfNum} data-locked={locked || undefined} {...finish}
+                  style={{ ...style, gridTemplateColumns: `repeat(${Math.floor(config.width / 30)}, ${3000 / config.width}%)` }}>
+                  <ShelfDividers config={config} shelf={shelfNum} />
+                  <Spines books={books} placements={shelfRow(placements, shelfNum)} config={config} />
+                  <ReservedGaps gaps={gaps} config={config} />
                   {locked && (
                     <span className="shelf-lock-badge" role="img" aria-label={`Shelf ${shelfNum} locked`} title={`Shelf ${shelfNum} locked`}>
                       <Lock size={12} aria-hidden />
                     </span>
                   )}
-                  {selected && row.map((position, index) => {
-                    if (!hasOpenQuickSlot(placements, library.protection, position)) return null
+                  {selected && row.map(position => {
+                    if (!hasOpenQuickSlot(placements, library.protection, position, config, selectedDimensions)) return null
                     const name = locationName(position)
                     return (
-                      <label className="space" key={name} style={{ gridColumn: index + 1 }}>
+                      <label className="space" key={name} style={{ gridColumn: position.offset / 30 + 1 }}>
                         <input type="radio" name="position" aria-label={name}
-                          checked={position === preview} disabled={saving}
+                          checked={position.shelf === preview?.shelf && position.offset === preview.offset} disabled={saving}
                           onChange={() => { setPreview(position); setError('') }} />
-                        {position === preview
+                        {position.shelf === preview?.shelf && position.offset === preview.offset
                           ? <span className="spine" data-binding={parseInt(selected.id[0], 16) % 3}
                             style={resolvedSelected ? bindingCssVars(resolvedSelected) : undefined}
                             {...(resolvedSelected ? bindingDataAttrs(resolvedSelected) : {})}
@@ -492,6 +508,24 @@ export function ReadingNook({
           }}
         />
       )}
+      {customizing && !demo && !selected && !grouping && !carrying && (
+        <CustomizeBookcaseDialog
+          library={catalog}
+          history={history}
+          caseId={activeId}
+          onCase={setChosenCase}
+          onSaved={(saved, text) => {
+            setNotice({ library: saved, text })
+            onSaved?.(saved)
+            setCustomizing(false)
+            requestAnimationFrame(() => customizeTrigger.current?.focus())
+          }}
+          exit={() => {
+            setCustomizing(false)
+            requestAnimationFrame(() => customizeTrigger.current?.focus())
+          }}
+        />
+      )}
       {protecting && !demo && !selected && !grouping && !carrying && (
         <ShelfProtectionDialog
           key={activeId}
@@ -512,6 +546,7 @@ export function ReadingNook({
         <SeriesCoordinatorDialog
           library={seriesView}
           catalog={catalog}
+          caseId={activeId}
           history={history}
           initialBookIds={series.bookIds}
           initialGroupId={series.groupId}

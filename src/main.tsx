@@ -21,7 +21,7 @@ import { Credit } from './OmnibusEditor'
 import { historyOf, overallRating } from './reading'
 import { ReadingNook } from './ReadingNook'
 import type { Carrying } from './Carry'
-import { isShelved, onLockedShelf, placeName, shelves } from './nook'
+import { caseShelves, isShelved, onLockedShelf, placeName } from './nook'
 import { activeBookcases } from './scene/layout'
 import './style.css'
 
@@ -144,8 +144,9 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
   const historyTrigger = useRef<HTMLButtonElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const results = searchCompletedBooks(books, query)
-  const cases = activeBookcases(library.bookcases).length
-  const full = placements.filter(isShelved).length >= shelves.flat().length * cases
+  const furnished = activeBookcases(library.bookcases)
+  const cases = furnished.length
+  const full = placements.filter(isShelved).length >= furnished.flatMap(entry => caseShelves(entry.config).flat()).length
   function placementButton(book: CompletedBook, placed: boolean) {
     if (book.display?.archived) return null
     if (!cases) return <span>No bookcase</span>

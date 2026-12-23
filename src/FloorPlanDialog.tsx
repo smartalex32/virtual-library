@@ -6,7 +6,7 @@ import type { GuestLibrary, ShelfHistory } from './catalog'
 import { casePlacements } from './nook'
 import {
   armchair, bookcaseFootprint, bookcaseLocation, doorways, facingNormal, overlaps, pilasters, room,
-  roomStops, teaTable, windowBay, type BookcasePose, type Rect,
+  roomStops, teaTable, windowBay, type Rect, type SizedPose,
 } from './scene/layout'
 import './floorplan.css'
 
@@ -27,7 +27,7 @@ function Door({ x, z, width, into }: { x: number; z: number; width: number; into
 
 /** One case: its body, a bar along the open shelves, and how many books it holds. */
 function CaseShape({ pose, label, className, onClick }: {
-  pose: BookcasePose; label: string; className: string; onClick?: () => void
+  pose: SizedPose; label: string; className: string; onClick?: () => void
 }) {
   const own = box(bookcaseFootprint(pose))
   const n = facingNormal(pose.facing)
@@ -50,8 +50,10 @@ function CaseShape({ pose, label, className, onClick }: {
 
 function Plan({ planner }: { planner: Planner }) {
   const { bookcases, entry, mode, pose, preview, library } = planner
+  // A bookcase keeps its own size as it moves; a new one starts at the original size.
+  const sized: SizedPose = { ...pose, config: mode === 'add' ? undefined : entry?.config }
   const ghost = mode !== 'remove' && !(mode === 'move' && preview.unchanged) && Number.isFinite(pose.x) && Number.isFinite(pose.z)
-  const shape = ghost ? bookcaseFootprint(pose) : undefined
+  const shape = ghost ? bookcaseFootprint(sized) : undefined
   const count = (id: string) => casePlacements(library.placements, id).length
   const stops = roomStops(preview.problem || mode === 'remove' ? bookcases : preview.bookcases)
 
@@ -60,7 +62,7 @@ function Plan({ planner }: { planner: Planner }) {
     const matrix = event.currentTarget.getScreenCTM()
     if (!matrix) return
     const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse())
-    planner.place(centreBookcase({ x: point.x / cm, z: point.y / cm }, pose.facing))
+    planner.place(centreBookcase({ x: point.x / cm, z: point.y / cm }, pose.facing, sized.config))
   }
 
   const bay = `M${windowBay.minX * cm} ${room.minZ * cm}l22 ${-windowBay.depth * cm}H${windowBay.maxX * cm - 22}L${windowBay.maxX * cm} ${room.minZ * cm}Z`
@@ -97,7 +99,7 @@ function Plan({ planner }: { planner: Planner }) {
     {bookcases.map(b => <CaseShape key={b.id} pose={b} label={String(count(b.id))}
       className={`plan-case${b === entry && mode !== 'add' ? ' is-chosen' : ''}${ghost && mode === 'move' && b === entry ? ' is-leaving' : ''}${mode === 'remove' && b === entry ? ' is-removing' : ''}`}
       onClick={bookcases.length > 1 && b !== entry && mode !== 'add' ? () => planner.choose(b.id) : undefined} />)}
-    {ghost && <CaseShape pose={pose} label={mode === 'add' ? 'New' : String(planner.books)}
+    {ghost && <CaseShape pose={sized} label={mode === 'add' ? 'New' : String(planner.books)}
       className={`plan-case plan-ghost is-${preview.status}`} />}
   </svg>
 }

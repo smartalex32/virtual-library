@@ -1,4 +1,7 @@
-import { DEFAULT_BOOKCASE_ID, deskBook, type Bookcase } from './scene/layout'
+import {
+  DEFAULT_BOOKCASE_ID, defaultBookcaseConfig, deskBook, DIVIDER_THICKNESS, resolveBookcaseConfig,
+  type Bookcase, type BookcaseConfig, type ShelfDivider,
+} from './scene/layout'
 
 // Dimensions and offsets in millimetres. Without physical measurements, each
 // upright copy uses the same fallback size, with ten quick placement guides per shelf.
@@ -31,6 +34,7 @@ export function isDefaultDimensions(d: unknown): boolean {
 export function sameDimensions(a: Dimensions, b: Dimensions): boolean {
   return a.thickness === b.thickness && a.height === b.height && a.depth === b.depth
 }
+// The original case. A customized one passes its own `BookcaseConfig` to the planners below.
 export const shelfWidth = 300
 /** Clear height under the shelf above: 7 stacked 30 mm copies fit, an eighth does not. */
 export const shelfHeight = 225
@@ -227,7 +231,7 @@ export function orientationLabel(orientation: ShelfOrientation) {
 export type Footprint = { width: number; height: number; depth: number; overhang: number }
 
 /** Space a copy takes along the shelf, up toward the next shelf and back from the front, in mm. */
-export function footprint(dimensions: Dimensions, orientation: ShelfOrientation): Footprint {
+export function footprint(dimensions: Dimensions, orientation: ShelfOrientation, shelfDepthMm = shelfDepth): Footprint {
   const { thickness: t, height: h, depth: d } = dimensions
   const lean = leanAngleDeg * Math.PI / 180
   const yaw = angledYawDeg * Math.PI / 180
@@ -250,7 +254,7 @@ export function footprint(dimensions: Dimensions, orientation: ShelfOrientation)
       default: return { width: t, height: h, depth: d }
     }
   })()
-  return { ...box, overhang: Math.max(0, box.depth - shelfDepth) }
+  return { ...box, overhang: Math.max(0, box.depth - shelfDepthMm) }
 }
 
 export function occupiedWidth(copy: Pick<Placement, 'dimensions' | 'orientation'>) {
@@ -317,12 +321,17 @@ export function gapLabel(gap: Pick<ReservedGap, 'offset' | 'width'>): string {
   return `${gap.offset}–${gap.offset + gap.width} mm`
 }
 
+/** Whether an upright copy of this size could be placed at a quick position. */
 export function hasOpenQuickSlot(
   placements: DisplayPlacement[],
   protection: ShelfProtection | undefined,
   position: Position,
+  config: BookcaseConfig = defaultBookcaseConfig,
+  dimensions: Dimensions = defaultDimensions,
 ): boolean {
-  return !isShelfLocked(protection, position.shelf) &&
+  return takesUpright(config, position.shelf, dimensions) &&
+    caseShelves(config).some(row => row.some(p => p.shelf === position.shelf && p.offset === position.offset)) &&
+    !isShelfLocked(protection, position.shelf) &&
     !occupant(placements, position) &&
     !gapAt(protection, position)
 }
@@ -453,6 +462,41 @@ export const shelves = [1, 2, 3].map(shelf =>
   })),
 )
 
+// ── Customized bookcases ───────────────────────────────────────────────────
+
+export function shelfNumbers(config: BookcaseConfig = defaultBookcaseConfig): number[] {
+  return config.shelfHeights.map((_, i) => i + 1)
+}
+
+/** Clear height of a shelf, or 0 when the case has no such shelf. */
+export function clearHeight(config: BookcaseConfig, shelf: number): number {
+  return config.shelfHeights[shelf - 1] ?? 0
+}
+
+export function shelfDividers(config: BookcaseConfig | undefined, shelf: number): ShelfDivider[] {
+  return (config?.dividers ?? []).filter(d => d.shelf === shelf).sort((a, b) => a.offset - b.offset)
+}
+
+/** The divider standing anywhere in this run of shelf. */
+export function dividerAt(config: BookcaseConfig | undefined, shelf: number, offset: number, width: number) {
+  return shelfDividers(config, shelf).find(d => d.offset < offset + width && d.offset + DIVIDER_THICKNESS > offset)
+}
+
+/** Quick positions on every shelf, leaving out those a divider crosses. */
+export function caseShelves(config: BookcaseConfig = defaultBookcaseConfig): Position[][] {
+  return shelfNumbers(config).map(shelf =>
+    Array.from({ length: Math.floor(config.width / size.thickness) }, (_, index) => ({
+      shelf, offset: index * size.thickness,
+    })).filter(({ offset }) => !dividerAt(config, shelf, offset, size.thickness)))
+}
+
+/** Whether a copy could stand upright on this shelf, given room beside its neighbours. */
+export function takesUpright(config: BookcaseConfig, shelf: number, { thickness, height, depth }: Dimensions) {
+  return thickness <= config.width && height <= clearHeight(config, shelf) && depth <= config.depth + maxDepthOverhang
+}
+
+const dividerMessage = 'A divider stands in this position. Choose another position.'
+
 export function locationName(position: Position | DisplayPlacement) {
   if ('surface' in position) return 'Reading desk'
   const label = position.offset % size.thickness
@@ -482,7 +526,9 @@ export function planPlacement(
   copyId?: string,
   protection: ShelfProtection = emptyProtection,
   dimensions: Dimensions = defaultDimensions,
+  config: BookcaseConfig = defaultBookcaseConfig,
 ): Placement {
+  const { width: shelfWidth, depth: shelfDepth } = config
   if (!isValidDimensions(dimensions)) {
     throw new PlacementConflict(
       `Enter whole millimetres: thickness ${dimensionLimits.thickness.min}–${dimensionLimits.thickness.max}, ` +
@@ -490,7 +536,9 @@ export function planPlacement(
     )
   }
   const { shelf, offset } = position
-  if (!shelves.some(row => row.some(p => p.shelf === shelf && p.offset === offset))) {
+  const shelfHeight = clearHeight(config, shelf)
+  if (dividerAt(config, shelf, offset, dimensions.thickness)) throw new PlacementConflict(dividerMessage)
+  if (!caseShelves(config).some(row => row.some(p => p.shelf === shelf && p.offset === offset))) {
     throw new PlacementConflict('Choose a position on the bookcase.')
   }
   const existing = placements.find(copy => copy.bookId === bookId)
@@ -534,12 +582,13 @@ export type Destination =
 
 type Segment = { start: number; end: number; items: ShelfUnit[]; used: number }
 
-function shelfSegments(units: ShelfUnit[], shelf: number, protection: ShelfProtection) {
+function shelfSegments(units: ShelfUnit[], shelf: number, protection: ShelfProtection, config: BookcaseConfig) {
   const locked = units.filter(u => u.locked)
   const unlocked = units.filter(u => !u.locked)
   const barriers = [
     ...locked.map(u => ({ start: u.offset, end: u.offset + u.width })),
     ...shelfGaps(protection, shelf).map(g => ({ start: g.offset, end: g.offset + g.width })),
+    ...shelfDividers(config, shelf).map(d => ({ start: d.offset, end: d.offset + DIVIDER_THICKNESS })),
   ].sort((a, b) => a.start - b.start)
   const segments: Segment[] = []
   const add = (start: number, end: number) => {
@@ -551,7 +600,7 @@ function shelfSegments(units: ShelfUnit[], shelf: number, protection: ShelfProte
     if (barrier.start > cursor) add(cursor, barrier.start)
     cursor = Math.max(cursor, barrier.end)
   }
-  if (cursor < shelfWidth) add(cursor, shelfWidth)
+  if (cursor < config.width) add(cursor, config.width)
   return { locked, segments }
 }
 
@@ -744,11 +793,14 @@ export function describeClearance(
   target: Destination,
   protection: ShelfProtection = emptyProtection,
   initialDimensions?: Dimensions,
+  config: BookcaseConfig = defaultBookcaseConfig,
 ): ClearanceFeedback {
+  const { width: shelfWidth, depth: shelfDepth } = config
+  const shelfHeight = clearHeight(config, target.shelf)
   const current = placements.find(p => p.bookId === bookId)
   const orientation = destinationOrientation(current, target)
   const dims = current ? current.dimensions : (initialDimensions ?? size)
-  const fp = footprint(dims, orientation)
+  const fp = footprint(dims, orientation, shelfDepth)
   let base: Placement[]
   try {
     base = withoutMover(placements, current, protection) as Placement[]
@@ -782,9 +834,12 @@ export function previewMove(
   newCopyId = `preview-${bookId}`,
   protection: ShelfProtection = emptyProtection,
   initialDimensions?: Dimensions,
+  config: BookcaseConfig = defaultBookcaseConfig,
 ) {
   const { shelf } = target
-  if (!shelves.some(row => row[0].shelf === shelf)) {
+  const { width: shelfWidth, depth: shelfDepth } = config
+  const shelfHeight = clearHeight(config, shelf)
+  if (!shelfNumbers(config).includes(shelf)) {
     throw new PlacementConflict('Choose a position on the bookcase.')
   }
   const current = placements.find(p => p.bookId === bookId)
@@ -809,7 +864,7 @@ export function previewMove(
   if (!isValidDimensions(dimensions)) {
     throw new PlacementConflict('Choose valid whole-millimetre dimensions.')
   }
-  const fp = footprint(dimensions, orientation)
+  const fp = footprint(dimensions, orientation, shelfDepth)
   const label = orientationLabel(orientation).toLowerCase()
   if (fp.height > shelfHeight) {
     throw new PlacementConflict(`A ${label} copy stands ${fp.height} mm tall, but the shelf clears ${shelfHeight} mm.`)
@@ -839,6 +894,9 @@ export function previewMove(
     if (fp.width > stack.width) {
       const gap = gapAt(protection, { shelf, offset: stack.offset }, fp.width)
       if (gap) throw new PlacementConflict(reservedMessage(gap))
+      if (dividerAt(config, shelf, stack.offset, fp.width)) {
+        throw new PlacementConflict('A divider leaves no room beside this stack for a wider copy.')
+      }
       if (stack.offset + fp.width > shelfWidth ||
           units.some(u => u !== stack && u.offset < stack.offset + fp.width && u.offset + u.width > stack.offset)) {
         throw new PlacementConflict('There is no room beside this stack for a wider copy.')
@@ -852,7 +910,7 @@ export function previewMove(
   const total = units.reduce((sum, u) => sum + u.width, width)
   if (total > shelfWidth) throw new PlacementConflict('This shelf is full. Choose another shelf.')
 
-  const { locked, segments } = shelfSegments(units, shelf, protection)
+  const { locked, segments } = shelfSegments(units, shelf, protection, config)
   let bestSegment: Segment | undefined
   let bestItems: ShelfUnit[] | undefined
   let least = Infinity
@@ -928,6 +986,7 @@ export function previewMove(
     }
     const gap = gapAt(protection, { shelf, offset }, width)
     if (gap) throw new PlacementConflict(reservedMessage(gap))
+    if (dividerAt(config, shelf, offset, width)) throw new PlacementConflict(dividerMessage)
     if (locked.some(u => u.offset < offset + width && u.offset + u.width > offset)) {
       throw new PlacementConflict('A locked book occupies this position. Unlock it or choose another position.')
     }
@@ -955,14 +1014,15 @@ export function previewCompact(
   placements: DisplayPlacement[],
   shelf: number,
   protection: ShelfProtection = emptyProtection,
+  config: BookcaseConfig = defaultBookcaseConfig,
 ): Placement[] {
-  if (!shelves.some(row => row[0].shelf === shelf)) {
+  if (!shelfNumbers(config).includes(shelf)) {
     throw new PlacementConflict('Choose a position on the bookcase.')
   }
   if (isShelfLocked(protection, shelf)) {
     throw new PlacementConflict(`Shelf ${shelf} is locked. Unlock it before compacting.`)
   }
-  const { locked, segments } = shelfSegments(shelfUnits(shelfRow(placements, shelf)), shelf, protection)
+  const { locked, segments } = shelfSegments(shelfUnits(shelfRow(placements, shelf)), shelf, protection, config)
   const compacted: ShelfUnit[] = [...locked]
   for (const seg of segments) {
     let cursor = seg.start
@@ -979,9 +1039,11 @@ export function planReservedGap(
   protection: ShelfProtection = emptyProtection,
   draft: { shelf: number; offset: number; width: number; label?: string },
   id: string = crypto.randomUUID(),
+  config: BookcaseConfig = defaultBookcaseConfig,
 ): ReservedGap {
+  const { width: shelfWidth } = config
   const { shelf, offset, width } = draft
-  if (!shelves.some(row => row[0].shelf === shelf)) {
+  if (!shelfNumbers(config).includes(shelf)) {
     throw new PlacementConflict('Choose a shelf on the bookcase.')
   }
   if (isShelfLocked(protection, shelf)) {
@@ -1000,6 +1062,9 @@ export function planReservedGap(
   if (gapAt(protection, { shelf, offset }, width)) {
     throw new PlacementConflict('This space overlaps another reserved gap.')
   }
+  if (dividerAt(config, shelf, offset, width)) {
+    throw new PlacementConflict('A divider crosses this space. Reserve room on one side of it.')
+  }
   const label = draft.label?.trim()
   return { id, shelf, offset, width, ...(label ? { label } : {}) }
 }
@@ -1012,14 +1077,16 @@ export function suggestAlternatives(
   preferredOffset?: number,
   orientation?: ShelfOrientation,
   initialDimensions?: Dimensions,
+  config: BookcaseConfig = defaultBookcaseConfig,
 ): PlacementAlternative[] {
+  const { width: shelfWidth, depth: shelfDepth } = config
   const current = placements.find(p => p.bookId === bookId)
   if (current && isShelved(current) && (current.locked || isShelfLocked(protection, current.shelf))) {
     return []
   }
   const chosen = orientation ?? (current && isShelved(current) ? current.orientation : 'upright')
   const dims = current ? current.dimensions : (initialDimensions ?? size)
-  const fp = footprint(dims, chosen)
+  const fp = footprint(dims, chosen, shelfDepth)
   const width = fp.width
   let base: Placement[]
   try {
@@ -1027,11 +1094,11 @@ export function suggestAlternatives(
   } catch {
     return []
   }
-  const fits = isValidDimensions(dims) && fp.height <= shelfHeight && fp.depth <= shelfDepth + maxDepthOverhang && width <= shelfWidth
+  const fits = isValidDimensions(dims) && fp.depth <= shelfDepth + maxDepthOverhang && width <= shelfWidth
   const shelfOrder = [
     preferredShelf,
-    ...shelves.map(row => row[0].shelf).filter(s => s !== preferredShelf),
-  ].filter(s => shelves.some(row => row[0].shelf === s) && !isShelfLocked(protection, s))
+    ...shelfNumbers(config).filter(s => s !== preferredShelf),
+  ].filter(s => fp.height <= clearHeight(config, s) && !isShelfLocked(protection, s))
   const skip = (shelf: number, offset: number) =>
     (current && isShelved(current) && current.shelf === shelf && offset === current.offset) ||
     (shelf === preferredShelf && preferredOffset !== undefined && offset === preferredOffset)
@@ -1042,13 +1109,13 @@ export function suggestAlternatives(
     if (chosen === 'stacked') {
       // Prefer an unlocked stack with headroom over starting a new one.
       const open = units.find(u => u.items[0].orientation === 'stacked' && !u.locked &&
-        u.height + fp.height <= shelfHeight && !skip(shelf, u.offset))
+        u.height + fp.height <= clearHeight(config, shelf) && !skip(shelf, u.offset))
       if (open) {
         alternatives.push({ kind: 'shelf', position: { shelf, offset: open.offset }, shifts: 0 })
         continue
       }
     }
-    const { segments } = shelfSegments(units, shelf, protection)
+    const { segments } = shelfSegments(units, shelf, protection, config)
     const zeroShift: number[] = []
     for (const seg of segments) {
       let cursor = seg.start
@@ -1097,7 +1164,7 @@ export function suggestAlternatives(
       for (const offset of candidates) {
         if (skip(shelf, offset)) continue
         try {
-          const next = previewMove(placements, bookId, { shelf, offset, orientation: chosen }, undefined, protection, dims)
+          const next = previewMove(placements, bookId, { shelf, offset, orientation: chosen }, undefined, protection, dims, config)
           let shifts = 0
           let travel = 0
           for (const unit of units) {
@@ -1292,10 +1359,12 @@ function bestIntactForShelf(
   movingUnits: ShelfUnit[],
   shelf: number,
   protection: ShelfProtection,
+  config: BookcaseConfig,
 ): GroupIntactAlternative | undefined {
+  if (movingUnits.some(u => u.height > clearHeight(config, shelf))) return undefined
   const totalWidth = movingUnits.reduce((sum, u) => sum + u.width, 0)
   const units = shelfUnits(shelfRow(base, shelf))
-  const { segments } = shelfSegments(units, shelf, protection)
+  const { segments } = shelfSegments(units, shelf, protection, config)
   let best: { offset: number; shifts: number; travel: number } | undefined
 
   for (const seg of segments) {
@@ -1345,6 +1414,7 @@ export function suggestGroupIntactAlternatives(
   preferredShelf: number,
   protection: ShelfProtection = emptyProtection,
   includePreferred = true,
+  config: BookcaseConfig = defaultBookcaseConfig,
 ): GroupIntactAlternative[] {
   const uniqueIds = [...new Set(bookIds)]
   const selected = uniqueIds.map(id => placements.find(p => p.bookId === id))
@@ -1358,8 +1428,7 @@ export function suggestGroupIntactAlternatives(
     return []
   }
   const movingUnits = groupMovingUnits(shelved)
-  const shelfOrder = shelves
-    .map(row => row[0].shelf)
+  const shelfOrder = shelfNumbers(config)
     .filter(s => (includePreferred || s !== preferredShelf) && !isShelfLocked(protection, s))
     .sort((a, b) =>
       (a === preferredShelf ? -1 : b === preferredShelf ? 1 : 0) ||
@@ -1367,10 +1436,10 @@ export function suggestGroupIntactAlternatives(
     )
   const out: GroupIntactAlternative[] = []
   for (const shelf of shelfOrder) {
-    const alt = bestIntactForShelf(placements, base, movingUnits, shelf, protection)
+    const alt = bestIntactForShelf(placements, base, movingUnits, shelf, protection, config)
     if (!alt) continue
     try {
-      const check = previewGroupMove(placements, uniqueIds, { shelf: alt.shelf, mode: 'position', offset: alt.offset }, protection)
+      const check = previewGroupMove(placements, uniqueIds, { shelf: alt.shelf, mode: 'position', offset: alt.offset }, protection, undefined, config)
       if (check.kind === 'ok' && !check.unchanged) out.push(alt)
     } catch {
       // Ignore positions rejected by finer checks.
@@ -1390,11 +1459,11 @@ function buildGroupSplitPlan(
   sourceShelves: number[],
   preferredShelf: number,
   protection: ShelfProtection,
+  config: BookcaseConfig,
   preferredOffset?: number,
 ): GroupSplitPlan | undefined {
   const sourceSet = new Set(sourceShelves)
-  const otherUnlocked = shelves
-    .map(row => row[0].shelf)
+  const otherUnlocked = shelfNumbers(config)
     .filter(s => s !== preferredShelf && !isShelfLocked(protection, s))
     .sort((a, b) =>
       Number(sourceSet.has(a)) - Number(sourceSet.has(b)) ||
@@ -1412,7 +1481,7 @@ function buildGroupSplitPlan(
     if (cursor >= movingUnits.length) break
     const row = shelfRow(working, s)
     const units = shelfUnits(row)
-    const { locked, segments } = shelfSegments(units, s, protection)
+    const { locked, segments } = shelfSegments(units, s, protection, config)
 
     let bestChoice: {
       count: number
@@ -1424,7 +1493,9 @@ function buildGroupSplitPlan(
       const segFree = seg.end - seg.start - seg.used
       let maxCount = 0
       let sum = 0
-      while (cursor + maxCount < movingUnits.length && sum + movingUnits[cursor + maxCount].width <= segFree) {
+      while (cursor + maxCount < movingUnits.length &&
+          movingUnits[cursor + maxCount].height <= clearHeight(config, s) &&
+          sum + movingUnits[cursor + maxCount].width <= segFree) {
         sum += movingUnits[cursor + maxCount].width
         maxCount++
       }
@@ -1512,9 +1583,11 @@ export function previewGroupMove(
   target: GroupDestination,
   protection: ShelfProtection = emptyProtection,
   groups?: ShelfGroup[],
+  config: BookcaseConfig = defaultBookcaseConfig,
 ): GroupMovePreview {
   const { shelf } = target
-  if (!shelves.some(row => row[0].shelf === shelf)) {
+  const { width: shelfWidth } = config
+  if (!shelfNumbers(config).includes(shelf)) {
     throw new PlacementConflict('Choose a shelf on the bookcase.')
   }
   const uniqueIds = [...new Set(bookIds)]
@@ -1544,11 +1617,16 @@ export function previewGroupMove(
 
   const base = settleShelfRemoval(placements, uniqueIds, protection)
   const movingUnits = groupMovingUnits(selected)
+  const tallest = Math.max(...movingUnits.map(u => u.height))
+  if (tallest > clearHeight(config, shelf)) {
+    throw new PlacementConflict(
+      `This group stands ${tallest} mm tall, but shelf ${shelf} clears ${clearHeight(config, shelf)} mm.`)
+  }
   const orderedBookIds = movingUnits.flatMap(u => u.items.map(p => p.bookId))
   const totalWidth = movingUnits.reduce((sum, u) => sum + u.width, 0)
   const rowBase = shelfRow(base, shelf)
   const units = shelfUnits(rowBase)
-  const { locked, segments } = shelfSegments(units, shelf, protection)
+  const { locked, segments } = shelfSegments(units, shelf, protection, config)
   const maxSegmentFree = segments.reduce((max, seg) => Math.max(max, seg.end - seg.start - seg.used), 0)
 
   if (totalWidth > maxSegmentFree) {
@@ -1557,7 +1635,7 @@ export function previewGroupMove(
       : maxSegmentFree === 0
         ? `Shelf ${shelf} has no contiguous unlocked space left for this ${totalWidth} mm group.`
         : `Shelf ${shelf} only has ${maxSegmentFree} mm of open space, too narrow for this ${totalWidth} mm group.`
-    const intact = suggestGroupIntactAlternatives(placements, uniqueIds, shelf, protection, false)
+    const intact = suggestGroupIntactAlternatives(placements, uniqueIds, shelf, protection, false, config)
     const split = buildGroupSplitPlan(
       placements,
       base,
@@ -1565,6 +1643,7 @@ export function previewGroupMove(
       sourceShelves,
       shelf,
       protection,
+      config,
       target.mode === 'position' ? target.offset : undefined,
     )
     const splitsGroups = split
@@ -1611,6 +1690,7 @@ export function previewGroupMove(
     }
     const gap = gapAt(protection, { shelf, offset }, totalWidth)
     if (gap) throw new PlacementConflict(reservedMessage(gap))
+    if (dividerAt(config, shelf, offset, totalWidth)) throw new PlacementConflict(dividerMessage)
     if (locked.some(u => u.offset < offset + totalWidth && u.offset + u.width > offset)) {
       throw new PlacementConflict('A locked book occupies this position. Unlock it or choose another position.')
     }
@@ -1818,6 +1898,7 @@ export function previewResize(
   bookId: string,
   nextDimensions: Dimensions,
   protection: ShelfProtection = emptyProtection,
+  config: BookcaseConfig = defaultBookcaseConfig,
 ): ResizePreview {
   if (!isValidDimensions(nextDimensions)) {
     throw new PlacementConflict(
@@ -1871,6 +1952,7 @@ export function previewResize(
           undefined,
           'upright',
           toDimensions,
+          config,
         ),
       }
     }
@@ -1891,8 +1973,10 @@ export function previewResize(
   }
 
   const shelf = current.shelf
+  const { width: shelfWidth, depth: shelfDepth } = config
+  const shelfHeight = clearHeight(config, shelf)
   const beforeRow = shelfRow(placements, shelf)
-  const fp = footprint(toDimensions, current.orientation)
+  const fp = footprint(toDimensions, current.orientation, shelfDepth)
   const label = orientationLabel(current.orientation).toLowerCase()
 
   const stackMembers = current.orientation === 'stacked'
@@ -1976,6 +2060,8 @@ export function previewResize(
         protection,
         current.offset,
         current.orientation,
+        undefined,
+        config,
       )
       : [],
   })
@@ -2015,6 +2101,7 @@ export function previewResize(
       stackWidth <= oldStackWidth ||
       (current.offset + stackWidth <= shelfWidth &&
         !gapAt(protection, { shelf, offset: current.offset }, stackWidth) &&
+        !dividerAt(config, shelf, current.offset, stackWidth) &&
         !otherUnits.some(u => u.offset < current.offset + stackWidth && u.offset + u.width > current.offset))
 
     if (fitsInPlace) {
@@ -2023,7 +2110,7 @@ export function previewResize(
       if (stackMembers.some(member => member.locked)) {
         return fail('Unlock the locked book in this stack before widening it into neighboring space.')
       }
-      const { locked, segments } = shelfSegments(otherUnits, shelf, protection)
+      const { locked, segments } = shelfSegments(otherUnits, shelf, protection, config)
       const seg = segments.find(s => current.offset >= s.start && current.offset + oldStackWidth <= s.end)
       if (!seg || seg.used + stackWidth > seg.end - seg.start) {
         return fail('Protected books or reserved space leave no room to widen this stack here.', true)
@@ -2052,12 +2139,13 @@ export function previewResize(
     const fitsInPlace =
       current.offset + fp.width <= shelfWidth &&
       !gapAt(protection, { shelf, offset: current.offset }, fp.width) &&
+      !dividerAt(config, shelf, current.offset, fp.width) &&
       !otherUnits.some(u => u.offset < current.offset + fp.width && u.offset + u.width > current.offset)
 
     if (fitsInPlace) {
       afterRow = [...others, { ...current, dimensions: toDimensions }].sort(rowOrder)
     } else {
-      const { locked, segments } = shelfSegments(otherUnits, shelf, protection)
+      const { locked, segments } = shelfSegments(otherUnits, shelf, protection, config)
       const seg = segments.find(s => current.offset >= s.start && current.offset + oldWidth <= s.end)
       if (!seg || seg.used + fp.width > seg.end - seg.start) {
         const message = otherUnits.reduce((sum, u) => sum + u.width, fp.width) > shelfWidth
@@ -2172,6 +2260,7 @@ export function previewGroupHeight(
   bookIds: string[],
   targetHeight: number,
   protection: ShelfProtection = emptyProtection,
+  config: BookcaseConfig = defaultBookcaseConfig,
 ): GroupHeightPreview {
   const { min, max } = dimensionLimits.height
   if (!Number.isInteger(targetHeight) || targetHeight < min || targetHeight > max) {
@@ -2196,7 +2285,7 @@ export function previewGroupHeight(
       .sort((a, b) => Number(a.dimensions.height < targetHeight) - Number(b.dimensions.height < targetHeight))
     for (const member of members) {
       const copy = row.find(p => p.copyId === member.copyId)!
-      const resize = previewResize(row, copy.bookId, { ...copy.dimensions, height: targetHeight }, protection)
+      const resize = previewResize(row, copy.bookId, { ...copy.dimensions, height: targetHeight }, protection, config)
       if (resize.problem) {
         blocked = true
         conflicts.push({
@@ -2248,8 +2337,12 @@ export function validateArrangement(
   groups?: ShelfGroup[],
   /** Bookcases that exist; when given, every copy, lock and gap must belong to one of them. */
   bookcases?: Bookcase[],
+  /** Size assumed for a bookcase that isn't listed. */
+  unlisted: BookcaseConfig = defaultBookcaseConfig,
 ) {
   const cases = bookcases && new Set(bookcases.map(entry => entry.id))
+  const configs = new Map(bookcases?.map(entry => [entry.id, resolveBookcaseConfig(entry)]))
+  const configFor = (item: { caseId?: string }) => configs.get(placementCaseId(item)) ?? unlisted
   const validCase = (item: { caseId?: string }) =>
     (!('caseId' in item) || (typeof item.caseId === 'string' && !!item.caseId &&
       item.caseId.trim() === item.caseId && item.caseId !== DEFAULT_BOOKCASE_ID)) &&
@@ -2268,15 +2361,16 @@ export function validateArrangement(
       if (!validCase(copy)) throw new PlacementConflict('Invalid bookcase for a displayed copy.')
       if ('locked' in copy && copy.locked !== true) throw new PlacementConflict('Invalid book lock.')
       if ('surface' in copy || !shelfOrientations.includes(copy.orientation) ||
-          !shelves.some(row => row[0].shelf === copy.shelf) ||
+          !shelfNumbers(configFor(copy)).includes(copy.shelf) ||
           !Number.isInteger(copy.offset) || copy.offset < 0) throw new PlacementConflict('Invalid shelf position.')
       if ('elevation' in copy && (copy.orientation !== 'stacked' ||
           !Number.isInteger(copy.elevation) || copy.elevation! <= 0)) {
         throw new PlacementConflict('Invalid stack elevation.')
       }
-      const fp = footprint(dimensions, copy.orientation)
-      if (copy.offset + fp.width > shelfWidth || fp.height > shelfHeight ||
-          fp.depth > shelfDepth + maxDepthOverhang) {
+      const config = configFor(copy)
+      const fp = footprint(dimensions, copy.orientation, config.depth)
+      if (copy.offset + fp.width > config.width || fp.height > clearHeight(config, copy.shelf) ||
+          fp.depth > config.depth + maxDepthOverhang || dividerAt(config, copy.shelf, copy.offset, fp.width)) {
         throw new PlacementConflict('Invalid shelf position.')
       }
       if (accepted.some(other => isShelved(other) && other.shelf === copy.shelf &&
@@ -2309,7 +2403,7 @@ export function validateArrangement(
       if ((copy.elevation ?? 0) !== elevation) throw new PlacementConflict('Invalid stack elevation.')
       elevation += occupiedHeight(copy)
     }
-    if (elevation > shelfHeight) throw new PlacementConflict('Invalid stack height.')
+    if (elevation > clearHeight(configFor(stack[0]), stack[0].shelf)) throw new PlacementConflict('Invalid stack height.')
   }
 
   if (protection !== undefined) {
@@ -2325,8 +2419,8 @@ export function validateArrangement(
       throw new PlacementConflict('Invalid bookcase locks.')
     }
     if (cases && protection.lockedShelves.length && !validCase({})) throw new PlacementConflict('Invalid bookcase locks.')
-    for (const locked of [protection.lockedShelves, ...Object.values(lockedByCase ?? {})]) {
-      if (new Set(locked).size !== locked.length || locked.some(s => !shelves.some(row => row[0].shelf === s))) {
+    for (const [caseId, locked] of [[DEFAULT_BOOKCASE_ID, protection.lockedShelves] as const, ...Object.entries(lockedByCase ?? {})]) {
+      if (new Set(locked).size !== locked.length || locked.some(s => !shelfNumbers(configFor({ caseId })).includes(s))) {
         throw new PlacementConflict('Invalid locked shelf.')
       }
     }
@@ -2335,9 +2429,10 @@ export function validateArrangement(
     for (const gap of protection.reservedGaps) {
       if (!gap || typeof gap !== 'object' || typeof gap.id !== 'string' || !gap.id.trim() ||
           gap.id.trim() !== gap.id || gapIds.has(gap.id) ||
-          !shelves.some(row => row[0].shelf === gap.shelf) || !validCase(gap) ||
-          !Number.isInteger(gap.width) || gap.width < 1 || gap.width > shelfWidth ||
-          !Number.isInteger(gap.offset) || gap.offset < 0 || gap.offset + gap.width > shelfWidth) {
+          !shelfNumbers(configFor(gap)).includes(gap.shelf) || !validCase(gap) ||
+          !Number.isInteger(gap.width) || gap.width < 1 ||
+          !Number.isInteger(gap.offset) || gap.offset < 0 || gap.offset + gap.width > configFor(gap).width ||
+          dividerAt(configFor(gap), gap.shelf, gap.offset, gap.width)) {
         throw new PlacementConflict('Invalid reserved gap.')
       }
       if ('label' in gap && gap.label !== undefined &&

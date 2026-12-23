@@ -118,6 +118,8 @@ export function usePlanner({ library, history, initialCaseId, initialMode = 'mov
       setDraft({ x: mm(next.x), z: mm(next.z), facing: next.facing })
     },
     cancel() { reset(); setMode('move') },
+    /** Take in a change made to the same bookcase elsewhere. */
+    accept(saved: GuestLibrary, text: string) { reset(); setNotice(text); onSaved(saved, text) },
     undo: () => run(() => history.undo(), 'Change undone.'),
     redo: () => run(() => history.redo(), 'Change redone.'),
   }
@@ -214,12 +216,14 @@ export function PlannerStatus({ planner }: { planner: Planner }) {
   </>
 }
 
-export function PlannerControls({ planner }: { planner: Planner }) {
+export function PlannerControls({ planner, customize }: { planner: Planner; customize?: ReactNode }) {
   const { bookcases, entry, mode, pose, busy, removal, resolution } = planner
   const preset = bookcasePresets.find(p => samePose(p, pose))
+  // Turning and nudging keep the whole case in the room, whatever its size.
+  const sized = { ...pose, config: mode === 'add' ? undefined : entry?.config }
   const nudge = (axis: 'x' | 'z', delta: number) => {
     const from = Number.isFinite(pose[axis]) ? pose[axis] : 0
-    planner.place(keepInRoom({ ...pose, [axis]: from + delta }))
+    planner.place(keepInRoom({ ...sized, [axis]: from + delta }))
   }
   return <div className="planner">
     <div className="planner-body">
@@ -248,15 +252,16 @@ export function PlannerControls({ planner }: { planner: Planner }) {
         <div className="planner-facing">
           <label><span>Facing</span>
             <select aria-label="Facing" value={pose.facing} disabled={busy}
-              onChange={event => planner.place(turnBookcase(pose, event.target.value as BookcaseFacing))}>
+              onChange={event => planner.place(turnBookcase(sized, event.target.value as BookcaseFacing))}>
               {bookcaseFacings.map(facing => <option key={facing} value={facing}>{capital(facing)}</option>)}
             </select>
           </label>
           <button type="button" className="secondary" aria-label="Rotate 90°" title="Rotate 90°" disabled={busy}
-            onClick={() => planner.place(turnBookcase(pose,
+            onClick={() => planner.place(turnBookcase(sized,
               bookcaseFacings[(bookcaseFacings.indexOf(pose.facing) + 1) % bookcaseFacings.length]))}>
             <RotateCw size={17} aria-hidden /><span>90°</span>
           </button>
+          {mode === 'move' && customize}
         </div>
         <Coordinate label="X (m)" name="X position in metres" value={pose.x} less="Move west" more="Move east" disabled={busy}
           onChange={x => planner.place({ ...pose, x })} onStep={delta => nudge('x', delta)} />

@@ -186,7 +186,7 @@
 }
 
 .organize-dialog .editor-row .shelf {
-  height: clamp(72px, 11vw, 108px);
+  height: calc(clamp(72px, 11vw, 108px) * var(--shelf-scale, 1));
 }
 
 .organize-dialog .editor-row .spine bdi {
@@ -331,7 +331,7 @@
     grid-template-columns: 1fr;
   }
   .organize-dialog .editor-row .shelf {
-    height: clamp(56px, 16vw, 76px);
+    height: calc(clamp(56px, 16vw, 76px) * var(--shelf-scale, 1));
   }
   .organize-dialog .editor-row .spine bdi {
     font-size: 8.5px;

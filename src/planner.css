@@ -46,6 +46,9 @@
   .planner-modes button { padding-inline: 5px; font-size: 13px; }
   .planner-pose { gap: 8px; }
   .planner .coordinate button { padding-inline: 0; }
+  /* Room for whole words, and for Facing beside them. */
+  .planner .planner-facing button, .planner .planner-actions button { padding-inline: 8px; }
+  .planner-facing .customize svg, .planner-actions .secondary svg { display: none; }
 }
 /* Little height or width to spare: labels sit inside their controls, so neither shows without the other. */
 @media (max-width: 760px), (max-height: 640px), (orientation: portrait) {

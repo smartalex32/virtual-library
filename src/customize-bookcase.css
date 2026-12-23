@@ -1,0 +1,167 @@
+.customize-dialog {
+  --shelf-base: 60px;
+  width: min(1000px, 96vw);
+  max-width: none;
+  max-height: 94dvh;
+  padding: 0;
+}
+.customize-body { position: relative; padding: clamp(14px, 2.6vw, 28px) clamp(12px, 2.6vw, 28px) 18px; }
+.customize-dialog * { min-width: 0; }
+.customize-dialog h2 { display: flex; align-items: center; gap: 8px; padding-right: 48px; }
+.customize-dialog h2 svg { flex: none; }
+.customize-dialog .work { margin-bottom: 14px; }
+.customize-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+.customize-controls { display: grid; gap: 18px; }
+.customize-dialog label { margin: 0; font-size: 14px; }
+.customize-dialog fieldset p { font-size: 14px; margin: 6px 0; }
+.customize-dialog button { min-height: 44px; min-width: 44px; padding: 8px 12px; font-size: 14px; }
+.customize-dialog button:disabled { cursor: default; opacity: .55; }
+.customize-dialog button[aria-disabled] { cursor: default; opacity: .55; }
+.customize-dialog [aria-pressed=true] { background: #e4ece4; box-shadow: inset 0 0 0 2px var(--pine); }
+.customize-dialog :is(input[type=number], select) {
+  display: block;
+  width: 100%;
+  height: 44px;
+  min-height: 44px;
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  border: 1px solid #858478;
+  border-radius: 6px;
+  background: white;
+  color: inherit;
+  font-size: 16px;
+  font-weight: 400;
+}
+
+.customize-dialog li { gap: 10px; margin: 0; border-bottom: 0; }
+.customize-dialog li::before { content: none; }
+
+.case-picker { margin-bottom: 14px !important; }
+.case-figure { margin: 0; }
+.case-schematic {
+  margin: 0 auto;
+  border: 8px solid var(--case-frame);
+  border-block: 0;
+  background: var(--case-back);
+  box-shadow: 0 5px 0 var(--case-foot), 0 11px 10px -4px #52361c66;
+}
+.case-schematic::before, .case-schematic::after {
+  content: '';
+  display: block;
+  height: 11px;
+  margin-inline: -11px;
+  border-radius: 3px;
+  background: linear-gradient(var(--case-crown));
+}
+.case-schematic .shelf { height: calc(var(--shelf-base) * var(--shelf-scale, 1)); }
+.case-schematic .shelf + .shelf { border-top-width: 6px; box-sizing: content-box; }
+.case-schematic .spine { border-block-width: 3px; }
+.case-schematic .spine bdi { font-size: 10px; }
+.case-schematic .spine[data-orientation="stacked"] bdi { font-size: 7px; }
+.case-schematic .spine[data-locked] { padding-top: 14px; }
+.case-schematic .spine[data-orientation="stacked"][data-locked] { padding-top: 0; }
+.case-schematic .spine-lock { top: 5px; width: 9px; height: 9px; }
+.case-schematic .reserved-gap bdi { font-size: 9px; }
+.case-figure figcaption { margin-top: 14px; font-size: 13px; text-align: center; color: var(--muted); }
+.moved-key { display: inline-block; }
+.moved-key::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 13px;
+  margin: 0 5px 0 12px;
+  vertical-align: -2px;
+  background: var(--pine);
+  outline: 2px solid #e2b13f;
+}
+
+.customize-status { margin-top: 12px; padding: 12px; border-radius: 8px; background: #f1eee2; }
+.customize-status .status-line { display: flex; gap: 7px; align-items: flex-start; font-size: 15px; color: inherit; }
+.status-line + .status-line { margin-top: 6px; }
+.status-line svg { flex: none; margin-top: 3px; }
+.customize-status .status-line[data-status=valid] { color: var(--pine); }
+.customize-status .status-line[data-status=narrow] { color: #8a4b00; font-weight: 600; }
+.customize-status .status-line[data-status=blocked] { color: #8c1d18; font-weight: 600; }
+.customize-dialog .displaced-choice { margin-top: 10px; }
+.customize-dialog .displaced-choice legend { font-size: 15px; }
+.customize-dialog .displaced-choice label { display: flex; gap: 9px; min-height: 44px; padding: 5px 0; font-weight: 400; cursor: pointer; }
+.displaced-choice input { flex: none; width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--pine); }
+.displaced-choice strong { display: block; }
+.displaced-list li { display: block; padding: 9px 0; border-top: 1px solid #d6d0bb; font-size: 14px; }
+.displaced-list li > * { display: block; }
+.displaced-list .outcome { color: var(--pine); font-weight: 600; }
+.displaced-list .outcome[data-outcome=unshelved] { color: #8a4b00; }
+.locked-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 7px;
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: #4a3524;
+  color: #ffebc0;
+  font-size: 12px;
+}
+.dropped-list { padding: 8px 0 0; border-top: 1px solid #d6d0bb; }
+.dropped-list li { display: block; font-size: 14px; padding: 2px 0; }
+
+.finish-options, .size-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.finish-options { margin-top: 4px; }
+.finish-options button { justify-content: flex-start; text-align: left; }
+.swatch { flex: none; width: 24px; height: 24px; border: 3px solid; border-radius: 50%; }
+.width-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 4px 0 10px; }
+.customize-dialog .width-presets button { padding-inline: 3px; }
+.shelf-count { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 4px; }
+.customize-dialog .shelf-count button { padding-inline: 4px; }
+.size-field { display: grid; grid-template-columns: minmax(0, 1fr) 44px 44px; gap: 4px; align-items: end; }
+.customize-dialog .size-field button { padding: 0; }
+.size-field label > span { white-space: nowrap; }
+.divider-list li { justify-content: space-between; padding: 4px 0; font-size: 15px; }
+.divider-list button { flex: none; width: auto; }
+.divider-form { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: end; margin-top: 8px; }
+.customize-dialog .field-problem { color: #8c1d18; }
+
+.customize-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px clamp(12px, 2.6vw, 28px) 14px;
+  border-top: 1px solid var(--line);
+  background: #fffef9;
+}
+.customize-foot [role=alert] { flex-basis: 100%; margin: 0; }
+.customize-foot button { flex: 1; }
+
+/* With room to spare the actions stay below the body, and each column scrolls by itself
+   so the drawing stays in view beside the controls and above a long list of books.
+   On smaller screens the whole dialog scrolls and they come last. */
+@media (min-width: 760px) and (min-height: 600px) {
+  .customize-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+  .customize-body { display: flex; flex-direction: column; min-height: 0; }
+  .customize-body > * { flex: none; }
+  .customize-body > .customize-layout { flex: 0 1 auto; min-height: 0; grid-template-rows: minmax(0, 1fr); gap: 20px; }
+  /* The padding leaves room for focus rings and the crown of the drawing. */
+  .customize-preview, .customize-controls { max-height: 100%; overflow: auto; margin: -6px; padding: 6px; }
+  .customize-preview { display: flex; flex-direction: column; }
+  .customize-preview > * { flex: none; }
+  .customize-status:has(.displaced-list) { flex: 0 1 auto; min-height: 200px; overflow: auto; }
+  .customize-status:focus-visible { outline-offset: -3px; }
+  .customize-foot { flex: none; justify-content: flex-end; }
+  .customize-foot button { flex: 0 1 200px; }
+}
+@media (max-width: 700px) {
+  .customize-dialog { --shelf-base: 46px; }
+  .customize-layout { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+}
+@media (max-width: 420px) {
+  .customize-dialog { width: calc(100vw - 8px); max-height: calc(100dvh - 8px); }
+  .size-grid { grid-template-columns: minmax(0, 1fr); }
+  .size-field { grid-template-columns: minmax(0, 1fr) 48px 48px; }
+  .width-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .divider-form { grid-template-columns: 1fr 1fr; }
+  .divider-form button { grid-column: 1 / -1; }
+}
+@media (max-height: 530px) {
+  .customize-dialog { --shelf-base: 42px; max-height: calc(100dvh - 8px); }
+  .customize-layout { gap: 18px; }
+}

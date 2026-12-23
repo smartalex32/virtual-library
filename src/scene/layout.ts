@@ -55,8 +55,157 @@ export const DEFAULT_BOOKCASE_ID = 'main-bookcase'
 export type BookcaseFacing = 'west' | 'east' | 'north' | 'south'
 export const bookcaseFacings: readonly BookcaseFacing[] = ['west', 'north', 'east', 'south']
 /** One loaded bookcase. `x` and `z` mark the middle of its back, in metres. */
-export type Bookcase = { id: string; name: string; x: number; z: number; facing: BookcaseFacing }
+export type Bookcase = {
+  id: string; name: string; x: number; z: number; facing: BookcaseFacing
+  /** How the case was customized; omitted while it is the original walnut case. */
+  config?: BookcaseConfig
+}
 export type BookcasePose = Pick<Bookcase, 'x' | 'z' | 'facing'>
+/** A place to stand and, when customized, the size of what stands there. */
+export type SizedPose = BookcasePose & { config?: BookcaseConfig }
+
+// ── Customization ──────────────────────────────────────────────────────────
+
+export type BookcaseFinish = 'walnut' | 'ebonized-oak' | 'warm-cherry' | 'aged-pine'
+export const bookcaseFinishes: readonly { id: BookcaseFinish; label: string; swatch: string; trim: string }[] = [
+  { id: 'walnut', label: 'Carved walnut', swatch: '#5b3521', trim: '#a98245' },
+  { id: 'ebonized-oak', label: 'Ebonized oak', swatch: '#2b2623', trim: '#b08d4c' },
+  { id: 'warm-cherry', label: 'Warm cherry', swatch: '#7e3a22', trim: '#b98a48' },
+  { id: 'aged-pine', label: 'Aged pine', swatch: '#a87b4a', trim: '#8d6a35' },
+]
+
+/** An upright partition. `offset` is its left edge, in whole millimetres from the left of the shelf. */
+export type ShelfDivider = { id: string; shelf: number; offset: number }
+
+/** Clear shelf sizes in whole millimetres. `shelfHeights` runs from the top shelf down. */
+export type BookcaseConfig = {
+  width: number
+  depth: number
+  shelfHeights: number[]
+  dividers: ShelfDivider[]
+  finish: BookcaseFinish
+}
+
+export const DIVIDER_THICKNESS = 12
+export const defaultBookcaseConfig: BookcaseConfig = {
+  width: 300, depth: 180, shelfHeights: [225, 225, 225], dividers: [], finish: 'walnut',
+}
+export const bookcaseConfigLimits = {
+  width: { min: 180, max: 480 },
+  depth: { min: 110, max: 240 },
+  shelfHeight: { min: 120, max: 320 },
+  shelfCount: { min: 2, max: 4 },
+  dividerThickness: DIVIDER_THICKNESS,
+  minBayWidth: 30,
+  maxDividersPerShelf: 3,
+  /** Sum of the clear heights, so the crown and its candles stay under the sconce and in view. */
+  maxOpenHeightMm: 1250,
+} as const
+
+export function resolveBookcaseConfig(entry?: { config?: BookcaseConfig }): BookcaseConfig {
+  return entry?.config ?? defaultBookcaseConfig
+}
+
+const byPlace = (a: ShelfDivider, b: ShelfDivider) => a.shelf - b.shelf || a.offset - b.offset
+
+/** Whether both configurations build the same case. Divider ids and order don't matter. */
+export function sameBookcaseConfig(a: BookcaseConfig | undefined, b: BookcaseConfig | undefined): boolean {
+  const left = a ?? defaultBookcaseConfig, right = b ?? defaultBookcaseConfig
+  return left === right || left.finish === right.finish && sameBookcaseStructure(left, right)
+}
+
+/** Whether both cases hold books alike, whatever they are made of. */
+export function sameBookcaseStructure(a: BookcaseConfig, b: BookcaseConfig): boolean {
+  const left = [...a.dividers].sort(byPlace), right = [...b.dividers].sort(byPlace)
+  return a.width === b.width && a.depth === b.depth &&
+    a.shelfHeights.length === b.shelfHeights.length && a.shelfHeights.every((h, i) => h === b.shelfHeights[i]) &&
+    left.length === right.length && left.every((d, i) => d.shelf === right[i].shelf && d.offset === right[i].offset)
+}
+
+export function isDefaultBookcaseConfig(config?: BookcaseConfig): boolean {
+  return sameBookcaseConfig(config, undefined)
+}
+
+/** A tidy copy, or undefined for the original case, which needs no record. */
+export function normalizeBookcaseConfig(config?: BookcaseConfig): BookcaseConfig | undefined {
+  if (!config || isDefaultBookcaseConfig(config)) return undefined
+  return {
+    width: config.width, depth: config.depth, shelfHeights: [...config.shelfHeights],
+    dividers: config.dividers.map(({ id, shelf, offset }) => ({ id, shelf, offset })).sort(byPlace),
+    finish: config.finish,
+  }
+}
+
+const whole = (value: unknown, { min, max }: { min: number; max: number }): value is number =>
+  Number.isInteger(value) && (value as number) >= min && (value as number) <= max
+
+/** Why a case can't be built this way, or undefined when it can. Accepts unchecked data. */
+export function validateBookcaseConfig(config: unknown): string | undefined {
+  const limits = bookcaseConfigLimits
+  if (!config || typeof config !== 'object') return 'Enter the size and finish of the bookcase.'
+  const { width, depth, shelfHeights, dividers, finish } = config as Partial<Record<keyof BookcaseConfig, unknown>>
+  if (!bookcaseFinishes.some(f => f.id === finish)) return 'Choose one of the available finishes.'
+  if (!whole(width, limits.width)) return `Enter a whole width from ${limits.width.min} to ${limits.width.max} mm.`
+  if (!whole(depth, limits.depth)) return `Enter a whole depth from ${limits.depth.min} to ${limits.depth.max} mm.`
+  if (!Array.isArray(shelfHeights) || !whole(shelfHeights.length, limits.shelfCount)) {
+    return `Choose ${limits.shelfCount.min} to ${limits.shelfCount.max} shelves.`
+  }
+  const wrong = shelfHeights.findIndex(h => !whole(h, limits.shelfHeight))
+  if (wrong >= 0) {
+    return `Enter a whole height from ${limits.shelfHeight.min} to ${limits.shelfHeight.max} mm for shelf ${wrong + 1}.`
+  }
+  const open = shelfHeights.reduce((sum: number, h: number) => sum + h, 0)
+  if (open > limits.maxOpenHeightMm) {
+    return `The shelves add up to ${open} mm. Keep them within ${limits.maxOpenHeightMm} mm.`
+  }
+  if (!Array.isArray(dividers) || dividers.some(d => !d || typeof d !== 'object' ||
+      typeof d.id !== 'string' || !d.id.trim() || d.id.trim() !== d.id ||
+      !Number.isInteger(d.shelf) || !Number.isInteger(d.offset)) ||
+      new Set(dividers.map(d => d.id)).size !== dividers.length) {
+    return 'Enter a shelf and a whole position for every divider.'
+  }
+  for (const shelf of new Set((dividers as ShelfDivider[]).map(d => d.shelf))) {
+    if (shelf < 1 || shelf > shelfHeights.length) return `Shelf ${shelf} is not part of this bookcase. Remove its dividers.`
+    const row = (dividers as ShelfDivider[]).filter(d => d.shelf === shelf).sort(byPlace)
+    if (row.length > limits.maxDividersPerShelf) {
+      return `Shelf ${shelf} takes at most ${limits.maxDividersPerShelf} dividers.`
+    }
+    let start = 0
+    for (const end of [...row.map(d => d.offset), width]) {
+      if (end - start < limits.minBayWidth) {
+        return `Leave at least ${limits.minBayWidth} mm on each side of every divider on shelf ${shelf}.`
+      }
+      start = end + DIVIDER_THICKNESS
+    }
+  }
+}
+
+/** Board and joint between one shelf's clear height and the next shelf's top. */
+const shelfStep = 0.065
+
+/** Every size the room, the floor plan and walking need, in metres. */
+export function bookcaseDimensions3D(config?: BookcaseConfig) {
+  const { width, depth, shelfHeights } = config ?? defaultBookcaseConfig
+  const deltaW = (width - defaultBookcaseConfig.width) / 1000
+  const deltaD = (depth - defaultBookcaseConfig.depth) / 1000
+  const shelfTops: number[] = [0.52]
+  for (let i = shelfHeights.length - 2; i >= 0; i--) {
+    shelfTops.unshift(mm(shelfTops[0] + shelfHeights[i + 1] / 1000 + shelfStep))
+  }
+  const openTop = mm(shelfTops[0] + shelfHeights[0] / 1000 + 0.045)
+  return {
+    deltaW: mm(deltaW), deltaD: mm(deltaD),
+    innerWidth: mm(bookcase.innerWidth + deltaW), outerWidth: mm(bookcase.outerWidth + deltaW),
+    depth: mm(bookcase.depth + deltaD),
+    /** Plinth from 35 mm behind the back, clear of the chair rail, to just ahead of the shelves. */
+    plinthHalf: 0.4 + deltaW / 2, plinthFront: mm(0.335 + deltaD), plinthBack: 0.035,
+    /** Distance of the spines from the back of the case. */
+    spineFront: mm(0.282 + deltaD),
+    slotMargin: bookcase.slotMargin,
+    /** Top surface of each shelf, from the top shelf down. */
+    shelfTops, baseTop: mm(shelfTops.at(-1)! - 0.022), openTop, caseTop: mm(openTop + 0.13),
+  }
+}
 
 export const defaultBookcase: Bookcase = {
   id: DEFAULT_BOOKCASE_ID, name: 'Walnut bookcase', x: bookcase.x, z: bookcase.z, facing: 'west',
@@ -78,10 +227,9 @@ export function facingNormal(facing: BookcaseFacing): Point {
   return { x: Math.round(Math.sin(yaw)), z: Math.round(Math.cos(yaw)) }
 }
 
-const mm = (metres: number) => Math.round(metres * 1000) / 1000
-
-/** Plinth from 35 mm behind the back (clear of the chair rail) to 335 mm in front, 800 mm wide. */
-const plinth = { back: 0.035, front: 0.335, half: 0.4 }
+function mm(metres: number) {
+  return Math.round(metres * 1000) / 1000
+}
 
 /** Rectangle reaching `front` metres ahead of the back and `back` metres behind it. */
 function extent({ x, z, facing }: BookcasePose, front: number, back: number, half: number): Rect {
@@ -96,27 +244,41 @@ function extent({ x, z, facing }: BookcasePose, front: number, back: number, hal
   }
 }
 
-export function bookcaseFootprint(pose: BookcasePose): Rect {
-  return extent(pose, plinth.front, plinth.back, plinth.half)
+export function bookcaseFootprint(pose: SizedPose): Rect {
+  const { plinthFront, plinthBack, plinthHalf } = bookcaseDimensions3D(pose.config)
+  return extent(pose, plinthFront, plinthBack, plinthHalf)
 }
 
 /** Clear floor needed to stand at the shelves and draw out a book. */
-export function bookcaseAccess(pose: BookcasePose): Rect {
-  return extent(pose, plinth.front + 0.55, -plinth.front, 0.32)
+export function bookcaseAccess(pose: SizedPose): Rect {
+  const { plinthFront } = bookcaseDimensions3D(pose.config)
+  return extent(pose, plinthFront + 0.55, -plinthFront, 0.32)
 }
 
 export function overlaps(a: Rect, b: Rect) {
   return a.minX < b.maxX && a.maxX > b.minX && a.minZ < b.maxZ && a.maxZ > b.minZ
 }
 
-/** Support the outermost copy on the side with more free shelf space. */
-export function bookend(placed: Placement[], shelf: number) {
+/** Clear run a brass bookend needs beside the outermost copy. */
+const bookendRoom = 45
+
+/** Support the outermost copy on the side with more free shelf space, where a bookend fits. */
+export function bookend(placed: Placement[], shelf: number, config?: BookcaseConfig) {
   const row = placed.filter(p => p.shelf === shelf)
   if (!row.length) return
-  const start = bookcase.slotMargin - bookcase.innerWidth / 2
-  const left = start + Math.min(...row.map(p => p.offset)) / 1000
-  const right = start + Math.max(...row.map(p => p.offset + occupiedWidth(p))) / 1000
-  return left + right > 0 ? { x: left, side: -1 } : { x: right, side: 1 }
+  const { width, dividers } = config ?? defaultBookcaseConfig
+  const { innerWidth, slotMargin } = bookcaseDimensions3D(config)
+  const start = slotMargin - innerWidth / 2
+  const first = Math.min(...row.map(p => p.offset))
+  const last = Math.max(...row.map(p => p.offset + occupiedWidth(p)))
+  const left = { x: start + first / 1000, side: -1 }, right = { x: start + last / 1000, side: 1 }
+  // Shelf space continues past the slot run on both sides, up to the case itself.
+  const margin = slotMargin * 1000
+  const own = dividers.filter(d => d.shelf === shelf)
+  const before = first - Math.max(-margin, ...own.map(d => d.offset + DIVIDER_THICKNESS).filter(end => end <= first))
+  const after = Math.min(width + margin, ...own.map(d => d.offset).filter(edge => edge >= last)) - last
+  return (left.x + right.x > 0 ? [left, right] : [right, left])
+    .find(({ side }) => (side < 0 ? before : after) >= bookendRoom)
 }
 
 /** Furnishings and architecture that stay where they are. */
@@ -139,6 +301,9 @@ export const pilasters: Rect[] = [
   { minX: -2.4, maxX: -2.08, minZ: 1.03, maxZ: 1.2 },
   { minX: 2.08, maxX: 2.4, minZ: 1.03, maxZ: 1.2 },
 ]
+
+/** Floor below the brass sconce on the right wall, and the tallest case whose candles clear it. */
+export const wallSconce: Rect & { maxCaseTop: number } = { minX: 2.1, maxX: 2.4, minZ: -2.49, maxZ: -2.3, maxCaseTop: 1.6 }
 
 /** Floor kept clear so each door can open, and where a reader stands to use it. */
 export const doorways = {
@@ -165,15 +330,17 @@ export function standable({ x, z }: Point, footprints: Rect[], clearance = reade
 }
 
 /**
- * Where a reader stands to use a bookcase: 1.015 m from its back, or nearer or farther when
- * something is in the way. Undefined when its shelves are obstructed or nowhere is clear.
+ * Where a reader stands to use a bookcase: 1.015 m from its back (farther for a deeper case,
+ * so the shelves stay as near), or nearer or farther when something is in the way. Undefined when its shelves are obstructed or nowhere is clear.
  */
-export function bookcaseApproach(pose: BookcasePose, footprints: Rect[]): Point | undefined {
+export function bookcaseApproach(pose: SizedPose, footprints: Rect[]): Point | undefined {
   const access = bookcaseAccess(pose)
   if (access.minX < room.minX || access.maxX > room.maxX || access.minZ < room.minZ || access.maxZ > room.maxZ ||
       footprints.some(o => overlaps(access, o))) return undefined
   const n = facingNormal(pose.facing)
+  const { deltaD } = bookcaseDimensions3D(pose.config)
   return [1.015, 0.9, 0.8, 0.7, 0.6, 1.15, 1.3]
+    .map(reach => reach + deltaD)
     .map(reach => ({ x: mm(pose.x + n.x * reach), z: mm(pose.z + n.z * reach) }))
     .find(point => standable(point, footprints))
 }

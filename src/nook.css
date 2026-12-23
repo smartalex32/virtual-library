@@ -3,6 +3,58 @@
 .nook-heading { justify-content: space-between; margin-bottom: 14px; flex-wrap: wrap; }
 .nook-heading > span { font-size: 14px; font-weight: 600; }
 #instructions { margin-bottom: 12px; }
+/* Wood of a drawn bookcase. Walnut is the original; other finishes replace only these colours. */
+.bookcase, .shelf, .case-schematic {
+  --case-frame: #965a38;
+  --case-back: #77432c;
+  --case-foot: #633a28;
+  --case-crown: #c98e5e 20%, #a96942 20% 75%, #814629 75%;
+  --case-shelf: #744328, #996343 45%, #a5714c;
+  --case-edge: #bb8050;
+  --case-post: #754126;
+  --case-board: #995f39;
+  --case-glow: #a36c46, #633a26;
+}
+[data-finish="ebonized-oak"] {
+  --case-frame: #3a332f;
+  --case-back: #28221f;
+  --case-foot: #1d1815;
+  --case-crown: #6a5d54 20%, #463d37 20% 75%, #2a2421 75%;
+  --case-shelf: #2a2421, #40372f 45%, #4d4239;
+  --case-edge: #74634f;
+  --case-post: #2f2925;
+  --case-board: #5a4d42;
+  --case-glow: #54483e, #2a2421;
+}
+[data-finish="warm-cherry"] {
+  --case-frame: #8f3f24;
+  --case-back: #6d2d1a;
+  --case-foot: #55210f;
+  --case-crown: #cb7650 20%, #a44e2e 20% 75%, #78301b 75%;
+  --case-shelf: #6f2d1a, #964527 45%, #a9553a;
+  --case-edge: #c06a45;
+  --case-post: #742f1b;
+  --case-board: #a04a2c;
+  --case-glow: #a8543a, #602616;
+}
+[data-finish="aged-pine"] {
+  --case-frame: #b98d57;
+  --case-back: #8d683c;
+  --case-foot: #76552f;
+  --case-crown: #e6c48f 20%, #c99f68 20% 75%, #9a7343 75%;
+  --case-shelf: #8a653a, #b0885a 45%, #bf9969;
+  --case-edge: #d9b57f;
+  --case-post: #94703f;
+  --case-board: #bd9460;
+  --case-glow: #c39c68, #81603a;
+}
+.shelf-divider {
+  position: absolute;
+  inset-block: 0;
+  min-width: 3px;
+  background: linear-gradient(90deg, #fff3, transparent 35% 65%, #0004), var(--case-edge);
+  box-shadow: 2px 0 4px #1d0c0466;
+}
 .room {
   display: flex;
   align-items: flex-end;
@@ -15,15 +67,15 @@
   border-radius: 14px;
   padding: 18px 2% 10px;
 }
-.room > img, .room > .desk { width: 29%; max-width: 312px; }
+.room > img, .room > .desk { width: 29%; max-width: 312px; min-width: 0; }
 .bookcase {
-  width: 42%;
+  width: calc(42% * var(--case-scale, 1));
   margin-bottom: 20px;
-  border: 9px solid #965a38;
+  border: 9px solid var(--case-frame);
   border-block: 0;
   border-radius: 3px;
-  background: #77432c;
-  box-shadow: 0 5px 0 #633a28, 0 11px 10px -4px #52361c66;
+  background: var(--case-back);
+  box-shadow: 0 5px 0 var(--case-foot), 0 11px 10px -4px #52361c66;
 }
 .bookcase::before, .bookcase::after {
   content: '';
@@ -31,19 +83,19 @@
   height: 12px;
   margin-inline: -14px;
   border-radius: 3px;
-  background: linear-gradient(#c98e5e 20%, #a96942 20% 75%, #814629 75%);
+  background: linear-gradient(var(--case-crown));
 }
 .shelf {
   display: grid;
   position: relative;
   grid-template-columns: repeat(10, minmax(0, 1fr));
   grid-template-rows: minmax(0, 1fr);
-  height: clamp(68px, 8vw, 90px);
+  height: calc(clamp(68px, 8vw, 90px) * var(--shelf-scale, 1));
   align-items: end;
-  background: linear-gradient(#744328, #996343 45%, #a5714c);
+  background: linear-gradient(var(--case-shelf));
   box-shadow: inset 0 5px 8px #33160455;
 }
-.shelf + .shelf { border-top: 8px solid #bb8050; }
+.shelf + .shelf { border-top: 8px solid var(--case-edge); }
 .spine {
   position: relative;
   grid-template-rows: minmax(0, 1fr);
@@ -134,18 +186,18 @@
 @media (max-width: 900px) {
   .room { padding-inline: 1%; }
   .room > img, .room > .desk { width: 24%; }
-  .bookcase { width: 52%; }
+  .bookcase { width: calc(52% * var(--case-scale, 1)); }
 }
 @media (max-width: 640px) {
   .room { padding-block: 12px 4px; }
   .bookcase { margin-bottom: 14px; border-width: 6px; }
   .bookcase::before, .bookcase::after { margin-inline: -9px; height: 9px; }
   .room[role=radiogroup] > :is(img, .desk) { display: none; }
-  .room[role=radiogroup] .bookcase { width: 94%; }
+  .room[role=radiogroup] .bookcase { width: calc(94% * min(1, var(--case-scale, 1))); }
   .placement { gap: 8px; }
   .placement p { width: 100%; }
   .placement button { padding-inline: 10px; font-size: 15px; }
-  .room[role=group] .shelf { height: clamp(48px, 13vw, 66px); }
+  .room[role=group] .shelf { height: calc(clamp(48px, 13vw, 66px) * var(--shelf-scale, 1)); }
   .room[role=group] .shelf + .shelf { border-top-width: 5px; }
   .room[role=group] .spine bdi { font-size: 11px; }
 }
@@ -290,12 +342,12 @@
 }
 .editor-row { margin-top: 14px; color: var(--pine); font-size: 14px; }
 .editor-row .shelf {
-  height: clamp(96px, 18vh, 160px);
-  border: 8px solid #754126;
-  border-bottom: 12px solid #995f39;
+  height: calc(clamp(96px, 18vh, 160px) * var(--shelf-scale, 1));
+  border: 8px solid var(--case-post);
+  border-bottom: 12px solid var(--case-board);
   border-radius: 6px;
   margin-top: 6px;
-  background: radial-gradient(ellipse at 50% 100%, #a36c46, #633a26);
+  background: radial-gradient(ellipse at 50% 100%, var(--case-glow));
 }
 .editor-row .spine bdi { font-size: clamp(13px, 2vw, 17px); }
 .adjust, .stepper { display: flex; align-items: end; gap: 8px; }

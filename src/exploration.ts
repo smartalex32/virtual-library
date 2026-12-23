@@ -1,13 +1,12 @@
 import * as THREE from 'three'
 import { resolveBinding } from './binding'
-import { sameBookcases } from './bookcases'
-import { shelfTops } from './scene/furniture'
+import { sameBookcases, samePose } from './bookcases'
 import { buildGhost, type GhostPreview } from './scene/ghost'
 import type { GuestLibrary } from './catalog'
 import { canStand, distance, route, routeToPoint, walk } from './navigation'
 import {
-  activeBookcases, armchair, bookcase, buildNook, deskBook, eyeHeight, facingNormal, facingYaw, fov, initialPitch,
-  initialYaw, room, roomStops, windowBay, zones, type Point,
+  activeBookcases, armchair, bookcaseDimensions3D, buildNook, deskBook, eyeHeight, facingNormal, facingYaw, fov, initialPitch,
+  initialYaw, room, roomStops, windowBay, zones, type Bookcase, type Point,
 } from './scene'
 
 /** Live rendering cost, for measuring the scene against its budget (ADR 0022). */
@@ -73,8 +72,16 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
   const portrait = () => canvas.clientWidth < canvas.clientHeight
   let yaw = 0, pitch = 0
   let framing: string | undefined
-  // Explicitly facing the shelf brings the reader level with the middle row.
-  const shelfHeight = shelfTops[1] + .11
+  /** Explicitly facing a case brings the reader level with the middle of its shelves, however tall it is. */
+  function shelfView(entry: Bookcase) {
+    const { shelfTops, openTop, spineFront } = bookcaseDimensions3D(entry.config)
+    const foot = shelfTops[shelfTops.length - 1]
+    const n = facingNormal(entry.facing)
+    const reach = Math.max(.3, (position.x - entry.x) * n.x + (position.z - entry.z) * n.z - spineFront)
+    // Landscape looks down by .08, so leave that much above the top shelf too.
+    const span = 2 * (Math.atan(((openTop - foot) / 2 + .04) / reach) + (portrait() ? 0 : .08)) * 180 / Math.PI
+    return { eye: (foot + openTop) / 2 - .025, span: Math.min(100, span) }
+  }
   const mobile = matchMedia('(pointer: coarse)').matches
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   let nook: ReturnType<typeof buildNook>
@@ -156,7 +163,8 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
     // explicitly facing a furnishing, then restore the walking lens on departure.
     const roomView = Math.min(113, Math.max(fov, 2 * Math.atan(1 / camera.aspect) * 180 / Math.PI))
     camera.fov = roomView
-    if (caseAt(framing)) camera.fov = portrait() ? 78 : 72
+    const shelves = caseAt(framing)
+    if (shelves) camera.fov = Math.max(portrait() ? 78 : 72, shelves.config ? shelfView(shelves).span : 0)
     if (framing === 'Armchair') camera.fov = THREE.MathUtils.clamp(roomView, 68, 105)
     if (framing === 'Window') camera.fov = Math.min(roomView, 100)
     camera.updateProjectionMatrix()
@@ -224,7 +232,8 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
         position = { x: position.x + (to.x - position.x) * ratio, z: position.z + (to.z - position.z) * ratio }
       }
     }
-    camera.position.set(position.x, caseAt(framing) ? shelfHeight : eyeHeight, position.z)
+    const shelves = caseAt(framing)
+    camera.position.set(position.x, shelves ? shelfView(shelves).eye : eyeHeight, position.z)
     camera.rotation.set(pitch, yaw, 0, 'YXZ')
     renderer.render(scene, camera)
   }
@@ -284,11 +293,12 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
     if (point.y < .05) {
       return stops.find(s => distance(s.point, point) < .55)?.name
     }
-    const entry = point.y < 2 && bookcases.find(({ x, z, facing }) => {
+    const entry = bookcases.find(({ x, z, facing, config }) => {
+      const { caseTop, depth, outerWidth } = bookcaseDimensions3D(config)
       const n = facingNormal(facing)
       const deep = (point.x - x) * n.x + (point.z - z) * n.z
       const across = (point.x - x) * n.z - (point.z - z) * n.x
-      return deep >= -.05 && deep <= bookcase.depth + .1 && Math.abs(across) <= bookcase.outerWidth / 2
+      return point.y < caseTop + .5 && deep >= -.05 && deep <= depth + .1 && Math.abs(across) <= outerWidth / 2
     })
     if (entry) return stops.find(s => s.caseId === entry.id)?.name
     if (point.z <= room.minZ + .08 && point.x >= windowBay.minX && point.x <= windowBay.maxX) return 'Window'
@@ -365,9 +375,14 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
   function resettle(saved: GuestLibrary) {
     const next = activeBookcases(saved.bookcases)
     if (sameBookcases(bookcases, next)) return
+    // A case rebuilt where it stands keeps the reader at its shelves, still facing them.
+    const before = caseAt(current)
+    const kept = next.find(entry => before && entry.id === before.id && samePose(entry, before))
     bookcases = next
     stops = roomStops(bookcases)
     path = []
+    const front = kept && stops.find(s => s.caseId === kept.id)
+    if (front) position = front.point
     if (!canStand(position, bookcases) || !routeToPoint(zones.Entrance, position, bookcases).length) {
       const reachable = stops.filter(s => routeToPoint(zones.Entrance, s.point, bookcases).length)
       const nearest = reachable.sort((a, b) => distance(position, a.point) - distance(position, b.point))[0]
@@ -375,7 +390,7 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
     }
     const at = position
     setLocation(stops.find(s => distance(s.point, at) < .01)?.name)
-    framing = undefined
+    if (!front || caseAt(framing)?.id !== kept.id) framing = undefined
     resize()
   }
 
@@ -383,7 +398,8 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
   function glance({ entry, unchanged }: GhostPreview) {
     if (unchanged) return
     const n = facingNormal(entry.facing)
-    const centre = { x: entry.x + n.x * bookcase.depth / 2, z: entry.z + n.z * bookcase.depth / 2 }
+    const { depth } = bookcaseDimensions3D(entry.config)
+    const centre = { x: entry.x + n.x * depth / 2, z: entry.z + n.z * depth / 2 }
     const across = distance(position, centre)
     const aim = Math.atan2(position.x - centre.x, position.z - centre.z)
     const turn = Math.atan2(Math.sin(aim - yaw), Math.cos(aim - yaw))

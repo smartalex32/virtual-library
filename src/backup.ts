@@ -5,9 +5,11 @@ import { historyOf, validateAttempts, validateHistory, validateImportRecord, lis
 import type { CatalogBook, GuestLibrary } from './catalog'
 import { validateBookBindings, type BindingCustomization } from './binding'
 import { requireValidRoom } from './bookcases'
-import { isDefaultDimensions, isShelved, validateArrangement, type DisplayPlacement, type ShelfProtection } from './nook'
+import {
+  isDefaultDimensions, isShelved, shelfNumbers, validateArrangement, type DisplayPlacement, type ShelfProtection,
+} from './nook'
 import { activeBookcases } from './scene/layout'
-import { validateLayoutSnapshots } from './organize'
+import { validateLayoutSnapshots, type LayoutSnapshot } from './organize'
 import { validateCollections } from './collections'
 import { validatePlacementRules } from './destinations'
 import { validateDisplay, volumes } from './display'
@@ -44,6 +46,25 @@ function usesBookcases(arrangement: { placements: DisplayPlacement[]; protection
 
 function hasBookcases(library: GuestLibrary) {
   return library.bookcases !== undefined || usesBookcases(library) || !!library.layoutSnapshots?.some(usesBookcases)
+}
+
+/** Whether every bookcase in a saved layout could have the original size. */
+function fitsOriginalCase({ placements, protection, groups }: LayoutSnapshot) {
+  try {
+    validateArrangement(placements, new Set(placements.map(p => p.bookId)), protection, groups)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Rules and saved layouts can outlast the customized bookcase they were made for. */
+function hasBookcaseConfig({ bookcases, placementRules, layoutSnapshots }: GuestLibrary) {
+  const beyond = (shelf: number) => shelf > shelfNumbers().length
+  return !!bookcases?.some(entry => 'config' in entry) ||
+    !!placementRules?.shelfRules?.some(rule => beyond(rule.shelf)) ||
+    !!placementRules?.assignments?.some(({ target }) => target.scope === 'shelf' && beyond(target.shelf)) ||
+    !!layoutSnapshots?.some(saved => !fitsOriginalCase(saved))
 }
 
 export async function encodeCatalog(library: GuestLibrary) {
@@ -83,7 +104,8 @@ export async function encodeCatalog(library: GuestLibrary) {
   const hasSeries = library.books.some(book =>
     Object.values(book.bindings ?? {}).some(entry => entry?.binding?.series !== undefined),
   )
-  const version = hasBookcases(library) ? 24
+  const version = hasBookcaseConfig(library) ? 25
+    : hasBookcases(library) ? 24
     : hasSeries ? 23
     : hasEnrichment ? 22
     : hasCustomBindings || hasCustomDimensions ? 21
@@ -118,7 +140,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       (library.anniversaries !== undefined && (data.version < 10 || typeof library.anniversaries !== 'boolean')) ||
@@ -241,6 +263,9 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   }
   if (data.version < 24 && hasBookcases(library)) {
     throw new Error('Unsupported bookcase layout.')
+  }
+  if (data.version < 25 && hasBookcaseConfig(library)) {
+    throw new Error('Unsupported bookcase customization.')
   }
   if (library.bookcases !== undefined) requireValidRoom(library.bookcases)
   validateCollections(library.collections, ids)

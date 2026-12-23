@@ -94,6 +94,14 @@ A bookcase can't block the Entrance, the inner door, or the walking route to a s
 
 Choose **Add bookcase** for another case, then switch between them above the shelves. Before **Remove** takes a loaded case away, choose whether its books transfer to another bookcase or become unshelved. The preview says how many keep their position, move or don't fit. Every book, reading history and journal stays in the catalog. **Undo** and **Redo** cover all these changes during the same session.
 
+## Customize a bookcase
+
+Choose **Customize bookcase** in the organizer, or **Arrange** and then **Customize** inside Explore. Change the finish, width, depth, number of shelves and the height of each shelf, or add dividers. The drawing shows the new case with your books in it, and nothing is saved until you apply.
+
+A new finish never moves a book. When the size changes, every book that still fits keeps its exact place. The preview lists each book that no longer fits, why, and where it would go. Choose **Reflow to open space** to move those books to the nearest place they fit, or **Unshelve displaced books** to keep them only in the catalog. **Cancel** leaves the case and its books exactly as they were, and **Undo** restores both during the same session.
+
+A larger case still has to leave the doors and walking routes clear.
+
 ## Browse and inspect
 
 Choose **Focus shelf** from the organizer or Explore. If you picked a spine in the room, Shelf Focus starts on that book. Use the up and down buttons to change shelves, zoom in, then scroll sideways or use the arrows beside the title to browse individual copies. Select a spine or its caption to inspect it.
