@@ -21,7 +21,8 @@ import { Credit } from './OmnibusEditor'
 import { historyOf, overallRating } from './reading'
 import { ReadingNook } from './ReadingNook'
 import type { Carrying } from './Carry'
-import { isShelved, isShelfLocked, locationName, shelves } from './nook'
+import { isShelved, onLockedShelf, placeName, shelves } from './nook'
+import { activeBookcases } from './scene/layout'
 import './style.css'
 
 function BookForm({ onAdded }: { onAdded: (library: GuestLibrary) => void }) {
@@ -57,7 +58,7 @@ function BookForm({ onAdded }: { onAdded: (library: GuestLibrary) => void }) {
         const added = saved.books[0]
         const copy = added ? saved.placements.find(p => p.bookId === added.id) : undefined
         if (copy) {
-          setNotice(`Added “${added.title}” and placed automatically on ${locationName(copy)}.`)
+          setNotice(`Added “${added.title}” and placed automatically on ${placeName(copy, saved.bookcases)}.`)
         } else if (added && resolveWorkDestination(saved, added.id).effectiveMode === 'manual') {
           setNotice(`Added “${added.title}” to your library (waiting in Manual mode).`)
         } else {
@@ -143,10 +144,12 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
   const historyTrigger = useRef<HTMLButtonElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const results = searchCompletedBooks(books, query)
-  const full = placements.filter(isShelved).length === shelves.flat().length
+  const cases = activeBookcases(library.bookcases).length
+  const full = placements.filter(isShelved).length >= shelves.flat().length * cases
   function placementButton(book: CompletedBook, placed: boolean) {
     if (book.display?.archived) return null
-    if (!placed && full) return <span>Bookcase full</span>
+    if (!cases) return <span>No bookcase</span>
+    if (!placed && full) return <span>{cases > 1 ? 'Bookcases full' : 'Bookcase full'}</span>
     return <button className="secondary" aria-label={`${placed ? 'Move' : 'Place on shelf'} · ${book.title}`}
       onClick={event => onSelect(book, event.currentTarget)}>{placed ? 'Move' : 'Place on shelf'}</button>
   }
@@ -222,8 +225,8 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
             {results.map(book => {
               const rating = overallRating(historyOf(book))
               const copy = placements.find(p => p.bookId === book.id)
-              const locked = !!(copy && isShelved(copy) && (copy.locked || isShelfLocked(library.protection, copy.shelf)))
-              const location = book.display?.archived ? 'Archived' : copy ? `${locationName(copy)}${locked ? ' · Locked' : ''}` : 'Unshelved'
+              const locked = !!(copy && isShelved(copy) && (copy.locked || onLockedShelf(library.protection, copy)))
+              const location = book.display?.archived ? 'Archived' : copy ? `${placeName(copy, library.bookcases)}${locked ? ' · Locked' : ''}` : 'Unshelved'
               const omnibus = book.display?.omnibus
               const [primary, ...extras] = volumes(book)
               const resolved = resolveBinding(primary.book, primary.edition)
@@ -255,8 +258,8 @@ function Collection({ library, history, onSelect, onCarry, onSaved }: {
                   </div>
                   {!book.display?.archived && extras.map(({ book: volume, label }) => {
                     const position = placements.find(p => p.bookId === volume.id)
-                    const extraLocked = !!(position && isShelved(position) && (position.locked || isShelfLocked(library.protection, position.shelf)))
-                    const place = position ? `${locationName(position)}${extraLocked ? ' · Locked' : ''}` : 'Unshelved'
+                    const extraLocked = !!(position && isShelved(position) && (position.locked || onLockedShelf(library.protection, position)))
+                    const place = position ? `${placeName(position, library.bookcases)}${extraLocked ? ' · Locked' : ''}` : 'Unshelved'
                     return <div key={volume.id} className="extra-copy">
                       <div><strong><bdi>{label}</bdi></strong><p>{place}</p></div>
                       <div className="book-actions">

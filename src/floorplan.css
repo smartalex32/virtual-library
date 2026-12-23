@@ -1,0 +1,93 @@
+.floorplan-dialog { width: min(960px, 96vw); }
+.floorplan-dialog h2 { display: flex; align-items: center; gap: 8px; }
+.floorplan-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 24px; align-items: start; }
+.floor-plan { display: block; width: 100%; max-height: min(66dvh, 620px); cursor: crosshair; touch-action: manipulation; }
+.plan-wall { fill: #6d5744; stroke: #6d5744; }
+.plan-floor { fill: #f3e6cd; }
+.plan-seat { fill: #ded6c8; stroke: #a99a86; }
+.plan-glass { stroke: #8fb4d8; stroke-width: 6; }
+.plan-pilaster { fill: #8d7359; }
+.plan-rug { fill: #c89a8a3d; stroke: #a4614d66; stroke-width: 3; }
+.plan-clearance { fill: #2f6d5d17; stroke: #2f6d5d; stroke-dasharray: 5 5; }
+.plan-clearance[data-blocked] { fill: #b3261e30; stroke: #b3261e; stroke-width: 3; }
+.plan-door rect { fill: #c79a63; stroke: #6d5744; }
+.plan-door path { fill: none; stroke: #7a5f45; stroke-width: 2; }
+.plan-furniture > * { fill: #7b3530; stroke: #58221f; stroke-width: 2; }
+.plan-furniture circle { fill: #7d5130; stroke: #54331c; }
+.plan-name { font-size: 17px; font-weight: 600; text-anchor: middle; fill: #4b3a2a; pointer-events: none; }
+.plan-name.on-dark { fill: #fff3dc; }
+.plan-stop circle:first-child { fill: #fff8; stroke: #55796d; stroke-dasharray: 3 4; }
+.plan-stop circle:last-child { fill: #55796d; }
+.plan-case > rect { fill: #7a4a2c; stroke: #45260f; stroke-width: 2; }
+.plan-case .plan-front { fill: #e7b45c; stroke: none; }
+.plan-case .plan-arrow { fill: #a5661f; }
+.plan-case text { fill: #fff3dc; font-size: 21px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
+.plan-case.is-chosen > rect:first-child { stroke: #e0a43c; stroke-width: 4; }
+.plan-case.is-leaving { opacity: .38; }
+.plan-case.is-removing > rect:first-child { stroke: #b3261e; stroke-width: 5; stroke-dasharray: 8 5; }
+.plan-ghost { pointer-events: none; }
+.plan-ghost > rect:first-child { stroke-width: 4; }
+.plan-ghost .plan-front, .plan-ghost .plan-arrow { fill: currentColor; }
+.plan-ghost.is-valid { color: #2c6a4f; }
+.plan-ghost.is-valid > rect:first-child { fill: #3f8465; stroke: #e0a43c; }
+.plan-ghost.is-narrow { color: #a85b00; }
+.plan-ghost.is-narrow > rect:first-child { fill: #c9781a; stroke: #7d4300; stroke-dasharray: 10 4; }
+.plan-ghost.is-blocked { color: #8c1d18; }
+.plan-ghost.is-blocked > rect:first-child { fill: #b3261e; stroke: #5c100c; stroke-dasharray: 4 4; }
+.floorplan-dialog .planner-modes [aria-pressed=true] { background: #e4ece4; box-shadow: inset 0 0 0 1px var(--pine); }
+.floorplan-dialog .planner select, .floorplan-dialog .planner input[type=number] { border: 1px solid #858478; border-radius: 6px; background: white; color: inherit; }
+.floorplan-dialog .planner-status[data-status=valid] { color: var(--pine); }
+.floorplan-dialog .planner-status[data-status=narrow] { color: #8a4b00; font-weight: 600; }
+.floorplan-dialog .planner-status[data-status=blocked] { color: #8c1d18; font-weight: 600; }
+.floorplan-dialog .planner .danger { background: #8c1d18; }
+
+.nook-actions > .floorplan-trigger {
+  width: auto;
+  min-height: 44px;
+  padding: 8px 12px;
+  background: transparent;
+  border: 1px solid var(--pine);
+  color: var(--pine);
+}
+.nook-actions > .floorplan-trigger:hover { background: #e4ece4; }
+.bookcase-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 14px; }
+.bookcase-bar button { width: auto; min-height: 44px; padding: 8px 14px; font-size: 14px; }
+.bookcase-bar button[aria-pressed=true] { background: #e4ece4; box-shadow: inset 0 0 0 1px var(--pine); }
+.no-bookcase { width: 42%; padding: 22px 10px; text-align: center; align-self: center; }
+.no-bookcase button { width: auto; padding-inline: 16px; margin: 10px auto 0; }
+
+@media (max-width: 760px) {
+  /* One column, so the footer can stay in reach however far the plan has scrolled. */
+  .floorplan-layout { display: flex; flex-direction: column; align-items: stretch; gap: 14px; }
+  .floorplan-layout .planner { display: contents; }
+  .floor-plan { max-height: min(35dvh, 250px); flex: none; }
+  .floorplan-dialog .work { margin-bottom: 12px; }
+  .floorplan-dialog { padding-bottom: 0; }
+  .floorplan-dialog .planner-foot { position: sticky; bottom: 0; z-index: 1; padding: 10px 0 14px; background: #fffef9; border-top: 1px solid var(--line); }
+}
+@media (max-width: 760px) and (max-height: 700px) {
+  .floorplan-dialog { padding-top: 12px; }
+  .floorplan-dialog .work { display: none; }
+  .floorplan-layout { margin-top: 8px; }
+  .floor-plan { max-height: min(28dvh, 165px); }
+}
+@media (max-width: 380px) {
+  .floorplan-dialog { width: calc(100vw - 8px); max-width: none; padding-inline: 10px; }
+  .floorplan-dialog .planner-status { font-size: 13px !important; }
+}
+@media (max-width: 760px) and (max-height: 640px) {
+  .floorplan-dialog { max-height: calc(100dvh - 8px); padding-top: 8px; }
+  .floorplan-dialog .dismiss { top: 4px; }
+  /* Too short to pin the footer without covering the controls, so the whole dialog scrolls. */
+  .floorplan-dialog .planner-foot { position: static; padding-top: 0; border-top: 0; }
+}
+@media (min-width: 620px) and (max-height: 530px) {
+  .floorplan-dialog { width: 96vw; padding: 6px 20px 0; max-height: calc(100dvh - 8px); }
+  .floorplan-dialog h2 { font-size: 20px; }
+  .floorplan-dialog .dismiss { top: 0; }
+  .floorplan-dialog .work { display: none; }
+  .floorplan-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 400px); align-items: start; gap: 16px; margin-top: 8px; }
+  .floorplan-layout .planner { display: flex; }
+  .floor-plan { position: sticky; top: 0; max-height: calc(96dvh - 76px); }
+  .floorplan-dialog .planner-foot { position: sticky; bottom: 0; z-index: 1; padding: 6px 0 8px; background: #fffef9; border-top: 1px solid var(--line); }
+}

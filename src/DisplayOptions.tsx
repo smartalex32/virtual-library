@@ -6,7 +6,7 @@ import type { CompletedBook, DisplayAction, GuestLibrary, ShelfHistory } from '.
 import { EnrichEditionDialog } from './EnrichEditionDialog'
 import { Credit, OmnibusEditor } from './OmnibusEditor'
 import { completedEditions, volumes } from './display'
-import { defaultDimensions, locationName, PlacementConflict, sameDimensions } from './nook'
+import { defaultDimensions, placeName, PlacementConflict, sameDimensions } from './nook'
 import { editionLabel, ReadingError, type Edition } from './reading'
 
 export function DisplayOptions({ library, book, history, onSaved, exit }: {
@@ -145,7 +145,7 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
             <div>
               <h3><bdi>{label}</bdi></h3>
               <p>
-                {position ? locationName(position) : 'Unshelved'}
+                {position ? placeName(position, library.bookcases) : 'Unshelved'}
                 {sizeNote ? ` · ${sizeNote}` : ''}
                 {resolved.customized ? ` · ${resolved.paletteLabel}` : ''}
               </p>

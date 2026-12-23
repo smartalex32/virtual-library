@@ -1,7 +1,7 @@
 import type { CompletedBook, GuestLibrary } from './catalog'
 import { collectionMembers, collectionsForWork } from './collections'
 import { volumes } from './display'
-import { isShelved, shelfRow, type DisplayPlacement } from './nook'
+import { isShelved, placementCaseId, shelfRow, type DisplayPlacement } from './nook'
 import { editionLabel, historyOf, type Edition } from './reading'
 
 export type Volume = {
@@ -33,7 +33,7 @@ export function relatedVolumes(library: GuestLibrary, index: Map<string, Volume>
   const { work, book, edition, copy } = current
   const groups: { label: string; options: { label: string; volume: Volume }[] }[] = []
   if (copy && isShelved(copy)) {
-    const row = shelfRow(library.placements, copy.shelf)
+    const row = shelfRow(library.placements, copy.shelf, placementCaseId(copy))
     const at = row.indexOf(copy)
     const options = [row[at - 1], row[at + 1]].flatMap((neighbor, i) => {
       if (!neighbor) return []

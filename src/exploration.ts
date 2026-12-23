@@ -1,15 +1,24 @@
 import * as THREE from 'three'
 import { resolveBinding } from './binding'
+import { sameBookcases } from './bookcases'
 import { shelfTops } from './scene/furniture'
+import { buildGhost, type GhostPreview } from './scene/ghost'
 import type { GuestLibrary } from './catalog'
-import { distance, route, walk } from './navigation'
+import { canStand, distance, route, routeToPoint, walk } from './navigation'
 import {
-  armchair, bookcase, buildNook, deskBook, eyeHeight, fov, initialPitch, initialYaw,
-  room, windowBay, zones, type Point, type ZoneName,
+  activeBookcases, armchair, bookcase, buildNook, deskBook, eyeHeight, facingNormal, facingYaw, fov, initialPitch,
+  initialYaw, room, roomStops, windowBay, zones, type Point,
 } from './scene'
 
+/** Live rendering cost, for measuring the scene against its budget (ADR 0022). */
+export type RenderMetrics = {
+  triangles: number; calls: number; textures: number; geometries: number
+  /** Milliseconds between recent frames, and spent issuing each one. */
+  frames: number[]; work: number[]
+}
+
 type Callbacks = {
-  location: (zone?: ZoneName) => void
+  location: (zone?: string) => void
   select: (id?: string) => void
   failed: () => void
 }
@@ -50,20 +59,28 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
   let previous = 0
   let position = zones.Entrance
   let path: Point[] = []
-  let destination: ZoneName | undefined
-  let current: ZoneName | undefined = 'Entrance'
+  let destination: string | undefined
+  let current: string | undefined = 'Entrance'
+  // The bookcases as they stand decide where the reader can walk and stop.
+  let bookcases = activeBookcases(library.bookcases)
+  let stops = roomStops(bookcases)
+  const stop = (name?: string) => stops.find(s => s.name === name)
+  const caseAt = (name?: string) => bookcases.find(entry => entry.id === stop(name)?.caseId)
   const keys = new Set<string>()
   let joystick = { forward: 0, right: 0 }
   let bindings = ['w', 'a', 's', 'd']
   let pointer: { id: number, x: number, y: number, dragged: boolean } | undefined
   const portrait = () => canvas.clientWidth < canvas.clientHeight
   let yaw = 0, pitch = 0
-  let framing: ZoneName | undefined
+  let framing: string | undefined
   // Explicitly facing the shelf brings the reader level with the middle row.
   const shelfHeight = shelfTops[1] + .11
   const mobile = matchMedia('(pointer: coarse)').matches
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   let nook: ReturnType<typeof buildNook>
+  let ghost: ReturnType<typeof buildGhost>
+  const frames: number[] = [], work: number[] = []
+  const record = (list: number[], value: number) => { if (list.push(value) > 240) list.shift() }
   const bitmaps = new Map<Blob, ImageBitmap>()
   let activeLibrary = library
   let disposed = false
@@ -139,7 +156,7 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
     // explicitly facing a furnishing, then restore the walking lens on departure.
     const roomView = Math.min(113, Math.max(fov, 2 * Math.atan(1 / camera.aspect) * 180 / Math.PI))
     camera.fov = roomView
-    if (framing === 'Bookcase') camera.fov = portrait() ? 78 : 72
+    if (caseAt(framing)) camera.fov = portrait() ? 78 : 72
     if (framing === 'Armchair') camera.fov = THREE.MathUtils.clamp(roomView, 68, 105)
     if (framing === 'Window') camera.fov = Math.min(roomView, 100)
     camera.updateProjectionMatrix()
@@ -150,20 +167,21 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
     pitch = THREE.MathUtils.clamp(pitch - vertical / camera.zoom, -1.52, 1.52)
   }
 
-  function face(zone: ZoneName) {
+  function face(zone: string) {
     framing = zone
     resize()
-    const directions = {
+    const directions: Record<string, [number, number]> = {
       Entrance: [initialYaw, initialPitch],
       Armchair: [portrait() ? 1.06 : .99, -.35],
       Window: [0, .03],
-      Bookcase: [-Math.PI / 2, portrait() ? 0 : -.08],
     }
-    yaw = directions[zone][0]
-    pitch = directions[zone][1]
+    // Looking back along the shelves' own direction.
+    const entry = caseAt(zone)
+    const direction = entry ? [facingYaw(entry.facing), portrait() ? 0 : -.08] : directions[zone]
+    if (direction) [yaw, pitch] = direction
   }
 
-  function setLocation(zone?: ZoneName) {
+  function setLocation(zone?: string) {
     if (framing && zone !== framing) {
       framing = undefined
       resize()
@@ -175,13 +193,14 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
   }
 
   let instant = false
-  function travel(zone: ZoneName) {
-    const steps = route(position, zone)
-    if (!steps.length) return
+  function travel(zone: string) {
+    const steps = route(position, zone, bookcases)
+    const point = stop(zone)?.point
+    if (!point || !steps.length) return
     events.select()
     destination = zone
-    path = instant || reduced.matches || distance(position, zones[zone]) === 0 ? [] : steps
-    if (!path.length) position = zones[zone]
+    path = instant || reduced.matches || distance(position, point) === 0 ? [] : steps
+    if (!path.length) position = point
     setLocation(path.length ? undefined : zone)
   }
 
@@ -192,7 +211,7 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
     const forward = w - s + joystick.forward, right = d - a + joystick.right
     if (forward || right) {
       path = []
-      position = walk(position, yaw, forward, right, dt * 1.55)
+      position = walk(position, yaw, forward, right, dt * 1.55, bookcases)
       setLocation(undefined)
     } else if (path.length) {
       const to = path[0]
@@ -205,14 +224,19 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
         position = { x: position.x + (to.x - position.x) * ratio, z: position.z + (to.z - position.z) * ratio }
       }
     }
-    camera.position.set(position.x, framing === 'Bookcase' ? shelfHeight : eyeHeight, position.z)
+    camera.position.set(position.x, caseAt(framing) ? shelfHeight : eyeHeight, position.z)
     camera.rotation.set(pitch, yaw, 0, 'YXZ')
     renderer.render(scene, camera)
   }
 
   function animate(now: number) {
     try {
+      const began = performance.now()
       update(previous ? Math.min(.1, (now - previous) / 1000) : 0)
+      if (previous) {
+        record(frames, now - previous)
+        record(work, performance.now() - began)
+      }
       previous = now
       frame = requestAnimationFrame(animate)
     } catch {
@@ -234,6 +258,15 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
 
   try {
     nook = buildNook(scene, library, { detail: mobile ? 'low' : 'high', bitmaps })
+    ghost = buildGhost(scene)
+    Object.defineProperty(canvas, 'renderMetrics', {
+      configurable: true,
+      get: (): RenderMetrics => ({
+        triangles: renderer.info.render.triangles, calls: renderer.info.render.calls,
+        textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries,
+        frames: [...frames], work: [...work],
+      }),
+    })
     face('Entrance')
     update(0)
     syncBitmaps(library)
@@ -244,17 +277,22 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
 
   // A visible furnishing or a patch of floor is also a movement target.
   // Use the first surface, so a tap cannot pass through the chair or bookcase.
-  function target(): ZoneName | undefined {
+  function target(): string | undefined {
     const hit = ray.intersectObjects(scene.children).find(({ object }) => object instanceof THREE.Mesh)
     if (!hit) return
     const { point } = hit
     if (point.y < .05) {
-      return (Object.keys(zones) as ZoneName[]).find(zone => distance(zones[zone], point) < .55)
+      return stops.find(s => distance(s.point, point) < .55)?.name
     }
+    const entry = point.y < 2 && bookcases.find(({ x, z, facing }) => {
+      const n = facingNormal(facing)
+      const deep = (point.x - x) * n.x + (point.z - z) * n.z
+      const across = (point.x - x) * n.z - (point.z - z) * n.x
+      return deep >= -.05 && deep <= bookcase.depth + .1 && Math.abs(across) <= bookcase.outerWidth / 2
+    })
+    if (entry) return stops.find(s => s.caseId === entry.id)?.name
     if (point.z <= room.minZ + .08 && point.x >= windowBay.minX && point.x <= windowBay.maxX) return 'Window'
     if (point.y < 1.4 && distance(point, armchair) < .9) return 'Armchair'
-    if (point.x >= bookcase.x - bookcase.depth - .1 && point.y < 2 &&
-      Math.abs(point.z - bookcase.z) <= bookcase.outerWidth / 2) return 'Bookcase'
   }
 
   function pick(x: number, y: number) {
@@ -323,6 +361,40 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
     pointer = undefined
     joystick = { forward: 0, right: 0 }
   }, options)
+  /** After bookcases move, keep the reader somewhere they could have walked to. */
+  function resettle(saved: GuestLibrary) {
+    const next = activeBookcases(saved.bookcases)
+    if (sameBookcases(bookcases, next)) return
+    bookcases = next
+    stops = roomStops(bookcases)
+    path = []
+    if (!canStand(position, bookcases) || !routeToPoint(zones.Entrance, position, bookcases).length) {
+      const reachable = stops.filter(s => routeToPoint(zones.Entrance, s.point, bookcases).length)
+      const nearest = reachable.sort((a, b) => distance(position, a.point) - distance(position, b.point))[0]
+      position = nearest?.point ?? zones.Entrance
+    }
+    const at = position
+    setLocation(stops.find(s => distance(s.point, at) < .01)?.name)
+    framing = undefined
+    resize()
+  }
+
+  /** Turn toward a proposed place only when it would otherwise be out of sight. */
+  function glance({ entry, unchanged }: GhostPreview) {
+    if (unchanged) return
+    const n = facingNormal(entry.facing)
+    const centre = { x: entry.x + n.x * bookcase.depth / 2, z: entry.z + n.z * bookcase.depth / 2 }
+    const across = distance(position, centre)
+    const aim = Math.atan2(position.x - centre.x, position.z - centre.z)
+    const turn = Math.atan2(Math.sin(aim - yaw), Math.cos(aim - yaw))
+    const half = Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect)
+    if (Math.abs(turn) <= half * .55) return
+    framing = undefined
+    resize()
+    yaw = aim
+    pitch = THREE.MathUtils.clamp(Math.atan2(.7 - eyeHeight, across), -.6, initialPitch)
+  }
+
   function schedule() {
     cancelAnimationFrame(frame)
     previous = 0
@@ -340,10 +412,16 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
       syncBitmaps(saved)
       try {
         nook.refresh(saved, bitmaps)
+        resettle(saved)
         update(0)
       } catch {
         events.failed()
       }
+    },
+    /** Show where a bookcase would stand. Nothing moves until it is confirmed. */
+    setPreview(preview: GhostPreview | null) {
+      ghost(preview)
+      if (preview) glance(preview)
     },
     faceDesk() {
       face('Armchair')

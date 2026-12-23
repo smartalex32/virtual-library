@@ -13,10 +13,11 @@ import { PanoramaSlice } from './PanoramaSlice'
 import { inspectionVolumes, relatedVolumes, type Volume } from './inspection'
 import { editionLabel, historyOf, overallRating } from './reading'
 import {
-  defaultDimensions, footprint, gapLabel, groupOf, isDefaultDimensions, isShelved, isShelfLocked,
-  locationName, sameDimensions, shelfGaps, shelfHeight, shelfRow, shelfUnits, shelves, shelfWidth,
+  caseView, defaultDimensions, footprint, gapLabel, groupOf, isDefaultDimensions, isShelved, isShelfLocked,
+  locationName, onLockedShelf, placementCaseId, placeName, sameDimensions, shelfGaps, shelfHeight, shelfRow, shelfUnits, shelves, shelfWidth,
   type Placement, type ReservedGap, type ShelfUnit,
 } from './nook'
+import { activeBookcases, DEFAULT_BOOKCASE_ID } from './scene/layout'
 import { leaningClip } from './ShelfEditor'
 import './focus.css'
 
@@ -26,10 +27,12 @@ type Props = {
   onSaved?: (library: GuestLibrary) => void
   onCarry?: (book: CompletedBook) => void
   selected?: Placement
+  /** Which bookcase to browse unless a selected copy stands in another. */
+  caseId?: string
   onPause?: (paused: boolean) => void
 }
 
-export function FocusButton({ library, history, onSaved, selected, onPause, onCarry }: Props) {
+export function FocusButton({ library, history, onSaved, selected, caseId, onPause, onCarry }: Props) {
   const [open, setOpen] = useState(false)
   function toggle(value: boolean) {
     onPause?.(value)
@@ -40,7 +43,8 @@ export function FocusButton({ library, history, onSaved, selected, onPause, onCa
       <Library size={18} aria-hidden />Focus shelf
     </button>
     {open && createPortal(
-      <ShelfFocus library={library} history={history} onSaved={onSaved} selected={selected} onCarry={onCarry} exit={() => toggle(false)} />,
+      <ShelfFocus library={library} history={history} onSaved={onSaved} selected={selected} caseId={caseId}
+        onCarry={onCarry} exit={() => toggle(false)} />,
       document.body,
     )}
   </>
@@ -142,16 +146,20 @@ function FocusBinding({
   )
 }
 
-function ShelfFocus({ library, history, onSaved, selected, exit, onCarry }: Props & { exit: () => void }) {
+function ShelfFocus({ library, history, onSaved, selected, caseId, exit, onCarry }: Props & { exit: () => void }) {
   const dialog = useModal()
   const spine = useRef<HTMLButtonElement>(null)
   const returnButton = useRef<HTMLButtonElement>(null)
-  const [shelf, setShelf] = useState(selected?.shelf ?? library.placements.find(isShelved)?.shelf ?? 1)
+  const bookcases = activeBookcases(library.bookcases)
+  const browsing = selected ? placementCaseId(selected) : caseId ?? bookcases[0]?.id ?? DEFAULT_BOOKCASE_ID
+  const view = useMemo(() => caseView(library, browsing), [library, browsing])
+  const caseName = bookcases.length > 1 && bookcases.find(entry => entry.id === browsing)?.name
+  const [shelf, setShelf] = useState(selected?.shelf ?? view.placements.find(isShelved)?.shelf ?? 1)
   const [zoom, setZoom] = useState(0)
   const [inspecting, inspect] = useState(false)
-  const filled = shelfRow(library.placements, shelf)
-  const shelfLocked = isShelfLocked(library.protection, shelf)
-  const gaps = shelfGaps(library.protection, shelf)
+  const filled = shelfRow(view.placements, shelf)
+  const shelfLocked = isShelfLocked(view.protection, shelf)
+  const gaps = shelfGaps(view.protection, shelf)
   const entries: (
     | { kind: 'book'; offset: number; width: number; unit: ShelfUnit }
     | { kind: 'gap'; offset: number; width: number; gap: ReservedGap }
@@ -188,7 +196,7 @@ function ShelfFocus({ library, history, onSaved, selected, exit, onCarry }: Prop
     }}>
     <div className="focus-bar">
       {inspecting ? <button ref={returnButton} onClick={() => inspect(false)}><ArrowLeft />Return book</button>
-        : <h2>Shelf Focus</h2>}
+        : <h2>Shelf Focus{caseName && <small> · {caseName}</small>}</h2>}
       {!inspecting && <div className="shelf-nav">
         <button aria-label="Previous shelf" disabled={shelf === 1} onClick={() => browse(-1)}><ChevronUp /></button>
         <strong aria-live="polite">Shelf {shelf} of {shelves.length}{shelfLocked ? ' · Locked' : ''}</strong>
@@ -299,11 +307,11 @@ function Inspect({ library, history, onSaved, index, initial, onCarry, exit }: I
   }, [library.books, index, volume])
   const groups = useMemo(() => relatedVolumes(library, index, activeVolume), [library, index, activeVolume])
   const { book, work, edition, copy } = activeVolume
-  const copyLocked = !!(copy && isShelved(copy) && (copy.locked || isShelfLocked(library.protection, copy.shelf)))
+  const copyLocked = !!(copy && isShelved(copy) && (copy.locked || onLockedShelf(library.protection, copy)))
   const group = copy && isShelved(copy) ? groupOf(library.groups, copy.copyId) : undefined
   const groupTag = group ? ` · ${group.name ? `Group “${group.name}”` : 'Grouped'}` : ''
   const location = work.display?.archived ? 'Archived'
-    : copy ? `${locationName(copy)}${copyLocked ? ' · Locked' : ''}${groupTag}`
+    : copy ? `${placeName(copy, library.bookcases)}${copyLocked ? ' · Locked' : ''}${groupTag}`
     : activeVolume.unbound ? 'No display copy' : 'Unshelved'
 
   return <>

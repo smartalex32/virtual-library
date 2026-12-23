@@ -2,11 +2,12 @@ import { recordedDimensionsFor } from './binding'
 import type { CompletedBook, GuestLibrary } from './catalog'
 import { formatDestination, resolveWorkDestination, workIdForVolume } from './destinations'
 import { intendedVolumes } from './display'
+import { activeBookcases, DEFAULT_BOOKCASE_ID } from './scene/layout'
 import {
-  emptyProtection, isShelved, isShelfLocked, maxDepthOverhang, normalizeGroups,
-  normalizeProtection, occupiedHeight, occupiedWidth, PlacementConflict,
+  caseView, emptyProtection, isShelved, isShelfLocked, maxDepthOverhang, normalizeGroups,
+  normalizeProtection, occupiedHeight, occupiedWidth, placementCaseId, PlacementConflict,
   shelfDepth, shelfGaps, shelfHeight, shelfRow, shelves, shelfUnits, shelfWidth,
-  validateArrangement,
+  validateArrangement, withCase,
   type Dimensions, type DisplayPlacement, type Placement, type ShelfGroup, type ShelfProtection,
 } from './nook'
 import {
@@ -93,6 +94,8 @@ export type ShelfCapacitySummary = {
 }
 
 export type OrganizationPreview = {
+  /** Bookcase this arranges; omitted when there is none. */
+  caseId?: string
   order: OrganizationOrder
   density: DensityPreset
   includeUnshelved: boolean
@@ -277,14 +280,19 @@ function samePlacementExact(a: DisplayPlacement, b: DisplayPlacement): boolean {
 }
 
 export function previewOrganization(
-  library: GuestLibrary,
+  room: GuestLibrary,
   options: OrganizationOptions = {},
 ): OrganizationPreview {
+  const caseId = options.caseId ?? activeBookcases(room.bookcases)[0]?.id
+  // Arrange one bookcase. Copies in the others are neither moved nor offered as waiting.
+  const library = caseView(room, caseId ?? DEFAULT_BOOKCASE_ID)
+  const elsewhere = room.placements.filter(copy => !library.placements.includes(copy))
+  const elsewhereIds = new Set(elsewhere.map(copy => copy.bookId))
   const order = options.order ?? defaultOrganizationOptions.order
   const density = densityPreset(options.density ?? defaultOrganizationOptions.density)
   const includeUnshelved = options.includeUnshelved ?? defaultOrganizationOptions.includeUnshelved
   const protection = normalizeProtection(library.protection) ?? emptyProtection
-  const volumes = intendedVolumes(library.books)
+  const volumes = intendedVolumes(library.books).filter(volume => !elsewhereIds.has(volume.book.id))
   const volumeByBookId = new Map(volumes.map((volume, index) => [volume.book.id, { volume, index }]))
   const placementByBookId = new Map(library.placements.map(copy => [copy.bookId, copy]))
   const normalizedGroups = normalizeGroups(library.groups, library.placements)
@@ -609,8 +617,9 @@ export function previewOrganization(
   }
 
   const nextShelved = shelfStates.flatMap(state => shelfRow(state.placed, state.shelf))
+    .map(copy => withCase(copy, caseId ?? DEFAULT_BOOKCASE_ID))
   const nextPlacements: DisplayPlacement[] = [...nextShelved, ...deskPlacements]
-  const nextGroups = normalizeGroups(normalizedGroups, nextPlacements)
+  const nextGroups = normalizeGroups(room.groups, [...nextPlacements, ...elsewhere])
 
   const moves: PlannedMove[] = []
   for (const candidate of candidates) {
@@ -708,6 +717,7 @@ export function previewOrganization(
     moves.length === 0
 
   return {
+    ...(caseId !== undefined ? { caseId } : {}),
     order,
     density,
     includeUnshelved,
@@ -753,12 +763,14 @@ export function compareOrganizationPresets(
   const activeOrder = options.order ?? defaultOrganizationOptions.order
   const activeDensity = options.density ?? defaultOrganizationOptions.density
   const includeUnshelved = options.includeUnshelved ?? defaultOrganizationOptions.includeUnshelved
+  const { caseId } = options
 
   const orders = organizationOrders.map(entry => {
     const preview = previewOrganization(library, {
       order: entry.id,
       density: activeDensity,
       includeUnshelved,
+      caseId,
     })
     return {
       order: entry.id,
@@ -777,6 +789,7 @@ export function compareOrganizationPresets(
       order: activeOrder,
       density: preset.id,
       includeUnshelved,
+      caseId,
     })
     return {
       density: preset,
@@ -793,7 +806,7 @@ export function compareOrganizationPresets(
 }
 
 const stackOrder = (a: Placement, b: Placement) =>
-  a.shelf - b.shelf || a.offset - b.offset || (a.elevation ?? 0) - (b.elevation ?? 0)
+  placementCaseId(a).localeCompare(placementCaseId(b)) || a.shelf - b.shelf || a.offset - b.offset || (a.elevation ?? 0) - (b.elevation ?? 0)
 
 function normalizeSnapshotPlacements(
   placements: DisplayPlacement[],
@@ -821,7 +834,7 @@ function normalizeSnapshotPlacements(
       normalizedShelved.push(rest)
       continue
     }
-    const key = `${copy.shelf}:${copy.offset}`
+    const key = `${placementCaseId(copy)}:${copy.shelf}:${copy.offset}`
     const elevation = elevations.get(key) ?? 0
     elevations.set(key, elevation + occupiedHeight(copy))
     const { elevation: _, ...rest } = copy
@@ -849,12 +862,12 @@ export function normalizeLayoutSnapshots(
     const placements = normalizeSnapshotPlacements(snapshot.placements ?? [], books)
     const rawProtection = snapshot.protection
     const filteredGaps = (rawProtection?.reservedGaps ?? []).filter(gap =>
-      !placements.some(p => isShelved(p) && p.shelf === gap.shelf &&
+      !placements.some(p => isShelved(p) && p.shelf === gap.shelf && placementCaseId(p) === placementCaseId(gap) &&
         p.offset < gap.offset + gap.width && p.offset + occupiedWidth(p) > gap.offset),
     )
     const protection = normalizeProtection(
       rawProtection
-        ? { lockedShelves: rawProtection.lockedShelves, reservedGaps: filteredGaps }
+        ? { ...rawProtection, reservedGaps: filteredGaps }
         : undefined,
     )
     const groups = normalizeGroups(snapshot.groups, placements)

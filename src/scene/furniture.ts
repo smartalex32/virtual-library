@@ -5,8 +5,11 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { drapeThrow } from './cloth'
 import { Batch, cuspedLancet, lathe, m4, pointedArch } from './geometry'
 import type { Materials } from './materials'
-import { armchair, bookcase, bookend, teaTable } from './layout'
-import type { Placement } from '../nook'
+import {
+  activeBookcases, armchair, bookcase, bookend, defaultBookcase, facingNormal, facingYaw, teaTable,
+  type Bookcase, type BookcasePose,
+} from './layout'
+import { placementCaseId, type Placement } from '../nook'
 import type { Rng } from './textures'
 
 type Add = (g: THREE.BufferGeometry, m: THREE.Material, local: THREE.Matrix4, uv?: 'box' | 'boxV' | 'keep') => void
@@ -31,7 +34,6 @@ function upward(shape: THREE.Shape, y0: number, depth: number, bevel: number, be
 export type Fixtures = {
   lamp: THREE.Vector3
   sconce: THREE.Vector3
-  candles: THREE.Vector3[]
   shadows: Shadow[]
   extras: THREE.Object3D[]
 }
@@ -467,13 +469,22 @@ function buildTable(batch: Batch, mat: Materials, rng: Rng, shadows: Shadow[], e
 
 /** Surface heights of shelves 1 (top) to 3, in the case's local frame. */
 export const shelfTops = [1.1, 0.81, 0.52]
-export const bookcaseFrame = () => m4(bookcase.x, 0, bookcase.z, 0, -Math.PI / 2)
+/** Case frame to room: the origin is the middle of its back on the floor. */
+export const bookcaseFrame = (pose: BookcasePose = defaultBookcase) => m4(pose.x, 0, pose.z, 0, facingYaw(pose.facing))
+/** Turn from the approved right-wall case, whose contact shadows are laid out along the room's axes. */
+export const bookcaseTurn = (pose: BookcasePose) => facingYaw(pose.facing) - facingYaw(defaultBookcase.facing)
+
+/** Cases are built where the approved one stands, then carried whole to their place. */
+function placeCase(batch: Batch, pose: BookcasePose) {
+  batch.place = pose.x === defaultBookcase.x && pose.z === defaultBookcase.z && pose.facing === defaultBookcase.facing
+    ? undefined : bookcaseFrame(pose).multiply(bookcaseFrame().invert())
+}
 /** Z of the spines' front faces in the case frame (local +Z faces the room). */
 export const spineFront = 0.282
 /** Height of the case top, where the candlesticks stand. */
 const caseTop = 1.5
 
-function buildBookcase(batch: Batch, mat: Materials, shadows: Shadow[]) {
+function buildBookcase(batch: Batch, mat: Materials, pose: BookcasePose, shadows: Shadow[]) {
   const B = bookcaseFrame()
   const add = adder(batch, B)
   const IW = bookcase.innerWidth, D = bookcase.depth
@@ -499,7 +510,11 @@ function buildBookcase(batch: Batch, mat: Materials, shadows: Shadow[]) {
   apron.lineTo(aw, 0.1); apron.closePath()
   add(new THREE.ExtrudeGeometry(apron, { depth: 0.02, bevelEnabled: true, bevelSize: 0.003, bevelThickness: 0.003, bevelSegments: 2, curveSegments: 12 }), mat.walnut, m4(0, 0, D - 0.02))
   add(new RoundedBoxGeometry(OW + 0.05, 0.025, D + 0.03, 2, 0.008), mat.walnut, m4(0, 0.112, D / 2 + 0.005))
-  shadows.push({ x: bookcase.x - D / 2 - 0.02, y: 0.002, z: bookcase.z, w: D + 0.44, d: OW + 0.54, ry: 0, round: false, opacity: 0.95 })
+  const n = facingNormal(pose.facing)
+  shadows.push({
+    x: pose.x + n.x * (D / 2 + 0.02), y: 0.002, z: pose.z + n.z * (D / 2 + 0.02),
+    w: D + 0.44, d: OW + 0.54, ry: bookcaseTurn(pose), round: false, opacity: 0.95,
+  })
 
   // Panelled base: two pointed-arch fielded panels with cusped piercing.
   const baseTop = shelfTops[2] - 0.022
@@ -561,7 +576,14 @@ function buildBookcase(batch: Batch, mat: Materials, shadows: Shadow[]) {
   add(new RoundedBoxGeometry(OW + 0.06, 0.028, D + 0.045, 2, 0.01), mat.walnut, m4(0, caseTop - 0.014, D / 2 + 0.015))
 }
 
-export function buildBookends(batch: Batch, mat: Materials, placed: Placement[]) {
+export function buildBookends(batch: Batch, mat: Materials, bookcases: Bookcase[] | undefined, placed: Placement[]) {
+  for (const entry of activeBookcases(bookcases)) {
+    placeCase(batch, entry)
+    buildCaseBookends(batch, mat, placed.filter(p => placementCaseId(p) === entry.id))
+  }
+}
+
+function buildCaseBookends(batch: Batch, mat: Materials, placed: Placement[]) {
   const add = adder(batch, bookcaseFrame())
   // A curved brass support on the open side of each occupied shelf.
   const upright = new THREE.Shape()
@@ -587,10 +609,9 @@ export function buildBookends(batch: Batch, mat: Materials, placed: Placement[])
 
 // ── Sconce, candles, rug ───────────────────────────────────────────────────
 
-function buildLights(batch: Batch, mat: Materials, extras: THREE.Object3D[]) {
-  const B = bookcaseFrame()
-  // Wall sconce up and to the window side of the case.
-  const S = B.clone().multiply(m4(-bookcase.outerWidth / 2 - 0.22, 1.98, -(2.4 - bookcase.x), 0, 0, 0, 1.16))
+function buildSconce(batch: Batch, mat: Materials, extras: THREE.Object3D[]) {
+  // Fixed to the right wall, up and to the window side of where the case first stood.
+  const S = m4(2.4, 1.98, -2.39, 0, -Math.PI / 2, 0, 1.16)
   const add = adder(batch, S)
   add(lathe([[0, 0], [0.062, 0], [0.066, 0.008], [0.05, 0.018], [0.02, 0.026], [0, 0.028]], 28), mat.brass, m4(0, 0, 0, Math.PI / 2))
   const arm = new THREE.CubicBezierCurve3(
@@ -617,11 +638,13 @@ function buildLights(batch: Batch, mat: Materials, extras: THREE.Object3D[]) {
   extras.push(bulb)
   shade.geometry.applyMatrix4(S.clone().multiply(m4(0, 0.1, 0.19)))
   extras.push(shade)
-  const sconce = new THREE.Vector3(0, 0.04, 0.19).applyMatrix4(S)
+  return new THREE.Vector3(0, 0.04, 0.19).applyMatrix4(S)
+}
 
-  // Two brass candlesticks on the crown.
+/** Two brass candlesticks on the crown. Returns the flame positions in the case frame. */
+function buildCandles(batch: Batch, mat: Materials, pose: BookcasePose, flames: THREE.BufferGeometry[]) {
+  const B = bookcaseFrame()
   const candles: THREE.Vector3[] = []
-  const flames: THREE.BufferGeometry[] = []
   const flameShape = lathe([[0, 0], [0.0055, 0.008], [0.0065, 0.016], [0.004, 0.03], [0, 0.042]], 10)
   for (const [x, scale, candle] of [[0.12, 1, 0.17], [0.25, 0.8, 0.13]] as const) {
     const C = B.clone().multiply(m4(x, caseTop, 0.15))
@@ -638,15 +661,35 @@ function buildLights(batch: Batch, mat: Materials, extras: THREE.Object3D[]) {
     batch.add(wick, mat.twig, C.clone().multiply(m4(0, h + candle + 0.005, 0))); wick.dispose()
     const f = flameShape.clone()
     f.applyMatrix4(C.clone().multiply(m4(0, h + candle + 0.006, 0)))
+    if (batch.place) f.applyMatrix4(batch.place)
     flames.push(f)
-    candles.push(new THREE.Vector3(0, h + candle + 0.02, 0).applyMatrix4(C))
+    candles.push(new THREE.Vector3(x, caseTop + h + candle + 0.02, 0.15).applyMatrix4(bookcaseFrame(pose)))
   }
   flameShape.dispose()
-  const flameMesh = new THREE.Mesh(mergeFlames(flames), mat.flame)
-  flames.forEach(f => f.dispose())
-  flameMesh.name = 'candle flames'
-  extras.push(flameMesh)
-  return { sconce, candles, flameMesh }
+  return candles
+}
+
+export type CaseFixtures = {
+  shadows: Shadow[]
+  /** Candle flames of the first case, which carries the one candle light. */
+  candles: THREE.Vector3[]
+  flames?: THREE.Mesh
+}
+
+/** Every standing bookcase with its candlesticks, sharing one mesh per material. */
+export function buildBookcases(batch: Batch, mat: Materials, bookcases: Bookcase[]): CaseFixtures {
+  const shadows: Shadow[] = []
+  const parts: THREE.BufferGeometry[] = []
+  const candles = bookcases.map(entry => {
+    placeCase(batch, entry)
+    buildBookcase(batch, mat, entry, shadows)
+    return buildCandles(batch, mat, entry, parts)
+  })
+  if (!parts.length) return { shadows, candles: [] }
+  const flames = new THREE.Mesh(mergeFlames(parts), mat.flame)
+  parts.forEach(f => f.dispose())
+  flames.name = 'candle flames'
+  return { shadows, candles: candles[0], flames }
 }
 
 function mergeFlames(parts: THREE.BufferGeometry[]) {
@@ -678,8 +721,7 @@ export function buildFurniture(batch: Batch, mat: Materials, rng: Rng): Fixtures
   buildRug(batch, mat)
   buildArmchair(batch, mat, shadows)
   const lamp = buildTable(batch, mat, rng, shadows, extras)
-  buildBookcase(batch, mat, shadows)
-  const { sconce, candles } = buildLights(batch, mat, extras)
+  const sconce = buildSconce(batch, mat, extras)
   shadows.push({ x: (-1.95 + 0.65) / 2, y: 0.002, z: -4.12, w: 2.8, d: 0.3, ry: 0, round: false, opacity: 0.45 })
-  return { lamp, sconce, candles, shadows, extras }
+  return { lamp, sconce, shadows, extras }
 }
