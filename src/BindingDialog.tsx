@@ -92,7 +92,10 @@ export function BindingDialog({
     ...(coverImage ? { coverImage } : {}),
     ...(spineImage ? { spineImage } : {}),
     ...(frameSquareArt ? { frameSquareArt: true } : {}),
-  }), [palette, coverStyle, spineType, material, formatMarker, wear, coverImage, spineImage, frameSquareArt])
+    // Editing one volume keeps its place in a coordinated set.
+    ...(savedBinding?.series ? { series: savedBinding.series } : {}),
+  }), [palette, coverStyle, spineType, material, formatMarker, wear, coverImage, spineImage, frameSquareArt,
+    savedBinding?.series])
 
   const resolved = useMemo(
     () => resolveBinding(activeBook, activeEdition, draftBinding),
@@ -296,6 +299,13 @@ export function BindingDialog({
             {resolved.completions} {resolved.completions === 1 ? 'completed read' : 'completed reads'}
             {resolved.resolvedWear !== 'none' ? ` · ${resolved.resolvedWear === 'well-loved' ? 'Well-loved wear' : 'Light wear'}` : ''}
           </span>
+          {resolved.series && (
+            <span>
+              Coordinated set{resolved.series.setName ? <> “<bdi>{resolved.series.setName}</bdi>”</> : ''} ·{' '}
+              {resolved.series.numberLabel ?? `Book ${resolved.series.index + 1}`} of {resolved.series.count}
+              {resolved.series.panorama !== 'none' ? ' · The panorama covers spine artwork' : ''}
+            </span>
+          )}
         </div>
       </section>
 

@@ -647,3 +647,51 @@
 .arrivals-bar button {
   flex-shrink: 0;
 }
+
+/* Coordinated series. The panorama sits behind the lettering; neighbours meet edge to edge. */
+.spine-panorama, .spine-panorama svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.spine-panorama { overflow: hidden; pointer-events: none; }
+.spine-panorama img { position: absolute; top: 0; height: 100%; max-width: none; object-fit: fill; }
+.spine[data-panorama] { border-radius: 0; box-shadow: none; }
+.spine[data-panorama] bdi {
+  padding: 3px 1px;
+  border-radius: 3px;
+  color: #fff5d8;
+  background: #140d09ad;
+  text-shadow: 0 1px 2px #000;
+}
+.spine-series-number {
+  position: absolute;
+  z-index: 2;
+  bottom: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  padding: 0 2px;
+  border: 1px solid #efce87b0;
+  border-radius: 2px;
+  background: #1b1009e6;
+  color: #efce87;
+  font: 700 9px/12px var(--serif);
+  pointer-events: none;
+}
+.spine[data-series-number][data-orientation="upright"],
+.spine[data-series-number]:not([data-orientation]),
+.spine[data-series-number][data-orientation="face-out"],
+.spine[data-series-number][data-orientation="angled"] { padding-bottom: 16px; }
+.spine[data-series-number][data-orientation="leaning"] .spine-series-number { left: 68%; }
+.spine[data-series-number][data-orientation="stacked"] .spine-series-number {
+  left: auto;
+  right: 3px;
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+}
+.spine[data-series-number][data-orientation="stacked"] { padding-inline: 2px 34px; }
+@media (max-width: 640px) {
+  .room[role=group] .spine-series-number { font-size: 7px; line-height: 9px; border-width: 0; padding: 0 1px; bottom: 1px; }
+  .room[role=group] .number-prefix { display: none; }
+  .room[role=group] .spine[data-series-number][data-orientation="upright"] { padding-bottom: 10px; }
+}

@@ -76,6 +76,7 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
       const resolved = resolveBinding(book)
       if (resolved.coverImage) blobs.add(resolved.coverImage)
       if (resolved.spineImage) blobs.add(resolved.spineImage)
+      if (resolved.series?.panoramaImage) blobs.add(resolved.series.panoramaImage)
     }
     return blobs
   }
@@ -109,7 +110,8 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
       for (const entry of results) {
         if (!entry) continue
         const [blob, decoded] = entry
-        if (!currentNeeded.has(blob)) {
+        // A later decode of the same blob may already be cached.
+        if (!currentNeeded.has(blob) || bitmaps.has(blob)) {
           decoded.close()
           continue
         }

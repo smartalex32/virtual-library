@@ -24,15 +24,16 @@ import {
 } from './destinations'
 import {
   allowedBindingKeys, initialDimensionsFor, normalizeBindingCustomization, validateBookBindings,
-  volumeBindingKey, type BindingCustomization, type BookBindings,
+  volumeBindingKey, volumeBindingKeyFromBookId, type BindingCustomization, type BookBindings,
 } from './binding'
+import { buildSeriesBindings, type SeriesAppearancePlan } from './series'
 import {
   normalizeIsbn, type EditionEnrichment, type EnrichmentFieldKey, type EnrichmentMatch,
 } from './enrichment'
 import {
   emptyProtection, filterProtection, isShelved, isShelfLocked, isValidDimensions, normalizeGroups,
   normalizeProtection, occupiedHeight, PlacementConflict, planPlacement, planReservedGap, planShelfGroup,
-  previewCompact, previewDesk, previewGroupMove, previewMove, previewResize, sameGroups, sameProtection,
+  previewCompact, previewDesk, previewGroupHeight, previewGroupMove, previewMove, previewResize, sameGroups, sameProtection,
   settleShelfRemoval, shelfRow, shelves, splitSavedGroups, validateArrangement,
   type Destination, type Dimensions, type DisplayPlacement, type GroupDestination, type Placement,
   type Position, type ShelfGroup, type ShelfProtection,
@@ -946,6 +947,105 @@ export async function saveVolumeBinding(
   })
 }
 
+/** Rewrites the listed volumes' binding records, merging copies that share a work. */
+async function updateBindings(
+  books: IDBObjectStore,
+  updates: { bookId: string; binding: (current: BindingCustomization | undefined) => BindingCustomization | undefined }[],
+) {
+  const [catalog, keys] = await Promise.all([readBooks(books), result(books.getAllKeys())])
+  const changed = new Map<string, CompletedBook>()
+  for (const { bookId, binding } of updates) {
+    const workId = bookId.split(':')[0]
+    const book = changed.get(workId) ??
+      catalog.find((entry): entry is CompletedBook => entry.completed && entry.id === workId)
+    if (!book || !volumes(book).some(v => v.book.id === bookId)) {
+      throw new ReadingError('This copy is unavailable. Reload your library.')
+    }
+    const key = volumeBindingKey(workId, bookId)
+    const nextBindings: BookBindings = { ...(book.bindings ?? {}) }
+    const entry = { ...(nextBindings[key] ?? {}) }
+    const next = binding(entry.binding)
+    if (next) entry.binding = next
+    else delete entry.binding
+    if (entry.binding || entry.recordedDimensions || entry.enrichment) nextBindings[key] = entry
+    else delete nextBindings[key]
+    const { bindings: _prev, ...rest } = book
+    changed.set(workId, Object.keys(nextBindings).length ? { ...rest, bindings: nextBindings } : rest)
+  }
+  for (const [workId, book] of changed) {
+    validateBookBindings(book)
+    await result(books.put(book, keys[catalog.findIndex(entry => entry.id === workId)]))
+  }
+}
+
+const leaveSeries = (bookId: string, current: BindingCustomization | undefined) => {
+  const { series: _series, ...rest } = current ?? {}
+  return normalizeBindingCustomization(bookId, rest)
+}
+
+/**
+ * Coordinate an ordered set's bindings and save it as a shelf group. Appearance only:
+ * placements and recorded dimensions stay as they are.
+ */
+export async function applySeriesCoordination(
+  bookIds: string[],
+  plan: SeriesAppearancePlan,
+  options: { groupId?: string; groupName?: string } = {},
+): Promise<GuestLibrary> {
+  let detached = plan
+  if (plan.panorama === 'custom' && plan.panoramaImage) {
+    const panoramaImage = new Blob([await plan.panoramaImage.arrayBuffer()], { type: plan.panoramaImage.type })
+    await checkOriginal(panoramaImage)
+    detached = { ...plan, panoramaImage }
+  }
+  return transact('readwrite', async (books, placements) => {
+    const library = await snapshot(books, placements)
+    const existing = library.groups ?? []
+    const draft = planShelfGroup(library.placements, bookIds)
+    if (options.groupId && !existing.some(g => g.id === options.groupId)) {
+      throw new PlacementConflict('This group changed. Reload your library.')
+    }
+    const members = new Set(draft.copyIds)
+    const previous = existing.find(g => g.id === options.groupId) ??
+      existing.find(g => g.copyIds.length === members.size && g.copyIds.every(id => members.has(id)))
+    const name = (options.groupName ?? detached.setName ?? previous?.name)?.trim()
+    const group: ShelfGroup = { id: previous?.id ?? draft.id, ...(name ? { name } : {}), copyIds: draft.copyIds }
+    const updates = buildSeriesBindings(library, bookIds, detached, group.id)
+    const selected = new Set(updates.map(u => u.bookId))
+    // Volumes dropped from this set give up their place in it.
+    const dropped = intendedVolumes(library.books).map(v => v.book).filter(book =>
+      !selected.has(book.id) &&
+      book.bindings?.[volumeBindingKeyFromBookId(book.id)]?.binding?.series?.setId === group.id)
+    await updateBindings(books, [
+      ...updates.map(u => ({ bookId: u.bookId, binding: () => u.binding })),
+      ...dropped.map(book => ({
+        bookId: book.id,
+        binding: (current?: BindingCustomization) => leaveSeries(book.id, current),
+      })),
+    ])
+    const remaining = existing.filter(g => g.id !== group.id && !g.copyIds.some(id => members.has(id)))
+    await saveShelfGroups(
+      books.transaction.objectStore(protectionStore),
+      normalizeGroups([...remaining, group], library.placements),
+    )
+    return snapshot(books, placements)
+  })
+}
+
+export function clearSeriesCoordination(
+  bookIds: string[],
+  options: { restoreAutomatic?: boolean } = {},
+): Promise<GuestLibrary> {
+  return transact('readwrite', async (books, placements) => {
+    await updateBindings(books, [...new Set(bookIds)].map(bookId => ({
+      bookId,
+      binding: (current?: BindingCustomization) =>
+        options.restoreAutomatic ? undefined : leaveSeries(bookId, current),
+    })))
+    return snapshot(books, placements)
+  })
+}
+
 export async function applyEditionEnrichment(
   workId: string,
   volumeBookId: string,
@@ -1838,6 +1938,24 @@ export class ShelfHistory {
       before,
       after: preview.after,
       protection: filterProtection(protection, targetShelves),
+    })
+  }
+
+  async resizeGroupHeight(
+    placements: DisplayPlacement[],
+    bookIds: string[],
+    targetHeight: number,
+    protection: ShelfProtection = emptyProtection,
+  ) {
+    const preview = previewGroupHeight(placements, bookIds, targetHeight, protection)
+    if (preview.conflicts.length) throw new PlacementConflict(preview.conflicts[0].reason)
+    if (preview.unchanged) throw new PlacementConflict('These books already stand at that height.')
+    return this.accept({
+      shelves: preview.shelves,
+      bookIds: preview.changes.map(change => change.bookId),
+      before: preview.shelves.flatMap(s => shelfRow(placements, s)),
+      after: preview.shelves.flatMap(s => preview.rows[s]),
+      protection: filterProtection(protection, preview.shelves),
     })
   }
 

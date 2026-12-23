@@ -3,6 +3,7 @@
 import * as THREE from 'three'
 import { resolveBinding, type ResolvedBinding, type ResolvedFormat, type ResolvedWear } from '../binding'
 import type { GuestLibrary } from '../catalog'
+import { drawPanoramaSlice } from '../series'
 import { angledYawDeg, footprint, isShelved, leanAngleDeg, type Placement } from '../nook'
 import { bookcase } from './layout'
 import { bookcaseFrame, shelfTops, spineFront, type Shadow } from './furniture'
@@ -213,7 +214,18 @@ function drawBinding(
     c.fillRect(sx - pad, oy, sw + pad * 2, ch)
   }
 
-  if (resolved.spineType === 'bold-display') {
+  const panorama = !!resolved.series && resolved.series.panorama !== 'none'
+  const numberLabel = resolved.series?.numberLabel
+  if (panorama) {
+    drawPanoramaSlice(c, rm, resolved, sx, sy, sw, sh, k, bitmaps)
+    const edge = c.createLinearGradient(sx, 0, sx + sw, 0)
+    edge.addColorStop(0, 'rgba(0,0,0,.22)'); edge.addColorStop(0.12, 'rgba(0,0,0,0)')
+    edge.addColorStop(0.88, 'rgba(0,0,0,0)'); edge.addColorStop(1, 'rgba(0,0,0,.22)')
+    c.fillStyle = edge
+    c.fillRect(sx - pad, oy, sw + pad * 2, ch)
+  }
+
+  if (resolved.spineType === 'bold-display' && !panorama) {
     c.fillStyle = resolved.secondary
     c.fillRect(sx, sy + 44 * k, sw, sh - 134 * k)
   }
@@ -240,7 +252,8 @@ function drawBinding(
   const aspectY = THREE.MathUtils.clamp((h * sw) / Math.max(1e-4, t * sh), 0.35, 2.4)
 
   // Format indicator or fleuron near the tail.
-  const fx = sx + sw / 2, fy = sy + sh - 72 * k
+  // A volume number takes the tail; a format emblem moves up to make room.
+  const fx = sx + sw / 2, fy = sy + sh - (numberLabel ? 106 : 72) * k
   if (resolved.resolvedFormat) {
     c.save(); rm.save()
     c.translate(fx, fy); rm.translate(fx, fy)
@@ -250,7 +263,7 @@ function drawBinding(
     drawFormatEmblem(c, resolved.resolvedFormat, 0, 0, 26 * k)
     drawFormatEmblem(rm, resolved.resolvedFormat, 0, 0, 26 * k)
     c.restore(); rm.restore()
-  } else if (resolved.material !== 'paperback') {
+  } else if (resolved.material !== 'paperback' && !numberLabel) {
     c.save(); rm.save()
     for (const ctx of [c, rm]) {
       ctx.translate(fx, fy)
@@ -264,7 +277,8 @@ function drawBinding(
   }
 
   // Title, reading top to bottom like the organizer's vertical writing mode.
-  const top = sy + 52 * k, bottom = sy + sh - 100 * k
+  const top = sy + 52 * k
+  const bottom = sy + sh - (numberLabel ? (resolved.resolvedFormat ? 130 : 90) : 100) * k
   const displayTitle = resolved.spineType === 'bold-display' ? title.toLocaleUpperCase() : title
   const maxFont = Math.round(34 * k * Math.min(1.35, 1 / Math.max(0.65, aspectY)))
   const { text, size } = fitTitle(
@@ -275,6 +289,13 @@ function drawBinding(
     Math.round(14 * k),
     s => spineFont(resolved.spineType, s),
   )
+  if (panorama) {
+    // A narrow veil keeps the title legible over the picture.
+    c.fillStyle = 'rgba(14,9,6,.46)'
+    c.fillRect(sx + sw * 0.26, top - 4 * k, sw * 0.48, bottom - top + 8 * k)
+    rm.fillStyle = rough.spine
+    rm.fillRect(sx + sw * 0.24, top - 4 * k, sw * 0.52, bottom - top + 8 * k)
+  }
   c.save()
   c.translate(sx + sw / 2, (top + bottom) / 2)
   c.rotate(Math.PI / 2)
@@ -284,9 +305,14 @@ function drawBinding(
   c.font = spineFont(resolved.spineType, size)
   c.fillStyle = resolved.paletteId === 'ivory' ? 'rgba(255,255,255,.35)' : 'rgba(0,0,0,.5)'
   c.fillText(text, 1.2 * k, 1.2 * k)
-  c.fillStyle = ink
+  c.fillStyle = panorama ? lettering : ink
   c.fillText(text, 0, 0)
   c.restore()
+
+  if (numberLabel) {
+    drawSeriesNumber(c, rm, numberLabel, sx + sw / 2, sy + sh - 60 * k, sw - 6 * k, k,
+      1 / THREE.MathUtils.clamp(aspectY, 0.5, 1.6))
+  }
 
   paintWearOverlay(c, rm, rng, resolved.resolvedWear, sx, sy, sw, sh, k)
 
@@ -306,6 +332,39 @@ function drawBinding(
     spine: [sx, sy, sx + sw, sy + sh],
     cover: [cx, sy, cx + cwid, sy + sh],
     pages: [px, sy, px + pwid, sy + sh],
+  }
+}
+
+/** A gilt-edged plaque carrying a volume's number in its set. */
+export function drawSeriesNumber(
+  c: CanvasRenderingContext2D,
+  rm: CanvasRenderingContext2D,
+  label: string,
+  cx: number,
+  cy: number,
+  width: number,
+  k: number,
+  squash = 1,
+) {
+  const { text, size } = fitTitle(c, label, (width - 6 * k) / squash, Math.round(22 * k), Math.round(11 * k),
+    s => `700 ${s}px Georgia, 'Times New Roman', serif`)
+  c.font = `700 ${size}px Georgia, 'Times New Roman', serif`
+  const half = Math.min(width / squash, c.measureText(text).width + 12 * k) / 2
+  for (const ctx of [c, rm]) {
+    ctx.save()
+    ctx.translate(cx, cy)
+    ctx.scale(squash, 1)
+    ctx.font = `700 ${size}px Georgia, 'Times New Roman', serif`
+    ctx.fillStyle = ctx === c ? '#1b1009' : 'rgb(0,165,0)'
+    ctx.fillRect(-half, -17 * k, half * 2, 34 * k)
+    ctx.strokeStyle = ctx === c ? gold : 'rgb(0,70,255)'
+    ctx.lineWidth = 2.5 * k
+    ctx.strokeRect(-half, -17 * k, half * 2, 34 * k)
+    ctx.fillStyle = ctx === c ? gold : 'rgb(0,70,255)'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(text, 0, k)
+    ctx.restore()
   }
 }
 

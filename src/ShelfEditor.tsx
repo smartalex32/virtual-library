@@ -3,6 +3,7 @@ import { Lock, Minus, Plus } from 'lucide-react'
 import { bindingCssVars, bindingDataAttrs, resolveBinding } from './binding'
 import type { CompletedBook, GuestLibrary } from './catalog'
 import { FormatMark, useBlobUrl } from './FormatMark'
+import { PanoramaSlice } from './PanoramaSlice'
 import {
   angledYawDeg, defaultDimensions, describeClearance, footprint, gapLabel, groupOf, isShelved, isShelfLocked,
   leanAngleDeg, locationName, orientationLabel, PlacementConflict, previewMove, settleShelfRemoval, shelfGaps,
@@ -51,6 +52,7 @@ function SpineItem({ book, copy, highlighted }: { book: CompletedBook; copy: Pla
       data-moving={highlighted || undefined}
       data-locked={copy.locked || undefined}
     >
+      <PanoramaSlice series={resolved.series} />
       {showFaceArt ? (
         <span className="spine-cover-art" data-square={resolved.frameSquareArt || undefined} aria-hidden="true">
           <img src={coverUrl} alt="" />
@@ -60,6 +62,11 @@ function SpineItem({ book, copy, highlighted }: { book: CompletedBook; copy: Pla
       ) : null}
       <bdi>{book.title}</bdi>
       <FormatMark format={resolved.resolvedFormat} size={10} className="spine-format-mark" />
+      {resolved.series?.numberLabel && (
+        <span className="spine-series-number" aria-hidden="true">
+          {resolved.series.numbering === 'volume' ? <><span className="number-prefix">Vol. </span>{resolved.series.number}</> : resolved.series.numberLabel}
+        </span>
+      )}
       {copy.locked && <Lock className="spine-lock" size={11} aria-hidden />}
     </span>
   )

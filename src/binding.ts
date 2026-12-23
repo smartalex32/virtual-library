@@ -67,6 +67,107 @@ export const bindingWears = [
 
 export type BindingWear = (typeof bindingWears)[number]['id']
 
+export const numberingStyles = [
+  { id: 'none', label: 'None' },
+  { id: 'arabic', label: '1, 2, 3' },
+  { id: 'roman', label: 'I, II, III' },
+  { id: 'volume', label: 'Vol. 1, Vol. 2' },
+] as const
+
+export type NumberingStyle = (typeof numberingStyles)[number]['id']
+
+export const panoramaPresets = [
+  { id: 'none', label: 'None' },
+  { id: 'constellation', label: 'Starlight Observatory' },
+  { id: 'mountain-ridge', label: 'Alpine Horizon' },
+  { id: 'botanical-arch', label: 'Botanical Frieze' },
+  { id: 'gothic-arcade', label: 'Library Colonnade' },
+  { id: 'custom', label: 'Custom panorama image' },
+] as const
+
+export type PanoramaPresetId = (typeof panoramaPresets)[number]['id']
+
+export type SeriesCoordination = {
+  setId: string
+  setName?: string
+  index: number
+  count: number
+  numbering: NumberingStyle
+  startNumber?: number
+  panorama: PanoramaPresetId
+  panoramaImage?: Blob
+  sliceStart?: number
+  sliceEnd?: number
+}
+
+export type ResolvedSeries = Omit<SeriesCoordination, 'startNumber' | 'sliceStart' | 'sliceEnd'> & {
+  startNumber: number
+  number: number
+  numberLabel?: string
+  sliceStart: number
+  sliceEnd: number
+}
+
+export function toRoman(n: number): string {
+  let rest = Math.max(0, Math.floor(n))
+  let out = ''
+  for (const [value, numeral] of [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'],
+    [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']] as const) {
+    while (rest >= value) { out += numeral; rest -= value }
+  }
+  return out
+}
+
+export function formatSeriesNumber(style: NumberingStyle, n: number): string | undefined {
+  if (style === 'arabic') return String(n)
+  if (style === 'roman') return toRoman(n)
+  if (style === 'volume') return `Vol. ${n}`
+  return undefined
+}
+
+function resolveSeries(series: SeriesCoordination): ResolvedSeries {
+  const startNumber = series.startNumber ?? 1
+  const number = startNumber + series.index
+  const numberLabel = formatSeriesNumber(series.numbering, number)
+  return {
+    ...series,
+    startNumber,
+    number,
+    ...(numberLabel ? { numberLabel } : {}),
+    sliceStart: series.sliceStart ?? series.index / series.count,
+    sliceEnd: series.sliceEnd ?? (series.index + 1) / series.count,
+  }
+}
+
+function normalizeSeries(series: SeriesCoordination): SeriesCoordination {
+  const setName = series.setName?.trim()
+  return {
+    setId: series.setId,
+    ...(setName ? { setName } : {}),
+    index: series.index,
+    count: series.count,
+    numbering: series.numbering,
+    ...(series.startNumber !== undefined && series.startNumber !== 1 ? { startNumber: series.startNumber } : {}),
+    panorama: series.panorama,
+    ...(series.panorama === 'custom' && series.panoramaImage ? { panoramaImage: series.panoramaImage } : {}),
+    ...(Number.isFinite(series.sliceStart) ? { sliceStart: series.sliceStart } : {}),
+    ...(Number.isFinite(series.sliceEnd) ? { sliceEnd: series.sliceEnd } : {}),
+  }
+}
+
+function seriesDataAttrs(series: ResolvedSeries): Record<string, string | undefined> {
+  return {
+    'data-series': 'true',
+    'data-series-index': String(series.index),
+    ...(series.numberLabel ? { 'data-series-number': series.numberLabel } : {}),
+    ...(series.panorama !== 'none' ? {
+      'data-panorama': series.panorama,
+      'data-slice-start': series.sliceStart.toFixed(6),
+      'data-slice-end': series.sliceEnd.toFixed(6),
+    } : {}),
+  }
+}
+
 export type BindingCustomization = {
   palette?: BindingPaletteId
   coverStyle?: CoverStyle
@@ -77,6 +178,7 @@ export type BindingCustomization = {
   coverImage?: Blob
   spineImage?: Blob
   frameSquareArt?: boolean
+  series?: SeriesCoordination
 }
 
 export type VolumeCustomization = {
@@ -109,6 +211,7 @@ export type ResolvedBinding = {
   coverImage?: Blob
   spineImage?: Blob
   frameSquareArt: boolean
+  series?: ResolvedSeries
 }
 
 const automaticPalettes: readonly BindingPaletteId[] = ['pine', 'oxblood', 'slate']
@@ -192,7 +295,8 @@ export function resolveBinding(
       (saved.wear && saved.wear !== 'none') ||
       saved.coverImage ||
       saved.spineImage ||
-      saved.frameSquareArt
+      saved.frameSquareArt ||
+      saved.series
     ),
   )
 
@@ -215,6 +319,7 @@ export function resolveBinding(
     ...(saved?.coverImage ? { coverImage: saved.coverImage } : {}),
     ...(saved?.spineImage ? { spineImage: saved.spineImage } : {}),
     frameSquareArt: Boolean(saved?.frameSquareArt || coverStyle === 'audiobook-square'),
+    ...(saved?.series ? { series: resolveSeries(saved.series) } : {}),
   }
 }
 
@@ -234,6 +339,7 @@ export function normalizeBindingCustomization(
   if (draft.coverImage) next.coverImage = draft.coverImage
   if (draft.spineImage) next.spineImage = draft.spineImage
   if (draft.frameSquareArt) next.frameSquareArt = true
+  if (draft.series) next.series = normalizeSeries(draft.series)
   return Object.keys(next).length ? next : undefined
 }
 
@@ -350,6 +456,27 @@ function validateImageBlob(blob: unknown) {
   }
 }
 
+const numberingSet = new Set<string>(numberingStyles.map(s => s.id))
+const panoramaSet = new Set<string>(panoramaPresets.map(p => p.id))
+const trimmed = (value: unknown) => typeof value === 'string' && !!value && value.trim() === value
+
+function validateSeries(series: SeriesCoordination) {
+  const invalid = () => new ReadingError('Invalid series coordination.')
+  if (!series || typeof series !== 'object' || Array.isArray(series)) throw invalid()
+  const { setId, setName, index, count, numbering, startNumber, panorama, panoramaImage, sliceStart, sliceEnd } = series
+  if (!trimmed(setId) || (setName !== undefined && !trimmed(setName))) throw invalid()
+  if (!Number.isInteger(count) || count < 2 || !Number.isInteger(index) || index < 0 || index >= count) throw invalid()
+  if (!numberingSet.has(numbering) || !panoramaSet.has(panorama)) throw invalid()
+  if (startNumber !== undefined && (!Number.isInteger(startNumber) || startNumber < 1 || startNumber > 999)) {
+    throw invalid()
+  }
+  if (panorama === 'custom') validateImageBlob(panoramaImage)
+  else if (panoramaImage !== undefined) throw invalid()
+  if ((sliceStart !== undefined || sliceEnd !== undefined) &&
+      !(Number.isFinite(sliceStart) && Number.isFinite(sliceEnd) &&
+        sliceStart! >= 0 && sliceStart! < sliceEnd! && sliceEnd! <= 1)) throw invalid()
+}
+
 export function validateBookBindings(book: CompletedBook) {
   const bindings = book.bindings
   if (bindings === undefined) return
@@ -390,6 +517,7 @@ export function validateBookBindings(book: CompletedBook) {
       }
       if (b.coverImage !== undefined) validateImageBlob(b.coverImage)
       if (b.spineImage !== undefined) validateImageBlob(b.spineImage)
+      if (b.series !== undefined) validateSeries(b.series)
     }
   }
 }
@@ -412,5 +540,6 @@ export function bindingDataAttrs(resolved: ResolvedBinding): Record<string, stri
     'data-material': resolved.material,
     'data-wear': resolved.resolvedWear,
     ...(resolved.resolvedFormat ? { 'data-format': resolved.resolvedFormat } : {}),
+    ...(resolved.series ? seriesDataAttrs(resolved.series) : {}),
   }
 }
