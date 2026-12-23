@@ -89,8 +89,9 @@ const layoutProblems = (container: Locator) => container.evaluate(panel => {
       pen.font = style.font
       // 20 px for the arrow.
       const room = control.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 20
-      const text = control.selectedOptions[0].text
-      if (pen.measureText(text).width > room) found.push(`${name} cuts “${text}” short`)
+      for (const option of control.options) {
+        if (pen.measureText(option.text).width > room) found.push(`${name} cuts “${option.text}” short`)
+      }
     }
     const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
     if (!hit || !target.contains(hit)) found.push(`${name} is covered`)
@@ -218,16 +219,16 @@ test('the Arrange panel fits its Customize button on every screen', async ({ pag
   await button(page, 'Arrange').click()
   const arrange = page.getByRole('region', { name: 'Arrange bookcases' })
   await expect(button(arrange, 'Customize bookcase')).toBeVisible()
-  // The longest names the two lists can show.
+  // A typed position makes the longest Place name the selected one.
   await arrange.getByLabel('X position in metres').fill('1.5')
   await expect(arrange.getByLabel('Place', { exact: true })).toHaveValue('')
+  await arrange.getByLabel('Facing').selectOption('south')
+  // One pass per screen: layoutProblems measures every option of each list, so no facing needs selecting in turn.
   for (const [width, height] of [[320, 568], [390, 844], [844, 390], [1280, 800]]) {
     await page.setViewportSize({ width, height })
-    for (const facing of ['north', 'south', 'east', 'west']) {
-      await arrange.getByLabel('Facing').selectOption(facing)
-      expect(await layoutProblems(arrange), `${width} × ${height}, facing ${facing}`).toEqual([])
-    }
+    expect(await layoutProblems(arrange), `${width} × ${height}`).toEqual([])
   }
+  expect(await page.title()).not.toBe('lost')
 })
 
 test('a shelf too low for the book offers no quick position', async ({ page }) => {
