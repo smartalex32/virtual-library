@@ -4,6 +4,7 @@ import {
   buildEnrichmentProposal,
   createOpenLibraryProvider,
   EnrichmentError,
+  existingIsbnForWork,
   fetchCoverForMatch,
   lookupEditionEnrichment,
   normalizeIsbn,
@@ -352,4 +353,54 @@ test('buildEnrichmentProposal prefers existing enriched page count over reading-
     defaultSelected: false,
   })
   expect(pagesField?.note).toMatch(/reading-log pages remain untouched/i)
+})
+
+test('an extra copy never borrows the primary copy enriched ISBN', () => {
+  const extraBookId = '11111111-2222-4333-8444-555555555555:copy-2'
+  const extraEdition = { id: 'ed2', format: 'Print' as const, name: 'Second copy' }
+  const book = makeBook({
+    readingHistory: {
+      editions: [{ id: 'ed1', format: 'Print', name: 'First copy' }, extraEdition],
+      reads: [{ id: 'r1', editionIds: ['ed1'], started: null, finished: '2024-04-01' }],
+    },
+    bindings: {
+      primary: {
+        enrichment: {
+          provider: 'Open Library',
+          recordId: 'OL1M',
+          matchedTitle: 'Dune',
+          matchedAuthor: 'Frank Herbert',
+          enrichedAt: '2026-12-15T12:00:00.000Z',
+          isbn: '9780441172719',
+          appliedFields: ['isbn'],
+          artworkStatus: 'unchanged',
+        },
+      },
+    },
+  })
+
+  expect(existingIsbnForWork(book, extraBookId, extraEdition.id)).toBeUndefined()
+  expect(existingIsbnForWork(book, book.id, 'ed1')).toBe('9780441172719')
+  expect(existingIsbnForWork(book)).toBe('9780441172719')
+
+  const proposal = buildEnrichmentProposal({
+    work: book,
+    volumeBookId: extraBookId,
+    edition: extraEdition,
+    isExtraOrSplitPart: true,
+    match: {
+      id: 'OL2M',
+      source: 'Open Library',
+      sourceHost: 'openlibrary.org',
+      title: 'Dune',
+      author: 'Frank Herbert',
+      isbn: '9780593099322',
+      cover: { permission: 'missing', attribution: 'Open Library' },
+    },
+  })
+  expect(proposal.fields.find(field => field.key === 'isbn')).toMatchObject({
+    currentLabel: 'Not recorded',
+    hasReaderOverride: false,
+    defaultSelected: true,
+  })
 })

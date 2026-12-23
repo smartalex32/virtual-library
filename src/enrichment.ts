@@ -347,7 +347,7 @@ export function createOpenLibraryProvider(fetchImpl: typeof fetch = fetch): Enri
         const recordId = editionKey ?? workKey ?? `${title}:${author}`
         const sourceUrl = editionKey
           ? `https://openlibrary.org/books/${encodeURIComponent(editionKey)}`
-          : workKey?.startsWith('/')
+          : workKey && /^\/(?!\/)/.test(workKey)
             ? `https://openlibrary.org${workKey}`
             : undefined
         const publisher = firstText(doc.publisher, 90)
@@ -614,11 +614,20 @@ export async function lookupEditionEnrichment(
   }
 }
 
-export function existingIsbnForWork(work: CompletedBook): string | undefined {
-  for (const entry of Object.values(work.bindings ?? {})) {
+export function existingIsbnForWork(work: CompletedBook, volumeBookId?: string, editionId?: string): string | undefined {
+  // With a copy in hand, never borrow a sibling copy's enriched ISBN.
+  const entries = volumeBookId
+    ? [work.bindings?.[volumeBindingKey(work.id, volumeBookId)]]
+    : Object.values(work.bindings ?? {})
+  for (const entry of entries) {
     if (entry?.enrichment?.isbn) return entry.enrichment.isbn
   }
-  for (const read of historyOf(work).reads) {
+  let reads = historyOf(work).reads
+  if (volumeBookId && editionId) {
+    const forEdition = (read: (typeof reads)[number]) => Number(read.editionIds.includes(editionId))
+    reads = [...reads].sort((a, b) => forEdition(b) - forEdition(a))
+  }
+  for (const read of reads) {
     for (const record of evidence(read)) {
       const candidate = normalizeIsbn(record.goodreads?.isbn13 ?? record.goodreads?.isbn)
       if (candidate) return candidate
@@ -648,7 +657,7 @@ export function buildEnrichmentProposal({
   const isPrimaryEditable = volumeBookId === work.id && !isExtraOrSplitPart && !work.display?.omnibus?.split
   const reads = historyOf(work).reads
   const existingReadPages = reads.find(read => read.pages?.amount)?.pages?.amount
-  const importedIsbn = existingIsbnForWork(work)
+  const importedIsbn = existingIsbnForWork(work, volumeBookId, edition?.id)
 
   const fields: EnrichmentFieldComparison[] = []
   const pushField = (

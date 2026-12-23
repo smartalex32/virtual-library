@@ -636,3 +636,32 @@ test('applyEditionEnrichment creates missing edition details, preserves reader b
     selectedFields: ['coverImage'],
   })).rejects.toThrow(/unavailable or restricted/)
 })
+
+test('applyEditionEnrichment clears stale square framing when the new cover is rectangular', async () => {
+  const a = await addCompletedBook({ ...book, title: 'Dune', author: 'Frank Herbert' })
+  await placeBook(a.id, shelves[0][0])
+  const saved = await saveVolumeBinding(a.id, a.id, {
+    binding: { palette: 'indigo', material: 'leather', spineType: 'modern-sans', frameSquareArt: true },
+  })
+  const coverPng = new Blob([
+    Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')),
+  ], { type: 'image/png' })
+
+  const enriched = await applyEditionEnrichment(a.id, a.id, {
+    match: {
+      id: 'OL7353617M',
+      source: 'Open Library',
+      sourceHost: 'openlibrary.org',
+      title: 'Dune',
+      author: 'Frank Herbert',
+      cover: { permission: 'permitted', attribution: 'Open Library Covers', blob: coverPng, squareArt: false },
+    },
+    selectedFields: ['coverImage'],
+  })
+
+  const binding = enriched.books.find(entry => entry.id === a.id)!.bindings!.primary.binding!
+  expect(binding.frameSquareArt).toBeUndefined()
+  expect(binding.coverImage).toBeDefined()
+  expect(binding).toMatchObject({ palette: 'indigo', material: 'leather', spineType: 'modern-sans' })
+  expect(enriched.placements).toEqual(saved.placements)
+})

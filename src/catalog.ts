@@ -1056,7 +1056,7 @@ export async function applyEditionEnrichment(
       const draftBinding: BindingCustomization = {
         ...(entry.binding ?? {}),
         coverImage: coverBlob,
-        ...(input.match.cover.squareArt ? { frameSquareArt: true } : {}),
+        ...(input.match.cover.squareArt !== undefined ? { frameSquareArt: input.match.cover.squareArt } : {}),
       }
       const normalized = normalizeBindingCustomization(volumeBookId, draftBinding)
       if (normalized) entry.binding = normalized

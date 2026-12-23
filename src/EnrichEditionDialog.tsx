@@ -53,7 +53,7 @@ export function EnrichEditionDialog({
   const key = volumeBindingKey(activeWork.id, volumeBookId)
   const existingEnrichment = activeWork.bindings?.[key]?.enrichment
 
-  const [isbnInput, setIsbnInput] = useState(() => existingIsbnForWork(activeWork) ?? '')
+  const [isbnInput, setIsbnInput] = useState(() => existingIsbnForWork(activeWork, volumeBookId, activeEdition?.id) ?? '')
   const [consent, setConsent] = useState(false)
   const [stage, setStage] = useState<'consent' | 'compare'>('consent')
   const [lookingUp, setLookingUp] = useState(false)
@@ -361,7 +361,7 @@ export function EnrichEditionDialog({
               <strong>Matched from {selectedMatch.source}</strong>
               <p className="enrich-source-meta">
                 Record: <code>{selectedMatch.id}</code>
-                {selectedMatch.sourceUrl && (
+                {selectedMatch.sourceUrl && /^https?:\/\//i.test(selectedMatch.sourceUrl) && (
                   <>
                     {' · '}
                     <a href={selectedMatch.sourceUrl} target="_blank" rel="noreferrer">
@@ -457,7 +457,11 @@ export function EnrichEditionDialog({
               </div>
             </div>
 
-            {proposal.coverStatus === 'available' ? (
+            {fetchingCover ? (
+              <p className="enrich-field-note enrich-cover-fallback-note">
+                Checking cover artwork availability from {selectedMatch.source}…
+              </p>
+            ) : proposal.coverStatus === 'available' ? (
               <label className="enrich-field-choice enrich-cover-choice">
                 <input
                   type="checkbox"
