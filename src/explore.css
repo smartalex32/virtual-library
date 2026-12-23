@@ -195,7 +195,7 @@ body:has(.explore[open]) { overflow: hidden; }
   .explore .carry p { font-size: 13px; line-height: 1.35; }
 }
 
-/* Arranging puts the controls beside the room, or below it in portrait, never over the preview. */
+/* Arranging floats over the full room like Controls. Phones give it a side or a bottom sheet of its own. */
 .explore .arrange {
   --panel: 350px;
   position: absolute;
@@ -212,16 +212,12 @@ body:has(.explore[open]) { overflow: hidden; }
   background: linear-gradient(#35231a, #261912);
   box-shadow: 0 8px 30px #110905aa;
 }
-.explore.arranging canvas { width: calc(100% - 350px - 2 * var(--pad)); }
-.explore.arranging .dock { left: calc((100% - 350px - 2 * var(--pad)) / 2); }
 .arrange-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .arrange-head h2 { font-size: 20px; outline: none; }
 .explore .arrange .planner { flex: 1; min-height: 0; }
-.explore .arrange .planner-body { overflow: auto; min-height: 0; margin: -4px; padding: 4px; }
+.explore .arrange .planner-body { overflow: auto; min-height: 0; margin: -6px; padding: 6px; }
 .explore .arrange button { border: 1px solid #c79a5c80; border-radius: 10px; background: #1d120c; color: #fff5dc; }
 .explore .arrange button:hover:enabled { background: #583924; }
-/* The panel is narrower than the floor plan dialog. */
-.explore .arrange .planner-facing button span { display: none; }
 .explore .arrange button:disabled { opacity: .5; cursor: default; }
 .explore .arrange .planner-modes [aria-pressed=true] { background: #f4dfb4; color: #332014; }
 .explore .arrange .planner-actions button:last-child:enabled { background: #d9a752; color: #241407; border-color: #f0cd8c; }
@@ -237,7 +233,8 @@ body:has(.explore[open]) { overflow: hidden; }
 .explore .arrange .planner-status[data-status=narrow] { color: #ffb562; }
 .explore .arrange .planner-status[data-status=blocked] { color: #ffa99d; }
 .explore .arrange [role=alert] { color: #ffc8b5; }
-@media (max-width: 1100px) {
+/* Below this the centred dock would run under the panel. */
+@media (max-width: 1240px) {
   .explore.arranging .dock { display: none; }
 }
 @media (max-width: 580px) {
@@ -249,13 +246,14 @@ body:has(.explore[open]) { overflow: hidden; }
   .explore .tools button { padding-inline: 4px; }
 }
 @media (orientation: portrait) {
-  .explore.arranging { --sheet: min(370px, 56dvh); }
-  .explore.arranging canvas { width: 100%; height: calc(100% - 68px - var(--sheet)); }
+  .explore.arranging { --sheet: 385px; }
+  .explore.arranging canvas { height: calc(100% - 68px - var(--sheet)); }
   .explore .arrange {
     inset: auto 0 0;
     width: auto;
-    height: var(--sheet);
-    max-height: none;
+    /* A longer message grows the sheet over the floor rather than cutting a control in half. */
+    min-height: var(--sheet);
+    max-height: calc(100% - 160px);
     border-radius: 16px 16px 0 0;
     border-width: 1px 0 0;
     padding: 8px 12px max(10px, env(safe-area-inset-bottom));
@@ -264,10 +262,19 @@ body:has(.explore[open]) { overflow: hidden; }
   .explore .arrange .planner { gap: 8px; }
   .explore.arranging .dock { display: none; }
 }
+@media (max-height: 640px) and (orientation: portrait), (max-height: 530px) and (orientation: landscape) {
+  /* Done shares a row with the modes, which leaves room for every control at once. */
+  .explore.arranging { --sheet: 324px; }
+  .arrange-head { position: absolute; right: 12px; margin: 0; }
+  .arrange-head h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .explore .arrange-head button { padding-inline: 9px; font-size: 13px; }
+  .explore .arrange .planner-modes { margin-right: 58px; }
+  .explore .arrange .planner-modes button { padding-inline: 5px; font-size: 13px; }
+}
 @media (max-height: 530px) and (orientation: landscape) {
-  .explore .arrange { top: 8px; right: 8px; max-height: calc(100% - 16px); padding: 8px 12px; }
-  .explore .arrange .planner { gap: 8px; }
-  .arrange-head { margin-bottom: 4px; }
+  .explore.arranging canvas { width: calc(100% - 366px); }
+  .explore .arrange { top: 8px; right: 8px; height: calc(100% - 16px); max-height: none; padding: 8px 12px; }
+  .explore .arrange .planner { gap: 8px; justify-content: space-between; }
   .explore.arranging .tools { right: 374px; }
   .explore.arranging .focus-trigger { display: none; }
   .explore.arranging .planner-status { min-height: 0; }

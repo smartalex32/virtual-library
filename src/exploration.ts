@@ -379,15 +379,19 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
     resize()
   }
 
-  /** Turn toward a preview only when it would otherwise be out of sight. */
-  function glance({ entry }: GhostPreview) {
+  /** Turn toward a proposed place only when it would otherwise be out of sight. */
+  function glance({ entry, unchanged }: GhostPreview) {
+    if (unchanged) return
     const n = facingNormal(entry.facing)
     const centre = { x: entry.x + n.x * bookcase.depth / 2, z: entry.z + n.z * bookcase.depth / 2 }
     const across = distance(position, centre)
     const aim = Math.atan2(position.x - centre.x, position.z - centre.z)
     const turn = Math.atan2(Math.sin(aim - yaw), Math.cos(aim - yaw))
     const half = Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect)
-    if (Math.abs(turn) > half * .55) yaw = aim
+    if (Math.abs(turn) <= half * .55) return
+    framing = undefined
+    resize()
+    yaw = aim
     pitch = THREE.MathUtils.clamp(Math.atan2(.7 - eyeHeight, across), -.6, initialPitch)
   }
 
@@ -417,11 +421,7 @@ export function explore(canvas: HTMLCanvasElement, library: GuestLibrary, events
     /** Show where a bookcase would stand. Nothing moves until it is confirmed. */
     setPreview(preview: GhostPreview | null) {
       ghost(preview)
-      if (preview) {
-        framing = undefined
-        resize()
-        glance(preview)
-      }
+      if (preview) glance(preview)
     },
     faceDesk() {
       face('Armchair')

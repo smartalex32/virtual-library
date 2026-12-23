@@ -223,7 +223,7 @@ export function PlannerControls({ planner }: { planner: Planner }) {
   }
   return <div className="planner">
     <div className="planner-body">
-      {bookcases.length > 1 && mode !== 'add' && <label className="planner-case">Bookcase
+      {bookcases.length > 1 && mode !== 'add' && <label className="planner-case"><span>Bookcase</span>
         <select aria-label="Bookcase" value={entry.id} disabled={busy} onChange={event => planner.choose(event.target.value)}>
           {bookcases.map(b => <option key={b.id} value={b.id}>{b.name} · {bookcaseLocation(b)}</option>)}
         </select>
@@ -236,7 +236,7 @@ export function PlannerControls({ planner }: { planner: Planner }) {
             onClick={() => planner.setMode(id)}>{label}</button>)}
       </div>
       {mode === 'remove' ? <RemovalChoices planner={planner} removal={removal!} /> : <div className="planner-pose">
-        <label>Place
+        <label className="planner-place"><span>Place</span>
           <select aria-label="Place" value={preset?.id ?? ''} disabled={busy} onChange={event => {
             const next = bookcasePresets.find(p => p.id === event.target.value)
             if (next) planner.place(next)
@@ -246,7 +246,7 @@ export function PlannerControls({ planner }: { planner: Planner }) {
           </select>
         </label>
         <div className="planner-facing">
-          <label>Facing
+          <label><span>Facing</span>
             <select aria-label="Facing" value={pose.facing} disabled={busy}
               onChange={event => planner.place(turnBookcase(pose, event.target.value as BookcaseFacing))}>
               {bookcaseFacings.map(facing => <option key={facing} value={facing}>{capital(facing)}</option>)}

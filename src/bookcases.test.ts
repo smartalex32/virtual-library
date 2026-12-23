@@ -10,7 +10,9 @@ import {
   type GuestLibrary,
 } from './catalog'
 import { canStand, route, routeToPoint } from './navigation'
-import { casePlacements, caseProtection, caseView, isShelved, placementCaseId, PlacementConflict } from './nook'
+import {
+  casePlacements, caseProtection, caseView, defaultDimensions, isShelved, placementCaseId, PlacementConflict, validateArrangement,
+} from './nook'
 import { previewArrivals } from './destinations'
 import { previewOrganization } from './organize'
 import {
@@ -200,6 +202,39 @@ test('a transfer into a busy bookcase moves only colliding copies and reports th
   expect(after.books).toEqual(saved.books)
   expect(after.placements).toHaveLength(saved.placements.length - 2)
   expect(byId(await history.undo())).toEqual(byId(saved))
+})
+
+test('a saved layout is refused while anything it protects stands on a removed bookcase', async () => {
+  const { history, library } = await loaded()
+  const two = await history.addBookcase(library, frontLeft)
+  const second = two.bookcases![1].id
+  const restore = (bookcases: Bookcase[], protection: GuestLibrary['protection']) => history.restoreLayoutSnapshot({
+    ...two, bookcases,
+    layoutSnapshots: [{ id: 'saved', name: 'Saved', createdAt: '2026-01-01T00:00:00.000Z', placements: [], protection }],
+  }, 'saved')
+  const gap = { id: 'gap', shelf: 1, offset: 0, width: 20 }
+  const refused = 'This layout uses a bookcase that is no longer in the nook.'
+  const [original, added] = two.bookcases!
+  await expect(restore([added], { lockedShelves: [1], reservedGaps: [] })).rejects.toThrow(refused)
+  await expect(restore([added], { lockedShelves: [], reservedGaps: [gap] })).rejects.toThrow(refused)
+  await expect(restore([original], { lockedShelves: [], lockedByCase: { [second]: [1] }, reservedGaps: [] })).rejects.toThrow(refused)
+  await expect(restore([original], { lockedShelves: [], reservedGaps: [{ ...gap, caseId: second }] })).rejects.toThrow(refused)
+  expect(await openLibrary()).toEqual(two)
+})
+
+test('a bookcase id padded with spaces is refused on copies, locks and gaps', () => {
+  const copy = {
+    bookId: 'b', copyId: 'c', shelf: 1, offset: 0, orientation: 'upright' as const, dimensions: defaultDimensions,
+  }
+  const ids = new Set(['b'])
+  expect(() => validateArrangement([{ ...copy, caseId: 'case' }], ids)).not.toThrow()
+  for (const caseId of [' case', 'case ', ' ']) {
+    expect(() => validateArrangement([{ ...copy, caseId }], ids)).toThrow('Invalid bookcase for a displayed copy.')
+    expect(() => validateArrangement([], ids, { lockedShelves: [], lockedByCase: { [caseId]: [1] }, reservedGaps: [] }))
+      .toThrow('Invalid bookcase locks.')
+    expect(() => validateArrangement([], ids, { lockedShelves: [], reservedGaps: [{ id: 'g', shelf: 1, offset: 0, width: 9, caseId }] }))
+      .toThrow('Invalid reserved gap.')
+  }
 })
 
 test('unshelving on removal keeps every record and the desk copy, even with no bookcase left', async () => {

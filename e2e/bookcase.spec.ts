@@ -163,6 +163,25 @@ test('removing a loaded bookcase transfers, unshelves or cancels without losing 
   await expect(page.getByText('No bookcase stands here.')).toBeVisible()
 })
 
+test('the floor plan shows every control whole on small phones', async ({ page }) => {
+  await page.goto('/')
+  await button(page, 'Floor plan').click()
+  for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
+    await page.setViewportSize({ width, height })
+    await plan(page).getByLabel('Place').selectOption('front-right')
+    const cut = await plan(page).evaluate(dialog => {
+      const frame = dialog.getBoundingClientRect()
+      const foot = dialog.querySelector('.planner-foot')!.getBoundingClientRect()
+      return [...dialog.querySelectorAll('.planner label, .planner button, .planner input, .planner select')].filter(control => {
+        const box = control.getBoundingClientRect()
+        return box.top < frame.top || box.bottom > frame.bottom || box.left < frame.left || box.right > frame.right ||
+          (!control.closest('.planner-foot') && box.bottom > foot.top)
+      }).map(control => control.getAttribute('aria-label') ?? control.textContent)
+    })
+    expect(cut, `${width}×${height}`).toEqual([])
+  }
+})
+
 test('an unshelved bookcase returns with its books on Undo', async ({ page }) => {
   await loadBookcase(page)
   await button(page, 'Floor plan').click()

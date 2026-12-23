@@ -2240,7 +2240,11 @@ export class ShelfHistory {
       throw new PlacementConflict('This saved layout can no longer be restored cleanly.')
     }
     const standing = new Set(activeBookcases(library.bookcases).map(entry => entry.id))
-    if (normalized.placements.some(p => isShelved(p) && !standing.has(placementCaseId(p)))) {
+    const { lockedShelves = [], lockedByCase = {}, reservedGaps = [] } = normalized.protection ?? {}
+    if (normalized.placements.some(p => isShelved(p) && !standing.has(placementCaseId(p))) ||
+        (lockedShelves.length > 0 && !standing.has(DEFAULT_BOOKCASE_ID)) ||
+        Object.keys(lockedByCase).some(id => !standing.has(id)) ||
+        reservedGaps.some(gap => !standing.has(placementCaseId(gap)))) {
       throw new PlacementConflict('This layout uses a bookcase that is no longer in the nook.')
     }
     const allShelves = shelves.map(row => row[0].shelf)

@@ -2251,7 +2251,8 @@ export function validateArrangement(
 ) {
   const cases = bookcases && new Set(bookcases.map(entry => entry.id))
   const validCase = (item: { caseId?: string }) =>
-    (!('caseId' in item) || (typeof item.caseId === 'string' && !!item.caseId.trim() && item.caseId !== DEFAULT_BOOKCASE_ID)) &&
+    (!('caseId' in item) || (typeof item.caseId === 'string' && !!item.caseId &&
+      item.caseId.trim() === item.caseId && item.caseId !== DEFAULT_BOOKCASE_ID)) &&
     (!cases || cases.has(placementCaseId(item)))
   const placed = new Set<string>()
   const copies = new Set<string>()
