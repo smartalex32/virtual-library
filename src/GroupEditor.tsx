@@ -27,10 +27,11 @@ type GroupEditorProps = {
   ungroup: (groupId: string) => void
   cancel: () => void
   clearError: () => void
+  coordinate: (bookIds: string[], groupId?: string) => void
 }
 
 export function GroupEditor({
-  catalog, library, saving, confirm, saveGroup, ungroup, cancel, clearError,
+  catalog, library, saving, confirm, saveGroup, ungroup, cancel, clearError, coordinate,
 }: GroupEditorProps) {
   const { books, placements, protection = emptyProtection, groups } = library
   const heading = useRef<HTMLHeadingElement>(null)
@@ -246,6 +247,10 @@ export function GroupEditor({
                       aria-label={`Select ${label}`} onClick={() => applySavedGroup(group)}>
                       Select group
                     </button>
+                    <button type="button" className="secondary" disabled={saving} aria-label={`Coordinate series ${label}`}
+                      onClick={() => coordinate(members.map(m => m.bookId), group.id)}>
+                      Coordinate series
+                    </button>
                     <button type="button" className="secondary" disabled={saving}
                       aria-label={`Ungroup ${label}`} onClick={() => {
                         clearPreviewState()
@@ -335,6 +340,8 @@ export function GroupEditor({
         matchingGroup ? (
           <div className="save-group-bar">
             <span>Saved group{matchingGroup.name ? `: “${matchingGroup.name}”` : ''}</span>
+            <button type="button" className="secondary" disabled={saving}
+              onClick={() => coordinate(orderedBookIds, matchingGroup.id)}>Coordinate series</button>
           </div>
         ) : (
           <div className="save-group-bar">
@@ -353,6 +360,8 @@ export function GroupEditor({
               saveGroup(orderedBookIds, groupName)
               setGroupName('')
             }}>Save group</button>
+            <button type="button" className="secondary" disabled={saving}
+              onClick={() => coordinate(orderedBookIds)}>Coordinate series</button>
           </div>
         )
       )}

@@ -5,7 +5,8 @@ import * as THREE from 'three'
 import { resolveBinding, type ResolvedBinding } from '../binding'
 import type { GuestLibrary } from '../catalog'
 import type { DeskPlacement } from '../nook'
-import { drawCroppedBitmap, drawFormatEmblem, fitTitle, paintWearOverlay } from './books'
+import { drawPanoramaSlice } from '../series'
+import { drawCroppedBitmap, drawFormatEmblem, drawSeriesNumber, fitTitle, paintWearOverlay } from './books'
 import type { Shadow } from './furniture'
 import { m4 } from './geometry'
 import { deskBook } from './layout'
@@ -247,10 +248,21 @@ function drawSpine(
     c.fillRect(x0, y0, w, h)
   }
 
+  const panorama = !!resolved.series && resolved.series.panorama !== 'none'
+  const numberLabel = resolved.series?.numberLabel
+  if (panorama) {
+    // The strip runs head to tail, so the upright picture turns a quarter to the left.
+    for (const ctx of [c, rm]) { ctx.save(); ctx.translate(x0, y1); ctx.rotate(-Math.PI / 2) }
+    drawPanoramaSlice(c, rm, resolved, 0, 0, h, w, k, bitmaps)
+    c.restore(); rm.restore()
+  }
+
   const at = (u: number) => x0 + u * w
   // Leather title label across the long middle panel.
   const lx0 = at(spineBands[1]) + 16 * k, lx1 = at(spineBands[2]) - 16 * k, ly0 = y0 + h * 0.2, ly1 = y1 - h * 0.2
-  if (resolved.material !== 'paperback') {
+  if (panorama) {
+    c.fillStyle = 'rgba(14,9,6,.6)'; c.fillRect(lx0, y0 + h * 0.3, lx1 - lx0, h * 0.4)
+  } else if (resolved.material !== 'paperback') {
     c.fillStyle = colour === '#812e25' ? '#1d1612' : resolved.customized ? resolved.secondary : '#6a2219'
     c.fillRect(lx0, ly0, lx1 - lx0, ly1 - ly0)
     c.fillStyle = 'rgba(0,0,0,.35)'; c.fillRect(lx0, ly1 - 3 * k, lx1 - lx0, 3 * k)
@@ -266,7 +278,7 @@ function drawSpine(
 
   const gild = gilder(c, rm, resolved.customized ? foil : goldFill(c, x0, y0, x0, y1), k)
   gild(ctx => {
-    if (resolved.material !== 'paperback') {
+    if (resolved.material !== 'paperback' && !panorama) {
       for (const u of spineBands) {
         for (const d of [-14, 14]) ctx.fillRect(at(u) + d * k - k, y0, 2 * k, h)
       }
@@ -297,6 +309,8 @@ function drawSpine(
       ctx.fillText(fitted.text, (ax0 + ax1) / 2, (y0 + y1) / 2)
     }
   })
+  // Near the tail, past the author, reading along the spine like the title.
+  if (numberLabel) drawSeriesNumber(c, rm, numberLabel, at(0.945), (y0 + y1) / 2, w * 0.075, k)
   paintWearOverlay(c, rm, rng, resolved.resolvedWear, x0, y0, w, h, k)
 }
 

@@ -2026,6 +2026,125 @@ export function previewResize(
   }
 }
 
+export type GroupHeightConflict = {
+  bookId: string
+  copyId: string
+  shelf: number
+  reason: string
+  kind: 'shelf-locked' | 'book-locked' | 'height-limit' | 'width-limit' | 'depth-limit' | 'space'
+}
+
+export type GroupHeightChange = {
+  bookId: string
+  copyId: string
+  shelf: number
+  fromHeight: number
+  toHeight: number
+  fromWidth: number
+  toWidth: number
+}
+
+export type GroupHeightPreview = {
+  targetHeight: number
+  orderedBookIds: string[]
+  shelves: number[]
+  unchanged: boolean
+  changes: GroupHeightChange[]
+  conflicts: GroupHeightConflict[]
+  shifts: ResizeShift[]
+  after: DisplayPlacement[]
+  rows: Record<number, Placement[]>
+}
+
+function heightConflictKind(
+  copy: Placement,
+  resize: ResizePreview,
+  protection: ShelfProtection,
+): GroupHeightConflict['kind'] {
+  if (isShelfLocked(protection, copy.shelf)) return 'shelf-locked'
+  if (copy.locked) return 'book-locked'
+  if (!resize.clearance.depthFits) return 'depth-limit'
+  if (!resize.clearance.widthFits) return 'width-limit'
+  if (!resize.clearance.heightFits) return 'height-limit'
+  return /locked book (resting|in this stack)/.test(resize.problem ?? '') ? 'book-locked' : 'space'
+}
+
+/**
+ * Preview giving several shelved copies one height. Never mutates `placements`;
+ * every conflicting copy is reported, and a shelf with any conflict keeps its saved row.
+ */
+export function previewGroupHeight(
+  placements: DisplayPlacement[],
+  bookIds: string[],
+  targetHeight: number,
+  protection: ShelfProtection = emptyProtection,
+): GroupHeightPreview {
+  const { min, max } = dimensionLimits.height
+  if (!Number.isInteger(targetHeight) || targetHeight < min || targetHeight > max) {
+    throw new PlacementConflict(`Enter a whole height from ${min} to ${max} mm.`)
+  }
+  const selected = [...new Set(bookIds)].map(id => placements.find(p => p.bookId === id))
+  if (selected.length < 2 || selected.some(p => !p || !isShelved(p))) {
+    throw new PlacementConflict('Choose at least two shelved books to match heights.')
+  }
+  const ordered = (selected as Placement[]).sort(groupOrder)
+  const changing = ordered.filter(p => p.dimensions.height !== targetHeight)
+  const affected = [...new Set(changing.map(p => p.shelf))].sort((a, b) => a - b)
+  const conflicts: GroupHeightConflict[] = []
+  const shifts: ResizeShift[] = []
+  const rows: Record<number, Placement[]> = {}
+  for (const shelf of affected) {
+    const before = shelfRow(placements, shelf)
+    let row = before
+    let blocked = false
+    // Shorter copies go first, so the room they free is available to the ones that grow.
+    const members = changing.filter(p => p.shelf === shelf)
+      .sort((a, b) => Number(a.dimensions.height < targetHeight) - Number(b.dimensions.height < targetHeight))
+    for (const member of members) {
+      const copy = row.find(p => p.copyId === member.copyId)!
+      const resize = previewResize(row, copy.bookId, { ...copy.dimensions, height: targetHeight }, protection)
+      if (resize.problem) {
+        blocked = true
+        conflicts.push({
+          bookId: copy.bookId, copyId: copy.copyId, shelf, reason: resize.problem,
+          kind: heightConflictKind(copy, resize, protection),
+        })
+      } else row = resize.row
+    }
+    rows[shelf] = blocked ? before : row
+    for (const was of before) {
+      const now = rows[shelf].find(p => p.copyId === was.copyId)!
+      const base = { bookId: was.bookId, copyId: was.copyId, shelf }
+      if (now.offset !== was.offset) shifts.push({ ...base, kind: 'offset', from: was.offset, to: now.offset })
+      if ((now.elevation ?? 0) !== (was.elevation ?? 0)) {
+        shifts.push({ ...base, kind: 'elevation', from: was.elevation ?? 0, to: now.elevation ?? 0 })
+      }
+    }
+  }
+  const order = ordered.map(p => p.copyId)
+  conflicts.sort((a, b) => order.indexOf(a.copyId) - order.indexOf(b.copyId))
+  const byCopy = new Map(Object.values(rows).flat().map(p => [p.copyId, p]))
+  return {
+    targetHeight,
+    orderedBookIds: ordered.map(p => p.bookId),
+    shelves: affected,
+    unchanged: !changing.length,
+    changes: changing.map(copy => ({
+      bookId: copy.bookId,
+      copyId: copy.copyId,
+      shelf: copy.shelf,
+      fromHeight: copy.dimensions.height,
+      toHeight: targetHeight,
+      fromWidth: occupiedWidth(copy),
+      toWidth: occupiedWidth({ ...copy, dimensions: { ...copy.dimensions, height: targetHeight } }),
+    })),
+    conflicts,
+    shifts,
+    after: placements.map(p => byCopy.get(p.copyId) ?? p),
+    rows,
+  }
+}
+
 // A version 1 guest library has one display size, millimetre offsets and one desk.
 // Shelved copies may stand, lean, face out, angle, or stack in contiguous columns.
 export function validateArrangement(

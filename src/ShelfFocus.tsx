@@ -9,6 +9,7 @@ import { EnrichEditionDialog } from './EnrichEditionDialog'
 import type { CompletedBook, GuestLibrary, ShelfHistory } from './catalog'
 import { BookJournal } from './BookJournal'
 import { FormatMark, useBlobUrl } from './FormatMark'
+import { PanoramaSlice } from './PanoramaSlice'
 import { inspectionVolumes, relatedVolumes, type Volume } from './inspection'
 import { editionLabel, historyOf, overallRating } from './reading'
 import {
@@ -123,6 +124,7 @@ function FocusBinding({
       data-orientation={copy.orientation}
       data-locked={copy.locked || undefined}
     >
+      <PanoramaSlice series={resolved.series} />
       {showFaceArt ? (
         <span className="binding-cover-art" data-square={resolved.frameSquareArt || undefined} aria-hidden="true">
           <img src={coverUrl} alt="" />
@@ -132,6 +134,9 @@ function FocusBinding({
       ) : null}
       <bdi>{book.title}</bdi>
       <FormatMark format={resolved.resolvedFormat} size={13} className="binding-format-mark" />
+      {resolved.series?.numberLabel && (
+        <span className="binding-series-number" aria-hidden="true">{resolved.series.numberLabel}</span>
+      )}
       {copy.locked && <Lock className="binding-lock" size={13} aria-hidden />}
     </button>
   )
@@ -399,9 +404,11 @@ function Cover({ library, history, onSaved, volume, location, carry }: {
         </div>
         <div className="cover back"><span>❧</span></div>
         <div className="binding" {...bindingDataAttrs(resolved)}>
+          <PanoramaSlice series={resolved.series} />
           {spineUrl && <img className="binding-art-img" src={spineUrl} alt="" />}
           <bdi>{book.title}</bdi>
           <FormatMark format={resolved.resolvedFormat} size={14} className="binding-format-mark" />
+          {resolved.series?.numberLabel && <span className="binding-series-number">{resolved.series.numberLabel}</span>}
         </div>
         <div className="pages" /><div className="head" /><div className="tail" />
       </div>
@@ -413,6 +420,12 @@ function Cover({ library, history, onSaved, volume, location, carry }: {
         <p dir="auto">{book.author}</p>
         {edition && !book.title.endsWith(' · ' + editionLabel(edition)) && <p>{editionLabel(edition)}</p>}
         <p>{resolved.completions} {resolved.completions === 1 ? 'completed read' : 'completed reads'}</p>
+        {resolved.series && (
+          <p>
+            Series · <bdi>{resolved.series.setName ?? work.series ?? 'Coordinated set'}</bdi>
+            {' · '}{resolved.series.numberLabel ?? `Book ${resolved.series.index + 1}`} of {resolved.series.count}
+          </p>
+        )}
         <p>
           {activeDims.thickness} × {activeDims.height} × {activeDims.depth} mm
           {resolved.customized ? ` · ${resolved.paletteLabel}` : ''}

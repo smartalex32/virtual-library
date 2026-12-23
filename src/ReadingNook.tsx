@@ -3,12 +3,13 @@ import { intendedVolumes, volumes } from './display'
 import { FocusButton } from './ShelfFocus'
 import { Carry, type Carrying } from './Carry'
 import { Explore } from './Explore'
-import { Layers, Lock, Plus, Redo2, Route, SlidersHorizontal, Undo2 } from 'lucide-react'
+import { BookCopy, Layers, Lock, Plus, Redo2, Route, SlidersHorizontal, Undo2 } from 'lucide-react'
 import { saveShelfGroup, ShelfHistory, ungroupCopies, type CompletedBook, type GuestLibrary } from './catalog'
 import { previewArrivals } from './destinations'
 import { ReservedGaps, ShelfEditor, Spines } from './ShelfEditor'
 import { GroupEditor } from './GroupEditor'
 import { OrganizeDialog } from './OrganizeDialog'
+import { SeriesCoordinatorDialog } from './SeriesCoordinatorDialog'
 import { DestinationsDialog } from './DestinationsDialog'
 import { ShelfProtectionDialog } from './ShelfProtectionDialog'
 import { ReadingError } from './reading'
@@ -62,6 +63,8 @@ export function ReadingNook({
   const [protecting, setProtecting] = useState(false)
   const [organizing, setOrganizing] = useState(false)
   const [destinationsSection, setDestinationsSection] = useState<'rules' | 'arrivals' | null>(null)
+  const [series, setSeries] = useState<{ bookIds?: string[]; groupId?: string }>()
+  const seriesReturn = useRef<HTMLElement | null>(null)
   const protectTrigger = useRef<HTMLButtonElement>(null)
   const organizeTrigger = useRef<HTMLButtonElement>(null)
   const destinationsTrigger = useRef<HTMLButtonElement>(null)
@@ -156,6 +159,13 @@ export function ReadingNook({
     } finally {
       setSaving(false)
     }
+  }
+
+  function coordinate(bookIds?: string[], groupId?: string) {
+    seriesReturn.current = document.activeElement as HTMLElement | null
+    setError('')
+    setNotice(undefined)
+    setSeries({ bookIds, groupId })
   }
 
   async function persistGroup(bookIds: string[], name?: string) {
@@ -297,6 +307,11 @@ export function ReadingNook({
               <Layers size={17} aria-hidden />Move group
             </button>
           )}
+          {!demo && !carrying && shelvedCount >= 2 && (
+            <button className="secondary series-trigger" aria-haspopup="dialog" onClick={() => coordinate()}>
+              <BookCopy size={17} aria-hidden />Coordinate series
+            </button>
+          )}
           {!carrying && <FocusButton library={catalog} history={demo ? undefined : history} onSaved={demo ? undefined : onSaved}
             onCarry={carry && (book => carry({ book, inExplore: false }))} />}
           {(!carrying || carrying.inExplore) && <Explore library={library} catalog={catalog} demo={demo}
@@ -307,7 +322,7 @@ export function ReadingNook({
       </div>
       {grouping ? <GroupEditor catalog={catalog} library={library} saving={saving}
         confirm={saveGroupMove} saveGroup={persistGroup} ungroup={removeSavedGroup}
-        cancel={cancelGroup} clearError={() => setError('')} />
+        cancel={cancelGroup} clearError={() => setError('')} coordinate={coordinate} />
         : selected && editing ? <ShelfEditor {...library} selected={selected} start={current && isShelved(current) ? current : preview}
         initialDimensions={selectedDimensions}
         saving={saving} confirm={save} onDesk={() => save('desk', selected.id)}
@@ -433,6 +448,22 @@ export function ReadingNook({
           exit={() => {
             setProtecting(false)
             requestAnimationFrame(() => protectTrigger.current?.focus())
+          }}
+        />
+      )}
+      {series && !demo && !selected && !carrying && (
+        <SeriesCoordinatorDialog
+          library={catalog}
+          history={history}
+          initialBookIds={series.bookIds}
+          initialGroupId={series.groupId}
+          onSaved={(saved, text) => {
+            setNotice({ library: saved, text })
+            onSaved?.(saved)
+          }}
+          exit={() => {
+            setSeries(undefined)
+            requestAnimationFrame(() => seriesReturn.current?.focus())
           }}
         />
       )}

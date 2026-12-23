@@ -2,7 +2,7 @@ import { encodeCatalog, verifyCatalog } from './backup'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
-  addCompletedBook, applyEditionEnrichment, assignCollectionDestination, createManualCollection, createSmartCollection,
+  addCompletedBook, applyEditionEnrichment, applySeriesCoordination, assignCollectionDestination, createManualCollection, createSmartCollection,
   exportCatalog, openLibrary, placeBook, planBook, removeWorkFromCollection, reserveGap,
   resolveDestinationReview, restoreCatalog, saveShelfGroup, saveVolumeBinding, setBookLocked,
   setBookcasePlacementRule, setShelfLocked, setShelfPlacementRule, ShelfHistory, type GuestLibrary,
@@ -462,5 +462,34 @@ test('version 22 export and restore preserve edition enrichment metadata while r
   ]) {
     await expect(restoreCatalog(invalid)).rejects.toThrow()
     expect(await openLibrary()).toEqual({ books: [], placements: [] })
+  }
+})
+
+test('series coordination travels as version 23 and is refused in older files', async () => {
+  const first = await addCompletedBook(input)
+  const second = await addCompletedBook({ ...input, title: '古都' })
+  await placeBook(first.id, { shelf: 1, offset: 0 })
+  await placeBook(second.id, { shelf: 1, offset: 30 })
+  expect(JSON.parse(await exportCatalog()).version).toBeLessThan(23)
+  const png = new Blob([Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64',
+  )], { type: 'image/png' })
+
+  for (const panorama of ['constellation', 'custom'] as const) {
+    await applySeriesCoordination([first.id, second.id], {
+      numbering: 'volume', panorama, ...(panorama === 'custom' ? { panoramaImage: png } : {}),
+    })
+    const saved = await openLibrary()
+    const file = await exportCatalog()
+    expect(JSON.parse(file).version).toBe(23)
+    const restored = await verifyCatalog(file)
+    const series = restored.books[0].bindings!.primary.binding!.series!
+    expect(series).toMatchObject({ panorama, count: 2 })
+    if (panorama === 'custom') {
+      expect(new Uint8Array(await series.panoramaImage!.arrayBuffer()))
+        .toEqual(new Uint8Array(await png.arrayBuffer()))
+    } else expect(restored).toEqual(saved)
+    await expect(verifyCatalog(JSON.stringify({ ...JSON.parse(file), version: 22 })))
+      .rejects.toThrow('Unsupported series coordination.')
   }
 })

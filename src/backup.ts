@@ -49,10 +49,13 @@ export async function encodeCatalog(library: GuestLibrary) {
   for (const book of library.books) {
     for (const entry of Object.values(book.bindings ?? {})) {
       const binding = entry?.binding
-      if (!binding || (!binding.coverImage && !binding.spineImage)) continue
+      if (!binding || (!binding.coverImage && !binding.spineImage && !binding.series?.panoramaImage)) continue
       const packed: Record<string, unknown> = { ...binding }
       if (binding.coverImage) packed.coverImage = await packImageBlob(binding.coverImage)
       if (binding.spineImage) packed.spineImage = await packImageBlob(binding.spineImage)
+      if (binding.series?.panoramaImage) {
+        packed.series = { ...binding.series, panoramaImage: await packImageBlob(binding.series.panoramaImage) }
+      }
       bindingArt.set(binding, packed)
     }
   }
@@ -66,7 +69,11 @@ export async function encodeCatalog(library: GuestLibrary) {
   )
   const hasCustomDimensions = library.placements.some(p => !isDefaultDimensions(p.dimensions)) ||
     (library.layoutSnapshots ?? []).some(snapshot => snapshot.placements.some(p => !isDefaultDimensions(p.dimensions)))
-  const version = hasEnrichment ? 22
+  const hasSeries = library.books.some(book =>
+    Object.values(book.bindings ?? {}).some(entry => entry?.binding?.series !== undefined),
+  )
+  const version = hasSeries ? 23
+    : hasEnrichment ? 22
     : hasCustomBindings || hasCustomDimensions ? 21
     : library.placementRules !== undefined ? 20
     : library.layoutSnapshots !== undefined ? 19
@@ -99,7 +106,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       (library.anniversaries !== undefined && (data.version < 10 || typeof library.anniversaries !== 'boolean')) ||
@@ -143,6 +150,12 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
         for (const entry of Object.values(book.bindings)) {
           if (entry?.enrichment !== undefined && data.version < 22) {
             throw new Error('Unsupported edition enrichment.')
+          }
+          if (entry?.binding?.series !== undefined && data.version < 23) {
+            throw new Error('Unsupported series coordination.')
+          }
+          if (entry?.binding?.series?.panoramaImage !== undefined) {
+            entry.binding.series.panoramaImage = await unpackImageBlob(entry.binding.series.panoramaImage)
           }
           if (entry?.binding?.coverImage !== undefined) {
             entry.binding.coverImage = await unpackImageBlob(entry.binding.coverImage)
