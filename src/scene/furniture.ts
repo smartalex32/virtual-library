@@ -4,10 +4,10 @@ import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { drapeThrow } from './cloth'
 import { Batch, cuspedLancet, lathe, m4, pointedArch } from './geometry'
-import type { Materials } from './materials'
+import { bookcaseMaterials, type Materials } from './materials'
 import {
-  activeBookcases, armchair, bookcase, bookend, defaultBookcase, facingNormal, facingYaw, teaTable,
-  type Bookcase, type BookcasePose,
+  activeBookcases, armchair, bookcase, bookcaseDimensions3D, bookend, defaultBookcase, DIVIDER_THICKNESS,
+  facingNormal, facingYaw, resolveBookcaseConfig, teaTable, type Bookcase, type BookcasePose,
 } from './layout'
 import { placementCaseId, type Placement } from '../nook'
 import type { Rng } from './textures'
@@ -467,8 +467,6 @@ function buildTable(batch: Batch, mat: Materials, rng: Rng, shadows: Shadow[], e
 // Gothic arched panels, three open shelves between colonnette pilasters, a pierced arcade
 // under the cornice. The slot run sits centred between brass bookends.
 
-/** Surface heights of shelves 1 (top) to 3, in the case's local frame. */
-export const shelfTops = [1.1, 0.81, 0.52]
 /** Case frame to room: the origin is the middle of its back on the floor. */
 export const bookcaseFrame = (pose: BookcasePose = defaultBookcase) => m4(pose.x, 0, pose.z, 0, facingYaw(pose.facing))
 /** Turn from the approved right-wall case, whose contact shadows are laid out along the room's axes. */
@@ -479,27 +477,24 @@ function placeCase(batch: Batch, pose: BookcasePose) {
   batch.place = pose.x === defaultBookcase.x && pose.z === defaultBookcase.z && pose.facing === defaultBookcase.facing
     ? undefined : bookcaseFrame(pose).multiply(bookcaseFrame().invert())
 }
-/** Z of the spines' front faces in the case frame (local +Z faces the room). */
-export const spineFront = 0.282
-/** Height of the case top, where the candlesticks stand. */
-const caseTop = 1.5
 
-function buildBookcase(batch: Batch, mat: Materials, pose: BookcasePose, shadows: Shadow[]) {
+function buildBookcase(batch: Batch, mat: Materials, entry: Bookcase, shadows: Shadow[]) {
   const B = bookcaseFrame()
   const add = adder(batch, B)
-  const IW = bookcase.innerWidth, D = bookcase.depth
-  const OW = bookcase.outerWidth, side = (OW - IW) / 2
+  const wood = bookcaseMaterials(mat, resolveBookcaseConfig(entry).finish)
+  const { innerWidth: IW, outerWidth: OW, depth: D, shelfTops, baseTop, openTop, caseTop } = bookcaseDimensions3D(entry.config)
+  const side = (OW - IW) / 2
   const sideX = IW / 2 + side / 2, pilX = OW / 2 - 0.03
 
   // Plinth with ogee bracket feet and a scalloped apron.
-  add(new RoundedBoxGeometry(OW + 0.03, 0.08, D + 0.005, 2, 0.008), mat.walnut, m4(0, 0.06, D / 2))
+  add(new RoundedBoxGeometry(OW + 0.03, 0.08, D + 0.005, 2, 0.008), wood.body, m4(0, 0.06, D / 2))
   const bracket = new THREE.Shape()
   bracket.moveTo(0, 0); bracket.lineTo(0.11, 0)
   bracket.bezierCurveTo(0.08, 0.02, 0.06, 0.05, 0.05, 0.1)
   bracket.lineTo(0, 0.1); bracket.closePath()
   for (const s of [-1, 1]) {
     const g = new THREE.ExtrudeGeometry(bracket, { depth: 0.045, bevelEnabled: true, bevelSize: 0.004, bevelThickness: 0.004, bevelSegments: 2, curveSegments: 10 })
-    add(g, mat.walnut, m4(s * (OW / 2 + 0.012), 0, D - 0.04 + (s > 0 ? 0.045 : 0), 0, s > 0 ? Math.PI : 0))
+    add(g, wood.body, m4(s * (OW / 2 + 0.012), 0, D - 0.04 + (s > 0 ? 0.045 : 0), 0, s > 0 ? Math.PI : 0))
   }
   const apron = new THREE.Shape()
   const aw = OW / 2 - 0.1
@@ -508,82 +503,97 @@ function buildBookcase(batch: Batch, mat: Materials, pose: BookcasePose, shadows
   apron.lineTo(aw - 0.14, 0.07)
   apron.bezierCurveTo(aw - 0.08, 0.07, aw - 0.06, 0.04, aw, 0.04)
   apron.lineTo(aw, 0.1); apron.closePath()
-  add(new THREE.ExtrudeGeometry(apron, { depth: 0.02, bevelEnabled: true, bevelSize: 0.003, bevelThickness: 0.003, bevelSegments: 2, curveSegments: 12 }), mat.walnut, m4(0, 0, D - 0.02))
-  add(new RoundedBoxGeometry(OW + 0.05, 0.025, D + 0.03, 2, 0.008), mat.walnut, m4(0, 0.112, D / 2 + 0.005))
-  const n = facingNormal(pose.facing)
+  add(new THREE.ExtrudeGeometry(apron, { depth: 0.02, bevelEnabled: true, bevelSize: 0.003, bevelThickness: 0.003, bevelSegments: 2, curveSegments: 12 }), wood.body, m4(0, 0, D - 0.02))
+  add(new RoundedBoxGeometry(OW + 0.05, 0.025, D + 0.03, 2, 0.008), wood.body, m4(0, 0.112, D / 2 + 0.005))
+  const n = facingNormal(entry.facing)
   shadows.push({
-    x: pose.x + n.x * (D / 2 + 0.02), y: 0.002, z: pose.z + n.z * (D / 2 + 0.02),
-    w: D + 0.44, d: OW + 0.54, ry: bookcaseTurn(pose), round: false, opacity: 0.95,
+    x: entry.x + n.x * (D / 2 + 0.02), y: 0.002, z: entry.z + n.z * (D / 2 + 0.02),
+    w: D + 0.44, d: OW + 0.54, ry: bookcaseTurn(entry), round: false, opacity: 0.95,
   })
 
-  // Panelled base: two pointed-arch fielded panels with cusped piercing.
-  const baseTop = shelfTops[2] - 0.022
+  // Panelled base: pointed-arch fielded panels, two unless the case is wide, with cusped piercing.
   const bh = baseTop - 0.125
-  add(new RoundedBoxGeometry(OW - 0.02, bh, D - 0.01, 2, 0.006), mat.walnut, m4(0, 0.125 + bh / 2, (D - 0.01) / 2))
-  const pw = IW / 2 - 0.06, ph = bh - 0.09
-  for (const s of [-1, 1]) {
+  add(new RoundedBoxGeometry(OW - 0.02, bh, D - 0.01, 2, 0.006), wood.body, m4(0, 0.125 + bh / 2, (D - 0.01) / 2))
+  const panels = Math.max(2, Math.round(IW / 0.28)), pitch = IW / panels
+  const pw = pitch - 0.06, ph = bh - 0.09
+  for (let k = 0; k < panels; k++) {
+    const x = (k - (panels - 1) / 2) * pitch
     const panel = new THREE.Shape()
     panel.moveTo(-pw / 2, 0); panel.lineTo(pw / 2, 0); panel.lineTo(pw / 2, ph - pw * 0.55)
     pointedArch(panel, -pw / 2, pw / 2, ph - pw * 0.55, pw * 0.75, true)
     panel.closePath()
-    add(new THREE.ExtrudeGeometry(panel, { depth: 0.01, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.005, bevelSegments: 2, curveSegments: 14 }), mat.oak, m4(s * (pw / 2 + 0.03), 0.17, D - 0.004), 'boxV')
+    add(new THREE.ExtrudeGeometry(panel, { depth: 0.01, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.005, bevelSegments: 2, curveSegments: 14 }), wood.carved, m4(x, 0.17, D - 0.004), 'boxV')
     const tracery = new THREE.Shape()
     const tw = pw * 0.62
     tracery.moveTo(-tw / 2, 0); tracery.lineTo(tw / 2, 0); tracery.lineTo(tw / 2, 0.09)
     pointedArch(tracery, -tw / 2, tw / 2, 0.09, tw * 0.75, true)
     tracery.closePath()
     tracery.holes.push(cuspedLancet(-tw / 2 + 0.018, -0.006, 0.02, 0.07), cuspedLancet(0.006, tw / 2 - 0.018, 0.02, 0.07))
-    add(new THREE.ExtrudeGeometry(tracery, { depth: 0.006, bevelEnabled: true, bevelSize: 0.002, bevelThickness: 0.002, bevelSegments: 1, curveSegments: 10 }), mat.walnut, m4(s * (pw / 2 + 0.03), 0.17 + ph - pw * 0.55 - 0.13, D + 0.012), 'boxV')
+    add(new THREE.ExtrudeGeometry(tracery, { depth: 0.006, bevelEnabled: true, bevelSize: 0.002, bevelThickness: 0.002, bevelSegments: 1, curveSegments: 10 }), wood.body, m4(x, 0.17 + ph - pw * 0.55 - 0.13, D + 0.012), 'boxV')
   }
 
   // Open shelving: warm back boards, sides, shelves with moulded lips.
-  const openTop = caseTop - 0.13, sh = openTop - baseTop
-  add(new THREE.BoxGeometry(IW, sh, 0.012, 3, 6, 1), mat.caseBack, m4(0, baseTop + sh / 2, 0.012), 'boxV')
-  for (let k = 1; k < 4; k++) add(new THREE.BoxGeometry(0.004, sh, 0.004), mat.beam, m4(-IW / 2 + k * IW / 4, baseTop + sh / 2, 0.019))
+  const sh = openTop - baseTop
+  add(new THREE.BoxGeometry(IW, sh, 0.012, 3, 6, 1), wood.back, m4(0, baseTop + sh / 2, 0.012), 'boxV')
+  const boards = Math.max(3, Math.round(IW / 0.14))
+  for (let k = 1; k < boards; k++) add(new THREE.BoxGeometry(0.004, sh, 0.004), mat.beam, m4(-IW / 2 + k * IW / boards, baseTop + sh / 2, 0.019))
   for (const s of [-1, 1]) {
-    add(new RoundedBoxGeometry(side, sh + 0.02, D - 0.01, 2, 0.004), mat.walnut, m4(s * sideX, baseTop + sh / 2, (D - 0.01) / 2 + 0.005), 'boxV')
+    add(new RoundedBoxGeometry(side, sh + 0.02, D - 0.01, 2, 0.004), wood.body, m4(s * sideX, baseTop + sh / 2, (D - 0.01) / 2 + 0.005), 'boxV')
   }
   for (const y of shelfTops) {
-    add(new THREE.BoxGeometry(IW, 0.022, D - 0.03, 8, 1, 6), mat.walnut, m4(0, y - 0.011, (D - 0.03) / 2 + 0.012))
-    add(new RoundedBoxGeometry(IW, 0.03, 0.018, 2, 0.006), mat.walnut, m4(0, y - 0.013, D - 0.011))
+    add(new THREE.BoxGeometry(IW, 0.022, D - 0.03, 8, 1, 6), wood.body, m4(0, y - 0.011, (D - 0.03) / 2 + 0.012))
+    add(new RoundedBoxGeometry(IW, 0.03, 0.018, 2, 0.006), wood.body, m4(0, y - 0.013, D - 0.011))
     // A narrow brass string in the moulding catches the sconce light.
-    add(new THREE.BoxGeometry(IW, 0.0018, 0.001), mat.agedBrass, m4(0, y - 0.01, D - 0.0018))
+    add(new THREE.BoxGeometry(IW, 0.0018, 0.001), wood.trim, m4(0, y - 0.01, D - 0.0018))
+  }
+
+  // Partitions reach the board above. Their moulded edge stops short of the shelf lip and the frieze.
+  const { dividers } = resolveBookcaseConfig(entry)
+  const thick = DIVIDER_THICKNESS / 1000
+  for (const divider of dividers) {
+    const y = shelfTops[divider.shelf - 1]
+    const h = (divider.shelf > 1 ? shelfTops[divider.shelf - 2] - 0.022 : openTop) - y
+    const x = bookcase.slotMargin - IW / 2 + divider.offset / 1000 + thick / 2
+    const front = D - 0.026
+    add(new THREE.BoxGeometry(thick - 0.001, h, front - 0.026, 1, 6, 6), wood.body, m4(x, y + h / 2, (front + 0.01) / 2), 'boxV')
+    add(new RoundedBoxGeometry(thick - 0.0004, h, 0.016, 2, 0.0045), wood.carved, m4(x, y + h / 2, front - 0.008), 'boxV')
   }
 
   // Pilasters with colonnettes, bases and capitals framing the shelves.
   for (const s of [-1, 1]) {
     const x = s * pilX
-    add(new RoundedBoxGeometry(0.06, caseTop - 0.125, 0.05, 2, 0.008), mat.walnut, m4(x, 0.125 + (caseTop - 0.125) / 2, D - 0.02), 'boxV')
-    add(new THREE.CylinderGeometry(0.013, 0.013, sh - 0.1, 10), mat.oak, m4(x, baseTop + sh / 2, D + 0.012), 'boxV')
-    for (const y of [baseTop + 0.04, openTop - 0.04]) add(new RoundedBoxGeometry(0.05, 0.026, 0.026, 2, 0.006), mat.oak, m4(x, y, D + 0.012))
+    add(new RoundedBoxGeometry(0.06, caseTop - 0.125, 0.05, 2, 0.008), wood.body, m4(x, 0.125 + (caseTop - 0.125) / 2, D - 0.02), 'boxV')
+    add(new THREE.CylinderGeometry(0.013, 0.013, sh - 0.1, 10), wood.carved, m4(x, baseTop + sh / 2, D + 0.012), 'boxV')
+    for (const y of [baseTop + 0.04, openTop - 0.04]) add(new RoundedBoxGeometry(0.05, 0.026, 0.026, 2, 0.006), wood.carved, m4(x, y, D + 0.012))
     // Carved bracket under the cornice.
     const corbel = new THREE.Shape()
     corbel.moveTo(0, 0); corbel.lineTo(0.03, 0); corbel.quadraticCurveTo(0.03, 0.06, 0.06, 0.07); corbel.lineTo(0, 0.07); corbel.closePath()
-    add(new THREE.ExtrudeGeometry(corbel, { depth: 0.05, bevelEnabled: false, curveSegments: 8 }), mat.walnut, m4(x - 0.025, openTop + 0.01, D + 0.03, 0, Math.PI / 2))
+    add(new THREE.ExtrudeGeometry(corbel, { depth: 0.05, bevelEnabled: false, curveSegments: 8 }), wood.body, m4(x - 0.025, openTop + 0.01, D + 0.03, 0, Math.PI / 2))
   }
 
   // Frieze with a pierced arcade, then a stepped cornice.
   const crest = new THREE.Shape()
   crest.moveTo(-IW / 2, 0); crest.lineTo(IW / 2, 0); crest.lineTo(IW / 2, 0.06); crest.lineTo(-IW / 2, 0.06); crest.closePath()
-  const arches = 9, aw2 = IW / arches
+  const arches = Math.max(5, Math.round(IW / 0.062)), aw2 = IW / arches
   for (let k = 0; k < arches; k++) {
     const l = -IW / 2 + k * aw2 + 0.008
     crest.holes.push(cuspedLancet(l, l + aw2 - 0.016, 0.008, 0.026))
   }
-  add(new THREE.ExtrudeGeometry(crest, { depth: 0.012, bevelEnabled: false, curveSegments: 8 }), mat.oak, m4(0, openTop - 0.045, D - 0.022), 'box')
-  add(new RoundedBoxGeometry(OW, 0.08, D, 2, 0.006), mat.walnut, m4(0, openTop + 0.04, D / 2))
-  add(new RoundedBoxGeometry(OW + 0.035, 0.022, D + 0.025, 2, 0.008), mat.walnut, m4(0, openTop + 0.091, D / 2 + 0.008))
-  add(new RoundedBoxGeometry(OW + 0.06, 0.028, D + 0.045, 2, 0.01), mat.walnut, m4(0, caseTop - 0.014, D / 2 + 0.015))
+  add(new THREE.ExtrudeGeometry(crest, { depth: 0.012, bevelEnabled: false, curveSegments: 8 }), wood.carved, m4(0, openTop - 0.045, D - 0.022), 'box')
+  add(new RoundedBoxGeometry(OW, 0.08, D, 2, 0.006), wood.body, m4(0, openTop + 0.04, D / 2))
+  add(new RoundedBoxGeometry(OW + 0.035, 0.022, D + 0.025, 2, 0.008), wood.body, m4(0, openTop + 0.091, D / 2 + 0.008))
+  add(new RoundedBoxGeometry(OW + 0.06, 0.028, D + 0.045, 2, 0.01), wood.body, m4(0, caseTop - 0.014, D / 2 + 0.015))
 }
 
 export function buildBookends(batch: Batch, mat: Materials, bookcases: Bookcase[] | undefined, placed: Placement[]) {
   for (const entry of activeBookcases(bookcases)) {
     placeCase(batch, entry)
-    buildCaseBookends(batch, mat, placed.filter(p => placementCaseId(p) === entry.id))
+    buildCaseBookends(batch, mat, entry, placed.filter(p => placementCaseId(p) === entry.id))
   }
 }
 
-function buildCaseBookends(batch: Batch, mat: Materials, placed: Placement[]) {
+function buildCaseBookends(batch: Batch, mat: Materials, { config }: Bookcase, placed: Placement[]) {
+  const { shelfTops, spineFront } = bookcaseDimensions3D(config)
   const add = adder(batch, bookcaseFrame())
   // A curved brass support on the open side of each occupied shelf.
   const upright = new THREE.Shape()
@@ -592,7 +602,7 @@ function buildCaseBookends(batch: Batch, mat: Materials, placed: Placement[]) {
   upright.quadraticCurveTo(0.02, 0.168, 0, 0.16)
   upright.closePath()
   shelfTops.forEach((y, i) => {
-    const end = bookend(placed, i + 1)
+    const end = bookend(placed, i + 1, config)
     if (!end) return
     const { side, x } = end
     const g = new THREE.ExtrudeGeometry(upright, { depth: 0.004, bevelEnabled: true, bevelSize: 0.0015, bevelThickness: 0.0015, bevelSegments: 1, curveSegments: 10 })
@@ -642,12 +652,15 @@ function buildSconce(batch: Batch, mat: Materials, extras: THREE.Object3D[]) {
 }
 
 /** Two brass candlesticks on the crown. Returns the flame positions in the case frame. */
-function buildCandles(batch: Batch, mat: Materials, pose: BookcasePose, flames: THREE.BufferGeometry[]) {
+function buildCandles(batch: Batch, mat: Materials, entry: Bookcase, flames: THREE.BufferGeometry[]) {
   const B = bookcaseFrame()
+  const { outerWidth, depth, caseTop } = bookcaseDimensions3D(entry.config)
+  const spread = outerWidth / bookcase.outerWidth, z = depth / 2
   const candles: THREE.Vector3[] = []
   const flameShape = lathe([[0, 0], [0.0055, 0.008], [0.0065, 0.016], [0.004, 0.03], [0, 0.042]], 10)
-  for (const [x, scale, candle] of [[0.12, 1, 0.17], [0.25, 0.8, 0.13]] as const) {
-    const C = B.clone().multiply(m4(x, caseTop, 0.15))
+  for (const [at, scale, candle] of [[0.12, 1, 0.17], [0.25, 0.8, 0.13]] as const) {
+    const x = at * spread
+    const C = B.clone().multiply(m4(x, caseTop, z))
     const stick = lathe([[0, 0], [0.04, 0], [0.042, 0.008], [0.02, 0.022], [0.012, 0.05], [0.018, 0.07], [0.01, 0.09], [0.012, 0.12], [0.03, 0.13], [0.03, 0.136], [0.012, 0.14], [0, 0.14]], 20)
     stick.scale(1, scale, 1)
     batch.add(stick, mat.brass, C); stick.dispose()
@@ -663,7 +676,7 @@ function buildCandles(batch: Batch, mat: Materials, pose: BookcasePose, flames: 
     f.applyMatrix4(C.clone().multiply(m4(0, h + candle + 0.006, 0)))
     if (batch.place) f.applyMatrix4(batch.place)
     flames.push(f)
-    candles.push(new THREE.Vector3(x, caseTop + h + candle + 0.02, 0.15).applyMatrix4(bookcaseFrame(pose)))
+    candles.push(new THREE.Vector3(x, caseTop + h + candle + 0.02, z).applyMatrix4(bookcaseFrame(entry)))
   }
   flameShape.dispose()
   return candles

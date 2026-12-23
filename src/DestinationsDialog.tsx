@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Check, Lock, MapPin, Route, X } from 'lucide-react'
 import {
-  assignCollectionDestination, resolveDestinationReview, setBookcasePlacementRule,
+  assignCollectionDestination, caseConfig, resolveDestinationReview, setBookcasePlacementRule,
   setShelfPlacementRule, type GuestLibrary, type ShelfHistory,
 } from './catalog'
 import {
@@ -9,13 +9,14 @@ import {
   previewArrivals, type DestinationLocation, type OrganizationMode,
 } from './destinations'
 import { intendedVolumes } from './display'
-import { caseProtection, isShelfLocked, PlacementConflict, shelfGaps, shelfRow, shelves } from './nook'
+import { caseProtection, isShelfLocked, PlacementConflict, shelfGaps, shelfNumbers, shelfRow } from './nook'
 import {
   densityPreset, densityPresets, orderLabel, organizationOrders,
   type DensityPresetId, type OrganizationOrder,
 } from './organizePresets'
 import { ReadingError } from './reading'
-import { ReservedGaps, Spines } from './ShelfEditor'
+import { DEFAULT_BOOKCASE_ID } from './scene/layout'
+import { ReservedGaps, ShelfDividers, shelfProps, Spines } from './ShelfEditor'
 import './destinations.css'
 
 function destinationValue(target?: DestinationLocation): string {
@@ -65,6 +66,7 @@ export function DestinationsDialog({
   onSaved: (library: GuestLibrary, notice?: string, close?: boolean) => void
   exit: () => void
 }) {
+  const config = caseConfig(library, caseId ?? DEFAULT_BOOKCASE_ID)
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const arrivalsSection = useRef<HTMLElement>(null)
@@ -257,8 +259,7 @@ export function DestinationsDialog({
             More specific shelf rules override bookcase defaults while respecting shelf locks and reserved gaps.
           </p>
           <div className="dest-shelf-rules">
-            {shelves.map(([first]) => {
-              const shelfNum = first.shelf
+            {shelfNumbers(config).map(shelfNum => {
               const locked = isShelfLocked(protection, shelfNum)
               const gaps = shelfGaps(protection, shelfNum)
               const override = rules?.shelfRules?.find(entry => entry.shelf === shelfNum)
@@ -407,9 +408,12 @@ export function DestinationsDialog({
                       >
                         <option value="">No preferred destination</option>
                         <option value="bookcase">Bookcase</option>
-                        {shelves.map(([first]) => (
-                          <option key={first.shelf} value={`shelf:${first.shelf}`}>
-                            Shelf {first.shelf}
+                        {[...new Set([
+                          ...shelfNumbers(config),
+                          ...(assignment?.target.scope === 'shelf' ? [assignment.target.shelf] : []),
+                        ])].sort().map(shelfNum => (
+                          <option key={shelfNum} value={`shelf:${shelfNum}`}>
+                            Shelf {shelfNum}{shelfNumbers(config).includes(shelfNum) ? '' : ' (not in this bookcase)'}
                           </option>
                         ))}
                       </select>
@@ -588,9 +592,11 @@ export function DestinationsDialog({
                       role="group"
                       aria-label={`Shelf ${summary.shelf} arrival preview`}
                       data-locked={summary.locked || undefined}
+                      {...shelfProps(config, summary.shelf)}
                     >
-                      <Spines books={displayBooks} placements={row} highlights={arrivingHighlightIds} />
-                      <ReservedGaps gaps={gaps} />
+                      <ShelfDividers config={config} shelf={summary.shelf} />
+                      <Spines books={displayBooks} placements={row} highlights={arrivingHighlightIds} config={config} />
+                      <ReservedGaps gaps={gaps} config={config} />
                     </div>
                   </div>
                 )

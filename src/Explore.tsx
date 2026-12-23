@@ -177,7 +177,7 @@ function Room({ library, catalog, caseId, demo, history, onSaved, close, onCarry
       </>}
     </div>
     {ready && !locked && !panel && arranging && history && onSaved && <ArrangePanel library={catalog} history={history}
-      caseId={nearCase} show={preview => engine.current?.setPreview(preview)} onSaved={onSaved} exit={stopArranging} />}
+      caseId={nearCase} show={preview => engine.current?.setPreview(preview)} onPause={paused => engine.current?.pause(paused)} onSaved={onSaved} exit={stopArranging} />}
     {ready && !locked && !settings && !arranging && <div className="room-info">
       {panel}
       {!demo && <div className="totals" aria-live="polite">

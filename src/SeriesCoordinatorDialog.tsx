@@ -7,19 +7,20 @@ import {
   type BindingCustomization, type NumberingStyle, type PanoramaPresetId,
 } from './binding'
 import {
-  applySeriesCoordination, clearSeriesCoordination, ShelfHistory, type CompletedBook, type GuestLibrary,
+  applySeriesCoordination, caseConfig, clearSeriesCoordination, ShelfHistory, type CompletedBook, type GuestLibrary,
 } from './catalog'
 import { intendedVolumes } from './display'
 import { FormatMark } from './FormatMark'
 import {
-  dimensionLimits, groupOrder, isShelved, isShelfLocked, locationName, PlacementConflict, previewGroupHeight,
-  shelfGaps, shelfHeight, shelfRow, shelves, type GroupHeightConflict, type GroupHeightPreview, type Placement,
+  dimensionLimits, groupOrder, isShelved, isShelfLocked, locationName, clearHeight, PlacementConflict, previewGroupHeight,
+  shelfGaps, shelfNumbers, shelfRow, type GroupHeightConflict, type GroupHeightPreview, type Placement,
 } from './nook'
 import { PanoramaSlice } from './PanoramaSlice'
 import { checkOriginal, photoTypes } from './photo'
 import { ReadingError } from './reading'
+import type { BookcaseConfig } from './scene/layout'
 import { buildSeriesBindings, checkPanoramaAlignment, type SeriesAppearancePlan } from './series'
-import { ReservedGaps, Spines } from './ShelfEditor'
+import { ReservedGaps, ShelfDividers, shelfProps, Spines } from './ShelfEditor'
 import { CatalogInspection } from './ShelfFocus'
 import './series.css'
 
@@ -40,9 +41,9 @@ const selects = [
 ] as const
 
 /** Which measurement a height conflict breaks, for the clearance badge. */
-function badge(conflict: GroupHeightConflict, targetHeight: number) {
+function badge(conflict: GroupHeightConflict, targetHeight: number, config: BookcaseConfig) {
   switch (conflict.kind) {
-    case 'height-limit': return `Height ${targetHeight} mm of ${shelfHeight} mm`
+    case 'height-limit': return `Height ${targetHeight} mm of ${clearHeight(config, conflict.shelf)} mm`
     case 'width-limit': return 'Too wide'
     case 'depth-limit': return 'Too deep'
     case 'space': return 'No room'
@@ -51,17 +52,19 @@ function badge(conflict: GroupHeightConflict, targetHeight: number) {
 }
 
 export function SeriesCoordinatorDialog({
-  library, catalog, history, initialBookIds, initialGroupId, onSaved, exit,
+  library, catalog, caseId, history, initialBookIds, initialGroupId, onSaved, exit,
 }: {
   /** One bookcase's view, so a set is coordinated along its own shelves. */
   library: GuestLibrary
   catalog: GuestLibrary
+  caseId: string
   history: ShelfHistory
   initialBookIds?: string[]
   initialGroupId?: string
   onSaved: (library: GuestLibrary, text: string) => void
   exit: () => void
 }) {
+  const config = caseConfig(library, caseId)
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -161,7 +164,7 @@ export function SeriesCoordinatorDialog({
     targetHeight >= dimensionLimits.height.min && targetHeight <= dimensionLimits.height.max
   let heights: GroupHeightPreview | undefined
   if (previewing && enough && targetValid) {
-    heights = previewGroupHeight(library.placements, ids, targetHeight, library.protection)
+    heights = previewGroupHeight(library.placements, ids, targetHeight, library.protection, config)
   }
 
   function clearMessages() {
@@ -250,18 +253,18 @@ export function SeriesCoordinatorDialog({
 
     <details className="series-picker" open={selectedIds.length < 2 || !initialBookIds && !initialGroupId}>
       <summary>Choose books ({members.length} selected)</summary>
-      {shelves.map(([position]) => {
-        const row = shelfRow(library.placements, position.shelf)
+      {shelfNumbers(config).map(number => {
+        const row = shelfRow(library.placements, number)
         if (!row.length) return null
         const all = row.every(p => selectedIds.includes(p.bookId))
-        return <fieldset key={position.shelf}>
-          <legend>Shelf {position.shelf}</legend>
+        return <fieldset key={number}>
+          <legend>Shelf {number}</legend>
           <button type="button" className="secondary" disabled={busy} onClick={() => {
             clearMessages()
             setPreviewing(false)
             const onShelf = new Set(row.map(p => p.bookId))
             setSelectedIds(prev => all ? prev.filter(id => !onShelf.has(id)) : [...new Set([...prev, ...onShelf])])
-          }}>{all ? 'Deselect' : 'Select'} Shelf {position.shelf}</button>
+          }}>{all ? 'Deselect' : 'Select'} Shelf {number}</button>
           {row.map(copy => (
             <label className="series-check" key={copy.copyId}>
               <input type="checkbox" checked={selectedIds.includes(copy.bookId)} disabled={busy}
@@ -428,10 +431,11 @@ export function SeriesCoordinatorDialog({
             {(heights.shelves.length ? heights.shelves : [...new Set(members.map(p => p.shelf))]).map(shelf => (
               <div className="editor-row" key={shelf}>
                 <strong>Shelf {shelf} · {heights.conflicts.some(c => c.shelf === shelf) ? 'Saved positions' : 'Preview'}</strong>
-                <div className="shelf" role="group" aria-label={`Shelf ${shelf} height preview`}>
-                  <Spines books={books} highlights={new Set(ids)}
+                <div className="shelf" role="group" aria-label={`Shelf ${shelf} height preview`} {...shelfProps(config, shelf)}>
+                  <ShelfDividers config={config} shelf={shelf} />
+                  <Spines books={books} highlights={new Set(ids)} config={config}
                     placements={(heights.rows[shelf] ?? shelfRow(library.placements, shelf)) as Placement[]} />
-                  <ReservedGaps gaps={shelfGaps(library.protection, shelf)} />
+                  <ReservedGaps gaps={shelfGaps(library.protection, shelf)} config={config} />
                 </div>
               </div>
             ))}
@@ -441,7 +445,7 @@ export function SeriesCoordinatorDialog({
                 <ul>
                   {heights.conflicts.map(conflict => <li key={conflict.copyId}>
                     <bdi>{title(conflict.bookId)}</bdi> · Shelf {conflict.shelf}: {conflict.reason}{' '}
-                    <span data-fit="over">{badge(conflict, heights.targetHeight)}</span>
+                    <span data-fit="over">{badge(conflict, heights.targetHeight, config)}</span>
                   </li>)}
                 </ul>
               </div>
@@ -466,7 +470,7 @@ export function SeriesCoordinatorDialog({
               }}>Cancel height change</button>
               <button type="button" disabled={busy || !!heights.conflicts.length || heights.unchanged}
                 onClick={() => void save(
-                  () => history.resizeGroupHeight(library.placements, ids, targetHeight, library.protection),
+                  () => history.resizeGroupHeight(library.placements, ids, targetHeight, library.protection, config),
                   `Matched ${members.length} books to ${targetHeight} mm.`, 'Height change not saved.',
                   () => setPreviewing(false),
                 )}>Apply height change</button>

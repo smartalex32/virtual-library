@@ -9,7 +9,7 @@ import { buildDeskCopy } from './desk'
 import { bookcaseFrame, buildBookcases, buildBookends, buildFurniture, type Shadow } from './furniture'
 import { Batch, type Bake } from './geometry'
 import {
-  activeBookcases, bookcase, facingNormal, room, roomObstacles, windowBay, type Bookcase,
+  activeBookcases, bookcase, bookcaseDimensions3D, facingNormal, room, roomObstacles, windowBay, type Bookcase,
 } from './layout'
 import { makeMaterials } from './materials'
 import { buildOutside } from './outside'
@@ -40,7 +40,10 @@ const fixedSources = [
   { p: new THREE.Vector3(2.2, 2.16, -2.1), r: 1.2, k: 0.8 },
 ]
 /** Candle glow above the first bookcase, in its own frame. */
-const candleSource = new THREE.Vector3(0.33, 2.0, 0.125)
+function candleSource({ config }: Bookcase) {
+  const { caseTop, deltaD, outerWidth } = bookcaseDimensions3D(config)
+  return new THREE.Vector3(0.33 * outerWidth / bookcase.outerWidth, caseTop + 0.5, 0.125 + deltaD / 2)
+}
 const windowCentre = new THREE.Vector3((windowBay.minX + windowBay.maxX) / 2, 1.8, room.minZ - 0.4)
 
 const smooth = THREE.MathUtils.smoothstep
@@ -48,9 +51,12 @@ const tmp = new THREE.Vector3()
 
 function roomBake(bookcases: Bookcase[]): Bake {
   const obstacles = roomObstacles(bookcases)
-  const cases = bookcases.map(({ x, z, facing }) => ({ x, z, n: facingNormal(facing) }))
+  const cases = bookcases.map(({ x, z, facing, config }) => {
+    const { depth, innerWidth } = bookcaseDimensions3D(config)
+    return { x, z, n: facingNormal(facing), depth, innerWidth }
+  })
   const warmSources = [...fixedSources, ...bookcases.slice(0, 1).map(entry => (
-    { p: candleSource.clone().applyMatrix4(bookcaseFrame(entry)), r: 0.7, k: 0.4 }))]
+    { p: candleSource(entry).applyMatrix4(bookcaseFrame(entry)), r: 0.7, k: 0.4 }))]
   return (p, n) => {
     let ao = 1
     // Corners: darken near any room plane the surface meets at an angle.
@@ -75,8 +81,8 @@ function roomBake(bookcases: Bookcase[]): Bake {
     for (const c of cases) {
       const deep = (p.x - c.x) * c.n.x + (p.z - c.z) * c.n.z
       const across = (p.x - c.x) * c.n.z - (p.z - c.z) * c.n.x
-      if (deep > 0 && deep < bookcase.depth && Math.abs(across) < bookcase.innerWidth / 2 + 0.001) {
-        ao *= 0.32 + 0.68 * smooth(deep, 0.015, bookcase.depth)
+      if (deep > 0 && deep < c.depth && Math.abs(across) < c.innerWidth / 2 + 0.001) {
+        ao *= 0.32 + 0.68 * smooth(deep, 0.015, c.depth)
       }
     }
     let warm = 0
@@ -148,8 +154,9 @@ export function buildNook(scene: THREE.Scene, library: GuestLibrary, options: No
   buildOutside(group, rng, q)
 
   // Bookcases stand apart from the fixed room so they can move without rebuilding it. Their
-  // walnut, brass and wax are the room's own materials.
-  const shared = new Set<unknown>(Object.values(mat))
+  // walnut, brass and wax are the room's own materials, and every other finish stays resident
+  // too, so rebuilding a case never allocates or frees a texture.
+  const shared = new Set<unknown>([...Object.values(mat), ...Object.values(mat.finishes).flatMap(f => Object.values(f))])
   function furnish() {
     const timber = new Batch((p, n) => bake(p, n))
     const { shadows, candles, flames } = buildBookcases(timber, mat, standing)

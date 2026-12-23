@@ -1,14 +1,14 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Check, History, Layers, Lock, RotateCcw, SlidersHorizontal, X } from 'lucide-react'
-import type { GuestLibrary, ShelfHistory } from './catalog'
+import { caseConfig, type GuestLibrary, type ShelfHistory } from './catalog'
 import { intendedVolumes } from './display'
-import { caseProtection, isShelved, placementCaseId, PlacementConflict, shelfGaps, shelfRow, shelfWidth } from './nook'
+import { caseProtection, isShelved, placementCaseId, PlacementConflict, shelfGaps, shelfRow } from './nook'
 import {
   compareOrganizationPresets, defaultOrganizationOptions, densityPresets, organizationOrders,
   orderLabel, previewOrganization,
   type DensityPresetId, type OrganizationOrder, type PlannedMove,
 } from './organize'
-import { ReservedGaps, Spines } from './ShelfEditor'
+import { ReservedGaps, ShelfDividers, shelfProps, Spines } from './ShelfEditor'
 import './organize.css'
 
 function formatMoveOrigin(from: PlannedMove['from']) {
@@ -42,6 +42,7 @@ export function OrganizeDialog({
   onSaved: (library: GuestLibrary, notice: string) => void
   exit: () => void
 }) {
+  const config = caseConfig(library, caseId)
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const [order, setOrder] = useState<OrganizationOrder>(defaultOrganizationOptions.order)
@@ -345,9 +346,11 @@ export function OrganizeDialog({
                   role="group"
                   aria-label={`Shelf ${summary.shelf} organization preview`}
                   data-locked={summary.locked || undefined}
+                  {...shelfProps(config, summary.shelf)}
                 >
-                  <Spines books={displayBooks} placements={row} highlights={movingBookIds} />
-                  <ReservedGaps gaps={gaps} />
+                  <ShelfDividers config={config} shelf={summary.shelf} />
+                  <Spines books={displayBooks} placements={row} highlights={movingBookIds} config={config} />
+                  <ReservedGaps gaps={gaps} config={config} />
                 </div>
               </div>
             )

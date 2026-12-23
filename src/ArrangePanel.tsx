@@ -1,14 +1,17 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { PlannerControls, usePlanner } from './BookcasePlanner'
+import { CustomizeButton } from './CustomizeBookcaseDialog'
 import type { GuestLibrary, ShelfHistory } from './catalog'
 import type { GhostPreview } from './scene/ghost'
 
 /** Move bookcases from inside the room, with the preview standing where it would go. */
-export function ArrangePanel({ library, history, caseId, show, onSaved, exit }: {
+export function ArrangePanel({ library, history, caseId, show, onPause, onSaved, exit }: {
   library: GuestLibrary
   history: ShelfHistory
   caseId?: string
   show: (preview: GhostPreview | null) => void
+  /** The room rests while a dialog stands above it. */
+  onPause: (paused: boolean) => void
   onSaved: (library: GuestLibrary) => void
   exit: () => void
 }) {
@@ -28,6 +31,7 @@ export function ArrangePanel({ library, history, caseId, show, onSaved, exit }: 
       <h2 ref={heading} tabIndex={-1}>Arrange</h2>
       <button type="button" disabled={planner.busy} onClick={exit}>Done</button>
     </div>
-    <PlannerControls planner={planner} />
+    <PlannerControls planner={planner} customize={entry && <CustomizeButton library={library} history={history} caseId={entry.id}
+      disabled={planner.busy} onPause={onPause} onSaved={planner.accept} />} />
   </section>
 }

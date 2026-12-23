@@ -1,7 +1,8 @@
 import type { CompletedBook } from './catalog'
 import { collectionKey } from './collections'
-import { shelfUnits, shelfWidth, type Dimensions, type Placement, type ReservedGap } from './nook'
+import { shelfDividers, shelfUnits, type Dimensions, type Placement, type ReservedGap } from './nook'
 import { historyOf, overallRating } from './reading'
+import { defaultBookcaseConfig, DIVIDER_THICKNESS, type BookcaseConfig } from './scene/layout'
 
 export const defaultBookDimensions: Dimensions = { thickness: 30, height: 220, depth: 150 }
 
@@ -234,11 +235,14 @@ export function compareSortCandidates(order: OrganizationOrder) {
 
 export type SegmentCursor = { start: number; end: number; cursor: number }
 
-export function buildOpenSegments(fixedRow: Placement[], gaps: ReservedGap[]): SegmentCursor[] {
+export function buildOpenSegments(
+  fixedRow: Placement[], gaps: ReservedGap[], config: BookcaseConfig = defaultBookcaseConfig, shelf = 1,
+): SegmentCursor[] {
   const fixedUnits = shelfUnits(fixedRow)
   const barriers = [
     ...fixedUnits.map(unit => ({ start: unit.offset, end: unit.offset + unit.width })),
     ...gaps.map(gap => ({ start: gap.offset, end: gap.offset + gap.width })),
+    ...shelfDividers(config, shelf).map(d => ({ start: d.offset, end: d.offset + DIVIDER_THICKNESS })),
   ].sort((a, b) => a.start - b.start)
   const segments: SegmentCursor[] = []
   let cursor = 0
@@ -248,8 +252,8 @@ export function buildOpenSegments(fixedRow: Placement[], gaps: ReservedGap[]): S
     }
     cursor = Math.max(cursor, barrier.end)
   }
-  if (cursor < shelfWidth) {
-    segments.push({ start: cursor, end: shelfWidth, cursor })
+  if (cursor < config.width) {
+    segments.push({ start: cursor, end: config.width, cursor })
   }
   return segments
 }

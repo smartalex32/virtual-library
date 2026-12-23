@@ -5,8 +5,8 @@ import { resolveBinding, type ResolvedBinding, type ResolvedFormat, type Resolve
 import type { GuestLibrary } from '../catalog'
 import { drawPanoramaSlice } from '../series'
 import { angledYawDeg, footprint, isShelved, leanAngleDeg, placementCaseId, type Placement } from '../nook'
-import { activeBookcases, bookcase } from './layout'
-import { bookcaseFrame, bookcaseTurn, shelfTops, spineFront, type Shadow } from './furniture'
+import { activeBookcases, bookcaseDimensions3D } from './layout'
+import { bookcaseFrame, bookcaseTurn, type Shadow } from './furniture'
 import { hashString, makeCanvas, seeded } from './textures'
 
 /** Binding colours shared with the 2D organizer (src/nook.css: pine, oxblood, slate). */
@@ -545,9 +545,10 @@ export function buildBooks(
   const titles = new Map(library.books.map(b => [b.id, b]))
   const cases = activeBookcases(library.bookcases)
   const caseIndex = (p: Placement) => cases.findIndex(entry => entry.id === placementCaseId(p))
+  const frames = cases.map(entry => ({ B: bookcaseFrame(entry), turn: bookcaseTurn(entry), dims: bookcaseDimensions3D(entry.config) }))
   const placed = library.placements
     .filter(isShelved)
-    .filter(p => caseIndex(p) >= 0 && titles.has(p.bookId) && p.shelf >= 1 && p.shelf <= shelfTops.length)
+    .filter(p => caseIndex(p) >= 0 && titles.has(p.bookId) && p.shelf >= 1 && p.shelf <= frames[caseIndex(p)].dims.shelfTops.length)
     .sort((a, b) => caseIndex(a) - caseIndex(b) || a.shelf - b.shelf || a.offset - b.offset || (a.elevation ?? 0) - (b.elevation ?? 0))
   if (!placed.length) return undefined
 
@@ -563,14 +564,13 @@ export function buildBooks(
   const c = atlas.getContext('2d')!, rm = rmCanvas.getContext('2d')!
   rm.fillStyle = 'rgb(0,200,0)'; rm.fillRect(0, 0, W, H)
 
-  const frames = cases.map(entry => ({ B: bookcaseFrame(entry), turn: bookcaseTurn(entry) }))
   const positions: number[] = [], normals: number[] = [], uvs: number[] = [], colours: number[] = []
   const ranges: { end: number; copyId: string }[] = []
-  const x0 = -bookcase.innerWidth / 2 + bookcase.slotMargin
   const lean = leanAngleDeg * Math.PI / 180, yaw = angledYawDeg * Math.PI / 180
   let triangles = 0
   placed.forEach((copy, i) => {
-    const { B, turn } = frames[caseIndex(copy)]
+    const { B, turn, dims: { shelfTops, spineFront, innerWidth, slotMargin } } = frames[caseIndex(copy)]
+    const x0 = -innerWidth / 2 + slotMargin
     const book = titles.get(copy.bookId)!
     const resolved = resolveBinding(book)
     const t = copy.dimensions.thickness / 1000, h = copy.dimensions.height / 1000, d = copy.dimensions.depth / 1000

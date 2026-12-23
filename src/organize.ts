@@ -2,12 +2,14 @@ import { recordedDimensionsFor } from './binding'
 import type { CompletedBook, GuestLibrary } from './catalog'
 import { formatDestination, resolveWorkDestination, workIdForVolume } from './destinations'
 import { intendedVolumes } from './display'
-import { activeBookcases, DEFAULT_BOOKCASE_ID } from './scene/layout'
 import {
-  caseView, emptyProtection, isShelved, isShelfLocked, maxDepthOverhang, normalizeGroups,
+  activeBookcases, bookcaseConfigLimits, DEFAULT_BOOKCASE_ID, defaultBookcaseConfig, DIVIDER_THICKNESS,
+  resolveBookcaseConfig, type BookcaseConfig,
+} from './scene/layout'
+import {
+  caseView, emptyProtection, isShelved, isShelfLocked, normalizeGroups,
   normalizeProtection, occupiedHeight, occupiedWidth, placementCaseId, PlacementConflict,
-  shelfDepth, shelfGaps, shelfHeight, shelfRow, shelves, shelfUnits, shelfWidth,
-  validateArrangement, withCase,
+  shelfDividers, shelfGaps, shelfNumbers, shelfRow, shelfUnits, takesUpright, validateArrangement, withCase,
   type Dimensions, type DisplayPlacement, type Placement, type ShelfGroup, type ShelfProtection,
 } from './nook'
 import {
@@ -159,6 +161,7 @@ type Candidate = SortCandidate
 
 type ShelfSlotState = {
   shelf: number
+  config: BookcaseConfig
   locked: boolean
   reservedMm: number
   usableMm: number
@@ -237,15 +240,9 @@ function buildBlocks(
   return blocks
 }
 
-function fitsUpright(dimensions: Dimensions): boolean {
-  return dimensions.thickness <= shelfWidth &&
-    dimensions.height <= shelfHeight &&
-    dimensions.depth <= shelfDepth + maxDepthOverhang
-}
-
 function canFitBlockContiguous(state: ShelfSlotState, items: Candidate[]) {
   if (state.locked) return undefined
-  if (items.some(item => !fitsUpright(item.dimensions))) return undefined
+  if (items.some(item => !takesUpright(state.config, state.shelf, item.dimensions))) return undefined
   const width = items.reduce((sum, item) => sum + item.dimensions.thickness, 0)
   if (width > state.remainingBudgetMm) return undefined
   return state.segments.find(segment => segment.end - segment.cursor >= width)
@@ -283,7 +280,9 @@ export function previewOrganization(
   room: GuestLibrary,
   options: OrganizationOptions = {},
 ): OrganizationPreview {
-  const caseId = options.caseId ?? activeBookcases(room.bookcases)[0]?.id
+  const standing = activeBookcases(room.bookcases)
+  const caseId = options.caseId ?? standing[0]?.id
+  const config = resolveBookcaseConfig(standing.find(entry => entry.id === caseId))
   // Arrange one bookcase. Copies in the others are neither moved nor offered as waiting.
   const library = caseView(room, caseId ?? DEFAULT_BOOKCASE_ID)
   const elsewhere = room.placements.filter(copy => !library.placements.includes(copy))
@@ -313,8 +312,7 @@ export function previewOrganization(
     })
   }
 
-  for (const [shelfRowTemplate] of shelves) {
-    const shelfNum = shelfRowTemplate.shelf
+  for (const shelfNum of shelfNumbers(config)) {
     const row = shelfRow(library.placements, shelfNum)
     const lockedShelf = isShelfLocked(protection, shelfNum)
     if (lockedShelf) {
@@ -322,7 +320,7 @@ export function previewOrganization(
         kind: 'locked-shelf',
         shelf: shelfNum,
         label: `Shelf ${shelfNum} locked (${row.length} ${row.length === 1 ? 'book' : 'books'})`,
-        widthMm: shelfWidth,
+        widthMm: config.width,
       })
       for (const copy of row) fixedBookIds.add(copy.bookId)
     } else {
@@ -391,25 +389,25 @@ export function previewOrganization(
   const sorted = [...candidates].sort(compareSortCandidates(order))
   const blocks = buildBlocks(sorted, normalizedGroups, order)
 
-  const shelfStates: ShelfSlotState[] = shelves.map(([first]) => {
-    const shelfNum = first.shelf
+  const shelfStates: ShelfSlotState[] = shelfNumbers(config).map(shelfNum => {
     const locked = isShelfLocked(protection, shelfNum)
     const fixedRow = shelfRow(library.placements, shelfNum).filter(copy => fixedBookIds.has(copy.bookId))
     const gaps = shelfGaps(protection, shelfNum)
     const reservedMm = gaps.reduce((sum, gap) => sum + gap.width, 0)
-    const usableMm = Math.max(0, shelfWidth - reservedMm)
+    const usableMm = Math.max(0, config.width - reservedMm - shelfDividers(config, shelfNum).length * DIVIDER_THICKNESS)
     const lockedBookMm = shelfUnits(fixedRow).reduce((sum, unit) => sum + unit.width, 0)
     const targetBudgetMm = locked ? lockedBookMm : Math.floor(usableMm * density.maxRatio)
     const remainingBudgetMm = locked ? 0 : Math.max(0, targetBudgetMm - lockedBookMm)
     return {
       shelf: shelfNum,
+      config,
       locked,
       reservedMm,
       usableMm,
       targetBudgetMm,
       lockedBookMm,
       remainingBudgetMm,
-      segments: locked ? [] : buildOpenSegments(fixedRow, gaps),
+      segments: locked ? [] : buildOpenSegments(fixedRow, gaps, config, shelfNum),
       placed: fixedRow.map(copy => ({ ...copy })),
     }
   })
@@ -424,7 +422,7 @@ export function previewOrganization(
     const placedShelves = new Set<number>()
     const overflowIds: string[] = []
     for (const item of items) {
-      if (!fitsUpright(item.dimensions)) {
+      if (!shelfStates.some(state => takesUpright(config, state.shelf, item.dimensions))) {
         overflowIds.push(item.book.id)
         overflowItems.push({
           bookId: item.book.id,
@@ -438,12 +436,18 @@ export function previewOrganization(
         continue
       }
       let placed = false
+      let tooLow = false
       for (let idx = currentShelfIndex; idx < shelfStates.length; idx++) {
         const state = shelfStates[idx]
+        if (!takesUpright(config, state.shelf, item.dimensions)) {
+          tooLow = true
+          continue
+        }
         if (state.locked || state.remainingBudgetMm < item.dimensions.thickness) continue
         const seg = state.segments.find(segment => segment.end - segment.cursor >= item.dimensions.thickness)
         if (seg) {
-          currentShelfIndex = idx
+          // Passing over a shelf that is only too low keeps it open for the shorter books after this one.
+          if (!tooLow) currentShelfIndex = idx
           const nextCopy = placeInSegment(state, seg, item)
           placedByBookId.set(item.book.id, nextCopy)
           placedShelves.add(state.shelf)
@@ -562,7 +566,9 @@ export function previewOrganization(
 
     if (intactShelfIndex >= 0 && intactSegment) {
       const keptIntactOnNextShelf = intactShelfIndex > currentShelfIndex
-      currentShelfIndex = intactShelfIndex
+      const tooLow = shelfStates.slice(currentShelfIndex, intactShelfIndex).some(state =>
+        block.items.some(item => !takesUpright(config, state.shelf, item.dimensions)))
+      if (!tooLow) currentShelfIndex = intactShelfIndex
       const targetState = shelfStates[intactShelfIndex]
       for (const item of block.items) {
         const nextCopy = placeInSegment(targetState, intactSegment, item)
@@ -673,7 +679,7 @@ export function previewOrganization(
     return {
       shelf: state.shelf,
       locked: state.locked,
-      totalMm: shelfWidth,
+      totalMm: config.width,
       reservedMm: state.reservedMm,
       usableMm: state.usableMm,
       targetBudgetMm: state.targetBudgetMm,
@@ -805,6 +811,15 @@ export function compareOrganizationPresets(
   return { orders, densities }
 }
 
+// A saved layout outlives the case it was saved from, so keep any that could stand in the
+// roomiest one. Restoring checks it against the bookcases standing now.
+const roomiestCase: BookcaseConfig = {
+  ...defaultBookcaseConfig,
+  width: bookcaseConfigLimits.width.max,
+  depth: bookcaseConfigLimits.depth.max,
+  shelfHeights: Array.from({ length: bookcaseConfigLimits.shelfCount.max }, () => bookcaseConfigLimits.shelfHeight.max),
+}
+
 const stackOrder = (a: Placement, b: Placement) =>
   placementCaseId(a).localeCompare(placementCaseId(b)) || a.shelf - b.shelf || a.offset - b.offset || (a.elevation ?? 0) - (b.elevation ?? 0)
 
@@ -872,7 +887,7 @@ export function normalizeLayoutSnapshots(
     )
     const groups = normalizeGroups(snapshot.groups, placements)
     try {
-      validateArrangement(placements, intendedIds, protection, groups)
+      validateArrangement(placements, intendedIds, protection, groups, undefined, roomiestCase)
     } catch {
       continue
     }
@@ -919,7 +934,7 @@ export function validateLayoutSnapshots(
     }
     seenIds.add(snapshot.id)
     try {
-      validateArrangement(snapshot.placements, intended, snapshot.protection, snapshot.groups)
+      validateArrangement(snapshot.placements, intended, snapshot.protection, snapshot.groups, undefined, roomiestCase)
     } catch (error) {
       throw new ReadingError(error instanceof PlacementConflict ? error.message : 'Invalid layout snapshot arrangement.')
     }

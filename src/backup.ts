@@ -46,6 +46,10 @@ function hasBookcases(library: GuestLibrary) {
   return library.bookcases !== undefined || usesBookcases(library) || !!library.layoutSnapshots?.some(usesBookcases)
 }
 
+function hasBookcaseConfig(library: GuestLibrary) {
+  return !!library.bookcases?.some(entry => 'config' in entry)
+}
+
 export async function encodeCatalog(library: GuestLibrary) {
   // Older readers ignore unknown top-level fields, so require a newer
   // reader for reading lists, display choices, private notes, series and quotations.
@@ -83,7 +87,8 @@ export async function encodeCatalog(library: GuestLibrary) {
   const hasSeries = library.books.some(book =>
     Object.values(book.bindings ?? {}).some(entry => entry?.binding?.series !== undefined),
   )
-  const version = hasBookcases(library) ? 24
+  const version = hasBookcaseConfig(library) ? 25
+    : hasBookcases(library) ? 24
     : hasSeries ? 23
     : hasEnrichment ? 22
     : hasCustomBindings || hasCustomDimensions ? 21
@@ -118,7 +123,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       (library.anniversaries !== undefined && (data.version < 10 || typeof library.anniversaries !== 'boolean')) ||
@@ -241,6 +246,9 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   }
   if (data.version < 24 && hasBookcases(library)) {
     throw new Error('Unsupported bookcase layout.')
+  }
+  if (data.version < 25 && hasBookcaseConfig(library)) {
+    throw new Error('Unsupported bookcase customization.')
   }
   if (library.bookcases !== undefined) requireValidRoom(library.bookcases)
   validateCollections(library.collections, ids)

@@ -2,17 +2,16 @@
 import * as THREE from 'three'
 import type { BookcasePreview } from '../bookcases'
 import { bookcaseFrame } from './furniture'
+import { bookcaseDimensions3D } from './layout'
 
 export type GhostPreview = Pick<BookcasePreview, 'entry' | 'status' | 'unchanged'>
 
 const colours = { valid: '#f0c768', narrow: '#ff9d3b', blocked: '#ff4a38' }
-/** The carved case with its plinth and cornice. */
-const size = { width: 0.8, height: 1.5, front: 0.335, back: 0.035 }
 
 export function buildGhost(scene: THREE.Scene) {
-  const depth = size.front + size.back
-  const box = new THREE.BoxGeometry(size.width, size.height, depth)
-  box.translate(0, size.height / 2, (size.front - size.back) / 2)
+  // One unit box on the floor, scaled to the case with its plinth and cornice.
+  const box = new THREE.BoxGeometry()
+  box.translate(0, 0.5, 0)
   const fill = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.26, depthWrite: false, toneMapped: false })
   // The outline and arrow show through furniture, so a hidden conflict is still visible.
   const line = new THREE.LineBasicMaterial({ transparent: true, depthTest: false, toneMapped: false })
@@ -21,12 +20,14 @@ export function buildGhost(scene: THREE.Scene) {
   })
   // Points out of the open shelves.
   const arrow = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([
-    -0.13, 0.02, size.front + 0.06, 0.13, 0.02, size.front + 0.06, 0, 0.02, size.front + 0.26,
+    -0.13, 0.02, 0.06, 0.13, 0.02, 0.06, 0, 0.02, 0.26,
   ], 3))
   const body = new THREE.Mesh(box, fill)
+  const outline = new THREE.LineSegments(new THREE.EdgesGeometry(box), line)
+  const pointer = new THREE.Mesh(arrow, mark)
   const group = new THREE.Group()
   group.name = 'bookcase preview'
-  group.add(body, new THREE.LineSegments(new THREE.EdgesGeometry(box), line), new THREE.Mesh(arrow, mark))
+  group.add(body, outline, pointer)
   group.traverse(object => {
     object.raycast = () => {}
     object.renderOrder = 10
@@ -41,6 +42,12 @@ export function buildGhost(scene: THREE.Scene) {
     for (const material of [fill, line, mark]) material.color.set(colour)
     // A case standing where it is needs only an outline to show that it is chosen.
     body.visible = !preview.unchanged
+    const { plinthHalf, plinthFront, plinthBack, caseTop } = bookcaseDimensions3D(preview.entry.config)
+    for (const shape of [body, outline]) {
+      shape.scale.set(plinthHalf * 2, caseTop, plinthFront + plinthBack)
+      shape.position.z = (plinthFront - plinthBack) / 2
+    }
+    pointer.position.z = plinthFront
     group.matrix.copy(bookcaseFrame(preview.entry))
     group.updateMatrixWorld(true)
   }

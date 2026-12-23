@@ -55,7 +55,7 @@ test('keyboard travel and picking work offline, and graphics loss returns to the
   await page.keyboard.down('w')
   await expect(page.getByRole('button', { name: 'Entrance' })).not.toHaveAttribute('aria-current', 'location')
   await page.keyboard.up('w')
-  await page.getByRole('button', { name: 'Bookcase' }).press('Enter')
+  await page.getByRole('button', { name: 'Bookcase', exact: true }).press('Enter')
   await page.getByRole('button', { name: 'Face bookcase' }).press('Enter')
   await canvas.click({ position: { x: 393, y: 231 } })
   await expect(page.getByRole('dialog')).toContainText('Tehanu · Ursula K. Le Guin')

@@ -1,27 +1,29 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Lock, LockOpen, Minimize2, X } from 'lucide-react'
 import {
-  releaseGap, reserveGap, setBookLocked, setShelfLocked,
+  caseConfig, releaseGap, reserveGap, setBookLocked, setShelfLocked,
   type GuestLibrary, type ShelfHistory,
 } from './catalog'
 import {
-  caseView, gapLabel, hasOpenQuickSlot, isShelfLocked, locationName, PlacementConflict,
-  planReservedGap, previewCompact, shelfGaps, shelfRow, shelves, shelfWidth,
+  caseShelves, caseView, gapLabel, hasOpenQuickSlot, isShelfLocked, locationName, PlacementConflict,
+  planReservedGap, previewCompact, shelfGaps, shelfNumbers, shelfRow,
   type DisplayPlacement, type ShelfProtection,
 } from './nook'
-import { ReservedGaps, Spines } from './ShelfEditor'
+import type { BookcaseConfig } from './scene/layout'
+import { ReservedGaps, ShelfDividers, shelfProps, Spines } from './ShelfEditor'
 
 function firstOpenOffset(
   placements: DisplayPlacement[],
   protection: ShelfProtection | undefined,
   shelf: number,
+  config: BookcaseConfig,
   width = 30,
 ): number {
-  const quick = shelves[shelf - 1].find(pos => hasOpenQuickSlot(placements, protection, pos))
+  const quick = caseShelves(config)[shelf - 1].find(pos => hasOpenQuickSlot(placements, protection, pos, config))
   if (quick) return quick.offset
-  for (let offset = 0; offset <= shelfWidth - width; offset++) {
+  for (let offset = 0; offset <= config.width - width; offset++) {
     try {
-      planReservedGap(placements, protection, { shelf, offset, width }, 'probe')
+      planReservedGap(placements, protection, { shelf, offset, width }, 'probe', config)
       return offset
     } catch {
       // Keep scanning for the first valid gap start.
@@ -45,11 +47,12 @@ export function ShelfProtectionDialog({
   exit: () => void
 }) {
   const { books, placements, protection } = library
+  const config = caseConfig(library, caseId)
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const [shelf, setShelf] = useState(1)
   const [compacting, setCompacting] = useState(false)
-  const [gapOffset, setGapOffset] = useState(() => String(firstOpenOffset(placements, protection, 1)))
+  const [gapOffset, setGapOffset] = useState(() => String(firstOpenOffset(placements, protection, 1, config)))
   const [gapWidth, setGapWidth] = useState('30')
   const [gapLabelInput, setGapLabelInput] = useState('')
   const [busy, setBusy] = useState(false)
@@ -73,7 +76,7 @@ export function ShelfProtectionDialog({
   const row = shelfRow(placements, shelf)
   const gaps = shelfGaps(protection, shelf)
   const shelfLocked = isShelfLocked(protection, shelf)
-  const compacted = !shelfLocked ? previewCompact(placements, shelf, protection) : row
+  const compacted = !shelfLocked ? previewCompact(placements, shelf, protection, config) : row
   const compactShifts = row.flatMap(copy => {
     const next = compacted.find(p => p.copyId === copy.copyId)
     if (!next || next.offset === copy.offset) return []
@@ -90,7 +93,7 @@ export function ShelfProtectionDialog({
         offset: gapOffset ? Number(gapOffset) : NaN,
         width: gapWidth ? Number(gapWidth) : NaN,
         label: gapLabelInput,
-      }, 'preview')
+      }, 'preview', config)
     } catch (cause) {
       if (!(cause instanceof PlacementConflict)) throw cause
       gapProblem = cause.message
@@ -102,7 +105,7 @@ export function ShelfProtectionDialog({
     setCompacting(false)
     setError('')
     setNotice('')
-    setGapOffset(String(firstOpenOffset(placements, protection, next, Number(gapWidth) || 30)))
+    setGapOffset(String(firstOpenOffset(placements, protection, next, config, Number(gapWidth) || 30)))
   }
 
   async function run(action: () => Promise<GuestLibrary>, message: string, undoNote?: string) {
@@ -115,7 +118,7 @@ export function ShelfProtectionDialog({
       setCompacting(false)
       setNotice(message)
       const view = caseView(saved, caseId)
-      setGapOffset(String(firstOpenOffset(view.placements, view.protection, shelf, Number(gapWidth) || 30)))
+      setGapOffset(String(firstOpenOffset(view.placements, view.protection, shelf, config, Number(gapWidth) || 30)))
       onSaved(saved, undoNote)
     } catch (cause) {
       setError(cause instanceof PlacementConflict
@@ -142,15 +145,15 @@ export function ShelfProtectionDialog({
     <p className="work">Lock shelves or individual books, reserve gaps, and compact unlocked space.</p>
 
     <div className="shelf-tabs" role="group" aria-label="Choose shelf">
-      {shelves.map(([pos]) => {
-        const locked = isShelfLocked(protection, pos.shelf)
-        return <button type="button" key={pos.shelf}
-          className={shelf === pos.shelf ? undefined : 'secondary'}
-          aria-pressed={shelf === pos.shelf}
+      {shelfNumbers(config).map(number => {
+        const locked = isShelfLocked(protection, number)
+        return <button type="button" key={number}
+          className={shelf === number ? undefined : 'secondary'}
+          aria-pressed={shelf === number}
           disabled={busy}
-          onClick={() => selectShelf(pos.shelf)}>
+          onClick={() => selectShelf(number)}>
           {locked && <Lock size={14} aria-hidden />}
-          Shelf {pos.shelf}{locked ? ' · Locked' : ''}
+          Shelf {number}{locked ? ' · Locked' : ''}
         </button>
       })}
     </div>
@@ -162,16 +165,18 @@ export function ShelfProtectionDialog({
       <strong>
         Shelf {shelf}{shelfLocked ? ' · Locked' : ''} · {compacting ? 'Compaction preview' : 'Saved positions'}
       </strong>
-      <div className="shelf" role="group" aria-label={`Shelf ${shelf} protection view`} data-locked={shelfLocked || undefined}>
-        <Spines books={books} placements={compacting ? compacted : row} highlights={compacting ? movedIds : undefined} />
-        <ReservedGaps gaps={gaps} />
+      <div className="shelf" role="group" aria-label={`Shelf ${shelf} protection view`} data-locked={shelfLocked || undefined}
+        {...shelfProps(config, shelf)}>
+        <ShelfDividers config={config} shelf={shelf} />
+        <Spines books={books} placements={compacting ? compacted : row} highlights={compacting ? movedIds : undefined} config={config} />
+        <ReservedGaps gaps={gaps} config={config} />
       </div>
     </div>
 
     <div className="protection-bar">
       <button type="button" className={shelfLocked ? undefined : 'secondary'} disabled={busy}
         onClick={() => run(
-          () => setShelfLocked(shelf, !shelfLocked),
+          () => setShelfLocked(shelf, !shelfLocked, caseId),
           shelfLocked ? `Shelf ${shelf} unlocked.` : `Shelf ${shelf} locked.`,
         )}>
         {shelfLocked ? <LockOpen size={17} aria-hidden /> : <Lock size={17} aria-hidden />}
@@ -211,7 +216,7 @@ export function ShelfProtectionDialog({
           </button>
           <button type="button" disabled={busy}
             onClick={() => run(
-              () => history.compact(placements, shelf, protection),
+              () => history.compact(placements, shelf, protection, config),
               `Compacted Shelf ${shelf}. Use Undo in Reading Nook to revert.`,
               `Compacted Shelf ${shelf}.`,
             )}>
@@ -271,7 +276,7 @@ export function ShelfProtectionDialog({
                 offset: Number(gapOffset),
                 width: Number(gapWidth),
                 label: gapLabelInput,
-              })
+              }, caseId)
               setGapLabelInput('')
               return saved
             },
@@ -280,11 +285,11 @@ export function ShelfProtectionDialog({
         }}>
           <div className="named">
             <label>From left (mm)
-              <input type="number" inputMode="numeric" min={0} max={shelfWidth - 1}
+              <input type="number" inputMode="numeric" min={0} max={config.width - 1}
                 disabled={busy} value={gapOffset} onChange={e => setGapOffset(e.target.value)} />
             </label>
             <label>Width (mm)
-              <input type="number" inputMode="numeric" min={1} max={shelfWidth}
+              <input type="number" inputMode="numeric" min={1} max={config.width}
                 disabled={busy} value={gapWidth} onChange={e => setGapWidth(e.target.value)} />
             </label>
           </div>

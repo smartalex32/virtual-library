@@ -5,11 +5,12 @@ import type { CompletedBook, GuestLibrary } from './catalog'
 import { FormatMark, useBlobUrl } from './FormatMark'
 import { PanoramaSlice } from './PanoramaSlice'
 import {
-  angledYawDeg, defaultDimensions, describeClearance, footprint, gapLabel, groupOf, isShelved, isShelfLocked,
-  leanAngleDeg, locationName, orientationLabel, PlacementConflict, previewMove, settleShelfRemoval, shelfGaps,
-  shelfHeight, shelfOrientations, shelfRow, shelfUnits, shelves, shelfWidth, suggestAlternatives,
+  angledYawDeg, clearHeight, defaultDimensions, describeClearance, footprint, gapLabel, groupOf, isShelved, isShelfLocked,
+  leanAngleDeg, locationName, orientationLabel, PlacementConflict, previewMove, settleShelfRemoval,
+  shelfDividers, shelfGaps, shelfNumbers, shelfOrientations, shelfRow, shelfUnits, suggestAlternatives,
   type Destination, type Dimensions, type Placement, type Position, type ReservedGap, type ShelfOrientation,
 } from './nook'
+import { defaultBookcaseConfig, DIVIDER_THICKNESS, type BookcaseConfig } from './scene/layout'
 
 // A tilted copy occupies a parallelogram inside its footprint, lowest at the left foot.
 export function leaningClip(copy: Placement) {
@@ -21,19 +22,38 @@ export function leaningClip(copy: Placement) {
 }
 
 /** Where a copy sits in the 2D shelf, in proportion to the saved footprint. */
-export function spineBox(copy: Placement): CSSProperties {
+export function spineBox(copy: Placement, config: BookcaseConfig = defaultBookcaseConfig): CSSProperties {
   const fp = footprint(copy.dimensions, copy.orientation)
+  const { width } = config, clear = clearHeight(config, copy.shelf)
   return {
-    left: `${copy.offset / shelfWidth * 100}%`,
-    width: `${fp.width / shelfWidth * 100}%`,
-    bottom: `${(copy.elevation ?? 0) / shelfHeight * 100}%`,
-    height: `${fp.height / shelfHeight * 100}%`,
+    left: `${copy.offset / width * 100}%`,
+    width: `${fp.width / width * 100}%`,
+    bottom: `${(copy.elevation ?? 0) / clear * 100}%`,
+    height: `${fp.height / clear * 100}%`,
     ...(copy.orientation === 'leaning' ? { clipPath: leaningClip(copy) } : {}),
     ...(copy.orientation === 'angled' ? { '--yaw': `${angledYawDeg}deg` } : {}),
   } as CSSProperties
 }
 
-function SpineItem({ book, copy, highlighted }: { book: CompletedBook; copy: Placement; highlighted: boolean }) {
+/** Finish and height of a drawn shelf, in proportion to the original 225 mm one. */
+export function shelfProps(config: BookcaseConfig, shelf: number) {
+  return {
+    'data-finish': config.finish,
+    style: { '--shelf-scale': clearHeight(config, shelf) / defaultBookcaseConfig.shelfHeights[0] } as CSSProperties,
+  }
+}
+
+export function ShelfDividers({ config, shelf }: { config: BookcaseConfig; shelf: number }) {
+  return shelfDividers(config, shelf).map(({ id, offset }) => {
+    const label = `Divider, ${offset} mm from left`
+    return <span className="shelf-divider" key={id} role="img" aria-label={label} title={label}
+      style={{ left: `${offset / config.width * 100}%`, width: `${DIVIDER_THICKNESS / config.width * 100}%` }} />
+  })
+}
+
+function SpineItem({ book, copy, highlighted, config }: {
+  book: CompletedBook; copy: Placement; highlighted: boolean; config?: BookcaseConfig
+}) {
   const resolved = resolveBinding(book)
   const coverUrl = useBlobUrl(resolved.coverImage)
   const spineUrl = useBlobUrl(resolved.spineImage)
@@ -44,7 +64,7 @@ function SpineItem({ book, copy, highlighted }: { book: CompletedBook; copy: Pla
       className="spine"
       role="img"
       aria-label={label}
-      style={{ ...spineBox(copy), ...bindingCssVars(resolved) }}
+      style={{ ...spineBox(copy, config), ...bindingCssVars(resolved) }}
       data-orientation={copy.orientation}
       title={label}
       data-binding={parseInt(copy.bookId[0], 16) % 3}
@@ -73,12 +93,13 @@ function SpineItem({ book, copy, highlighted }: { book: CompletedBook; copy: Pla
 }
 
 export function Spines({
-  books, placements, highlight, highlights,
+  books, placements, highlight, highlights, config,
 }: {
   books: CompletedBook[]
   placements: Placement[]
   highlight?: string
   highlights?: Set<string>
+  config?: BookcaseConfig
 }) {
   return placements.map(copy => {
     const book = books.find(b => b.id === copy.bookId)!
@@ -88,25 +109,27 @@ export function Spines({
         book={book}
         copy={copy}
         highlighted={highlight === copy.bookId || !!highlights?.has(copy.bookId)}
+        config={config}
       />
     )
   })
 }
 
-export function ReservedGaps({ gaps }: { gaps: ReservedGap[] }) {
+export function ReservedGaps({ gaps, config = defaultBookcaseConfig }: { gaps: ReservedGap[]; config?: BookcaseConfig }) {
   return gaps.map(gap => {
     const range = gapLabel(gap)
     const label = gap.label
       ? `Reserved gap, ${range} · ${gap.label}`
       : `Reserved gap, ${range}`
     return <span className="reserved-gap" key={gap.id} role="img" aria-label={label} title={label}
-      style={{ left: `${gap.offset / shelfWidth * 100}%`, width: `${gap.width / shelfWidth * 100}%` }}>
+      style={{ left: `${gap.offset / config.width * 100}%`, width: `${gap.width / config.width * 100}%` }}>
       <bdi>{gap.label ?? 'Reserved'}</bdi>
     </span>
   })
 }
 
 type EditorProps = GuestLibrary & {
+  config?: BookcaseConfig
   selected: CompletedBook
   start?: Position
   initialDimensions?: Dimensions
@@ -119,7 +142,7 @@ type EditorProps = GuestLibrary & {
 }
 
 export function ShelfEditor({
-  books, placements, protection, groups, selected, start, initialDimensions, saving, confirm, onDesk, onUnshelve, cancel, clearError,
+  books, placements, protection, groups, config = defaultBookcaseConfig, selected, start, initialDimensions, saving, confirm, onDesk, onUnshelve, cancel, clearError,
 }: EditorProps) {
   const displayed = placements.find(p => p.bookId === selected.id)
   const current = displayed && isShelved(displayed) ? displayed : undefined
@@ -175,12 +198,12 @@ export function ShelfEditor({
   let row = before
   let problem = ''
   try {
-    row = previewMove(placements, selected.id, target, undefined, protection, baseDimensions)
+    row = previewMove(placements, selected.id, target, undefined, protection, baseDimensions, config)
   } catch (error) {
     if (!(error instanceof PlacementConflict)) throw error
     problem = error.message
   }
-  const clearance = describeClearance(placements, selected.id, target, protection, baseDimensions)
+  const clearance = describeClearance(placements, selected.id, target, protection, baseDimensions, config)
   const activeFootprint = footprint(baseDimensions, orientation)
   const moving = row.find(p => p.bookId === selected.id)
   const offset = snap && !problem && moving ? String(moving.offset) : value
@@ -213,12 +236,13 @@ export function ShelfEditor({
       'offset' in target && Number.isFinite(target.offset) ? target.offset : undefined,
       orientation,
       baseDimensions,
+      config,
     )
     : []
   const shelfChoices = alternatives.filter((a): a is Extract<typeof a, { kind: 'shelf' }> => a.kind === 'shelf').slice(0, 2)
   const deskChoice = onDesk && alternatives.some(a => a.kind === 'desk')
   const unshelveBlocked = !!current && (current.locked || isShelfLocked(protection, current.shelf))
-  const maxOffset = Math.max(0, shelfWidth - activeFootprint.width)
+  const maxOffset = Math.max(0, config.width - activeFootprint.width)
 
   function fineTune(next: string) {
     clearError()
@@ -232,9 +256,11 @@ export function ShelfEditor({
     <h3>{displayed ? 'Move' : 'Place'} “<bdi>{selected.title}</bdi>”</h3>
     <div className="editor-row">
       <strong>Shelf {shelf}{shelfLocked ? ' · Locked' : ''} · {problem ? 'Saved positions' : 'Preview'}</strong>
-      <div className="shelf" role="group" aria-label="Shelf arrangement" data-locked={shelfLocked || undefined}>
-        <Spines books={books} placements={row} highlight={problem ? undefined : selected.id} />
-        <ReservedGaps gaps={gaps} />
+      <div className="shelf" role="group" aria-label="Shelf arrangement" data-locked={shelfLocked || undefined}
+        {...shelfProps(config, shelf)}>
+        <ShelfDividers config={config} shelf={shelf} />
+        <Spines books={books} placements={row} highlight={problem ? undefined : selected.id} config={config} />
+        <ReservedGaps gaps={gaps} config={config} />
       </div>
     </div>
     <div className="adjust">
@@ -244,7 +270,7 @@ export function ShelfEditor({
           setAllowGroupSplit(false)
           fineTune('0')
         }}>
-          {shelves.map(([p]) => <option key={p.shelf} value={p.shelf}>Shelf {p.shelf}</option>)}
+          {shelfNumbers(config).map(n => <option key={n} value={n}>Shelf {n}</option>)}
         </select>
       </label>}
       <label>Snap beside
