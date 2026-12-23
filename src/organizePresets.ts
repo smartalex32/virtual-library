@@ -80,9 +80,11 @@ export type OrganizationOptions = {
   order?: OrganizationOrder
   density?: DensityPresetId
   includeUnshelved?: boolean
+  /** Bookcase to arrange; the first one standing when omitted. */
+  caseId?: string
 }
 
-export const defaultOrganizationOptions: Required<OrganizationOptions> = {
+export const defaultOrganizationOptions: Required<Omit<OrganizationOptions, 'caseId'>> = {
   order: 'genre',
   density: 'balanced',
   includeUnshelved: true,

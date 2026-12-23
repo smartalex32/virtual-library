@@ -10,8 +10,8 @@ import { saveVolumeBinding, ShelfHistory, type CompletedBook, type GuestLibrary 
 import { intendedVolumes, volumes } from './display'
 import { FormatMark, useBlobUrl } from './FormatMark'
 import {
-  defaultDimensions, dimensionLimits, isShelved, isValidDimensions, locationName, PlacementConflict,
-  previewResize, sameDimensions, shelfGaps, type Dimensions,
+  caseView, defaultDimensions, dimensionLimits, isShelved, isValidDimensions, locationName, placementCaseId,
+  PlacementConflict, placeName, previewResize, sameDimensions, shelfGaps, type Dimensions,
 } from './nook'
 import { checkOriginal, photoTypes } from './photo'
 import { editionLabel, ReadingError, type Edition } from './reading'
@@ -46,6 +46,9 @@ export function BindingDialog({
   const activeBook = activeVolume?.book ?? activeWork
   const activeEdition = activeVolume?.edition ?? edition
   const placed = library.placements.find(p => p.bookId === volumeBookId)
+  // Resizing only considers the bookcase this copy stands in.
+  const view = useMemo(() => placed && isShelved(placed) ? caseView(library, placementCaseId(placed)) : library,
+    [library, placed])
   const key = volumeBindingKey(activeWork.id, volumeBookId)
   const savedEntry = activeWork.bindings?.[key]
   const savedBinding = savedEntry?.binding
@@ -115,8 +118,8 @@ export function BindingDialog({
 
   const resizePlan = useMemo(() => {
     if (!placed || !previewingResize || !parsedDimensions) return undefined
-    return previewResize(library.placements, volumeBookId, parsedDimensions, library.protection)
-  }, [placed, previewingResize, parsedDimensions, library.placements, volumeBookId, library.protection])
+    return previewResize(view.placements, volumeBookId, parsedDimensions, view.protection)
+  }, [placed, previewingResize, parsedDimensions, view, volumeBookId])
 
   const allVolumes = useMemo(() => intendedVolumes(library.books), [library.books])
   const titleFor = (bookId: string) => allVolumes.find(v => v.book.id === bookId)?.book.title ?? 'Book'
@@ -210,17 +213,16 @@ export function BindingDialog({
     setError('')
     setNotice('')
     try {
-      let currentLibrary = library
       if (!savedRecorded || !sameDimensions(savedRecorded, parsedDimensions)) {
-        currentLibrary = await saveVolumeBinding(activeWork.id, volumeBookId, { recordedDimensions: parsedDimensions })
+        await saveVolumeBinding(activeWork.id, volumeBookId, { recordedDimensions: parsedDimensions })
       }
-      const saved = await history.resize(currentLibrary.placements, volumeBookId, parsedDimensions, currentLibrary.protection)
+      const saved = await history.resize(view.placements, volumeBookId, parsedDimensions, view.protection)
       const nextPlaced = saved.placements.find(p => p.bookId === volumeBookId)
       setPreviewingResize(false)
       onSaved(saved)
       setNotice(
         nextPlaced
-          ? `Resized “${activeBook.title}” on ${locationName(nextPlaced)}.`
+          ? `Resized “${activeBook.title}” on ${placeName(nextPlaced, saved.bookcases)}.`
           : `Resized “${activeBook.title}”.`,
       )
     } catch (cause) {
@@ -467,7 +469,7 @@ export function BindingDialog({
         <legend>Dimensions &amp; shelf fit</legend>
         {placed ? (
           <p className="binding-note">
-            Currently placed at <strong>{locationName(placed)}</strong> using display size{' '}
+            Currently placed at <strong>{placeName(placed, library.bookcases)}</strong> using display size{' '}
             <strong>{placed.dimensions.thickness} × {placed.dimensions.height} × {placed.dimensions.depth} mm</strong>.
             Saving catalog dimensions updates the record without shifting neighbors; resize separately when ready.
           </p>
@@ -587,7 +589,7 @@ export function BindingDialog({
                     placements={resizePlan.row}
                     highlight={resizePlan.problem ? undefined : volumeBookId}
                   />
-                  <ReservedGaps gaps={shelfGaps(library.protection, resizePlan.surface)} />
+                  <ReservedGaps gaps={shelfGaps(view.protection, resizePlan.surface)} />
                 </div>
               </div>
             ) : (

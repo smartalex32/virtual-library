@@ -5,7 +5,7 @@ import {
   type GuestLibrary, type ShelfHistory,
 } from './catalog'
 import {
-  gapLabel, hasOpenQuickSlot, isShelfLocked, locationName, PlacementConflict,
+  caseView, gapLabel, hasOpenQuickSlot, isShelfLocked, locationName, PlacementConflict,
   planReservedGap, previewCompact, shelfGaps, shelfRow, shelves, shelfWidth,
   type DisplayPlacement, type ShelfProtection,
 } from './nook'
@@ -32,11 +32,14 @@ function firstOpenOffset(
 
 export function ShelfProtectionDialog({
   library,
+  caseId,
   history,
   onSaved,
   exit,
 }: {
+  /** One bookcase's view of the library. */
   library: GuestLibrary
+  caseId: string
   history: ShelfHistory
   onSaved: (library: GuestLibrary, notice?: string) => void
   exit: () => void
@@ -111,7 +114,8 @@ export function ShelfProtectionDialog({
       const saved = await action()
       setCompacting(false)
       setNotice(message)
-      setGapOffset(String(firstOpenOffset(saved.placements, saved.protection, shelf, Number(gapWidth) || 30)))
+      const view = caseView(saved, caseId)
+      setGapOffset(String(firstOpenOffset(view.placements, view.protection, shelf, Number(gapWidth) || 30)))
       onSaved(saved, undoNote)
     } catch (cause) {
       setError(cause instanceof PlacementConflict

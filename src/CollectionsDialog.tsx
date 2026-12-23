@@ -11,7 +11,7 @@ import {
 } from './collections'
 import { formatDestination } from './destinations'
 import { volumes } from './display'
-import { locationName, type DisplayPlacement } from './nook'
+import { placeName, type DisplayPlacement } from './nook'
 import { formats, ReadingError, type Edition } from './reading'
 import './collections.css'
 
@@ -34,7 +34,7 @@ function copyStatus(book: CatalogBook, library: GuestLibrary) {
     .filter((p): p is DisplayPlacement => !!p)
   const copyWord = copies.length === 1 ? '1 physical copy' : `${copies.length} physical copies`
   if (!placed.length) return `${copyWord} · Unshelved`
-  return `${copyWord} · ${placed.map(locationName).join(', ')}`
+  return `${copyWord} · ${placed.map(copy => placeName(copy, library.bookcases)).join(', ')}`
 }
 
 function titleCount(count: number) {

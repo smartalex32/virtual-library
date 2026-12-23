@@ -2,9 +2,10 @@ import { recordedDimensionsFor } from './binding'
 import type { CompletedBook, GuestLibrary } from './catalog'
 import { collectionsForWork, type ReaderCollection } from './collections'
 import { intendedVolumes } from './display'
+import { activeBookcases, DEFAULT_BOOKCASE_ID } from './scene/layout'
 import {
-  emptyProtection, isShelved, isShelfLocked, maxDepthOverhang, occupiedWidth,
-  shelfDepth, shelfGaps, shelfHeight, shelfRow, shelves, shelfUnits, shelfWidth,
+  caseView, emptyProtection, isShelved, isShelfLocked, maxDepthOverhang, occupiedWidth,
+  shelfDepth, shelfGaps, shelfHeight, shelfRow, shelves, shelfUnits, shelfWidth, withCase,
   type DisplayPlacement, type Placement, type ShelfProtection,
 } from './nook'
 import {
@@ -623,11 +624,15 @@ type ShelfArrivalSlot = {
 
 export function previewArrivals(
   library: GuestLibrary,
-  options?: { onlyBookIds?: string[]; modeFilter?: 'automatic' | 'assisted' | 'all' },
+  options?: { onlyBookIds?: string[]; modeFilter?: 'automatic' | 'assisted' | 'all'; caseId?: string },
 ): ArrivalsPreview {
+  // Arrivals join one bookcase: the one asked for, else the first one standing.
+  const standing = activeBookcases(library.bookcases)
+  const caseId = (standing.find(entry => entry.id === options?.caseId) ?? standing[0])?.id
+  const view = caseView(library, caseId ?? DEFAULT_BOOKCASE_ID)
   const modeFilter = options?.modeFilter ?? 'all'
   const onlySet = options?.onlyBookIds ? new Set(options.onlyBookIds) : undefined
-  const protection = library.protection ?? emptyProtection
+  const protection = view.protection ?? emptyProtection
   const rules = library.placementRules
   const collectionsById = new Map((library.collections ?? []).map(col => [col.id, col]))
 
@@ -642,7 +647,7 @@ export function previewArrivals(
     const shelfNum = first.shelf
     const locked = isShelfLocked(protection, shelfNum)
     const effective = effectiveShelfRule(rules, shelfNum)
-    const existingRow = shelfRow(library.placements, shelfNum)
+    const existingRow = shelfRow(view.placements, shelfNum)
     const gaps = shelfGaps(protection, shelfNum)
     const reservedMm = gaps.reduce((sum, gap) => sum + gap.width, 0)
     const usableMm = Math.max(0, shelfWidth - reservedMm)
@@ -772,7 +777,7 @@ export function previewArrivals(
     const workId = workIdForVolume(volume.book.id)
     const copyId = volume.copyId ?? `arr-${volume.book.id}`
     const target = resolution.target!
-    const allowed = allowedShelvesForDestination(rules, protection, target, modeFilter)
+    const allowed = caseId === undefined ? [] : allowedShelvesForDestination(rules, protection, target, modeFilter)
     const dimensions = recordedDimensionsFor(volume.book, volume.book.id) ?? defaultBookDimensions
     const thickness = dimensions.thickness
     const fitsUpright = thickness <= shelfWidth &&
@@ -787,14 +792,14 @@ export function previewArrivals(
         if (!slot || slot.locked || slot.remainingBudgetMm < thickness) continue
         const segment = slot.segments.find(seg => seg.end - seg.cursor >= thickness)
         if (!segment) continue
-        placed = {
+        placed = withCase<Placement>({
           bookId: volume.book.id,
           copyId,
           dimensions: { ...dimensions },
           orientation: 'upright',
           shelf: shelfNum,
           offset: segment.cursor,
-        }
+        }, caseId!)
         segment.cursor += thickness
         slot.remainingBudgetMm = Math.max(0, slot.remainingBudgetMm - thickness)
         slot.addedCount++
@@ -829,6 +834,8 @@ export function previewArrivals(
       let reason: string
       if (!fitsUpright) {
         reason = `Dimensions (${dimensions.thickness} × ${dimensions.height} × ${dimensions.depth} mm) exceed upright shelf clearance.`
+      } else if (caseId === undefined) {
+        reason = 'There is no bookcase in the nook. Add one from the floor plan.'
       } else if (target.scope === 'shelf' && isShelfLocked(protection, target.shelf)) {
         reason = `Shelf ${target.shelf} is locked. Unlock it or change the collection destination.`
       } else if (allowed.length === 0) {
@@ -882,7 +889,7 @@ export function previewArrivals(
 
   return {
     items,
-    previewPlacements: [...library.placements, ...suggestedPlacements],
+    previewPlacements: [...view.placements, ...suggestedPlacements],
     readyCount,
     automaticCount,
     assistedCount,

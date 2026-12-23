@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Check, History, Layers, Lock, RotateCcw, SlidersHorizontal, X } from 'lucide-react'
 import type { GuestLibrary, ShelfHistory } from './catalog'
 import { intendedVolumes } from './display'
-import { isShelved, PlacementConflict, shelfGaps, shelfRow, shelfWidth } from './nook'
+import { caseProtection, isShelved, placementCaseId, PlacementConflict, shelfGaps, shelfRow, shelfWidth } from './nook'
 import {
   compareOrganizationPresets, defaultOrganizationOptions, densityPresets, organizationOrders,
   orderLabel, previewOrganization,
@@ -30,11 +30,14 @@ function formatSnapshotDate(iso: string) {
 
 export function OrganizeDialog({
   library,
+  caseId,
   history,
   onSaved,
   exit,
 }: {
   library: GuestLibrary
+  /** The bookcase to organize. The others keep their arrangement. */
+  caseId: string
   history: ShelfHistory
   onSaved: (library: GuestLibrary, notice: string) => void
   exit: () => void
@@ -69,12 +72,12 @@ export function OrganizeDialog({
   )
 
   const preview = useMemo(
-    () => previewOrganization(library, { order, density, includeUnshelved }),
-    [library, order, density, includeUnshelved],
+    () => previewOrganization(library, { order, density, includeUnshelved, caseId }),
+    [library, order, density, includeUnshelved, caseId],
   )
   const comparison = useMemo(
-    () => compareOrganizationPresets(library, { order, density, includeUnshelved }),
-    [library, order, density, includeUnshelved],
+    () => compareOrganizationPresets(library, { order, density, includeUnshelved, caseId }),
+    [library, order, density, includeUnshelved, caseId],
   )
 
   const movingBookIds = useMemo(
@@ -320,7 +323,7 @@ export function OrganizeDialog({
         <div className="organize-shelves">
           {preview.shelves.map(summary => {
             const row = shelfRow(preview.placements, summary.shelf)
-            const gaps = shelfGaps(library.protection, summary.shelf)
+            const gaps = shelfGaps(caseProtection(library.protection, caseId), summary.shelf)
             return (
               <div className="editor-row" key={summary.shelf}>
                 <div className="shelf-summary-line">

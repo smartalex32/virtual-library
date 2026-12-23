@@ -1,4 +1,4 @@
-import { deskBook } from './scene/layout'
+import { DEFAULT_BOOKCASE_ID, deskBook, type Bookcase } from './scene/layout'
 
 // Dimensions and offsets in millimetres. Without physical measurements, each
 // upright copy uses the same fallback size, with ten quick placement guides per shelf.
@@ -52,6 +52,8 @@ export type Placement = Position & {
   /** Millimetres above the shelf for a stacked copy resting on others; omitted at the base. */
   elevation?: number
   locked?: true
+  /** Bookcase holding the copy; omitted for the original one. */
+  caseId?: string
 }
 
 export type DeskPlacement = Pick<Placement, 'copyId' | 'bookId' | 'dimensions'> & {
@@ -66,11 +68,15 @@ export type ReservedGap = {
   offset: number
   width: number
   label?: string
+  /** Bookcase holding the gap; omitted for the original one. */
+  caseId?: string
 }
 
 export type ShelfProtection = {
   lockedShelves: number[]
   reservedGaps: ReservedGap[]
+  /** Locked shelves of every bookcase after the original one. */
+  lockedByCase?: Record<string, number[]>
 }
 
 export type PlacementAlternative =
@@ -140,6 +146,74 @@ export const emptyProtection: ShelfProtection = { lockedShelves: [], reservedGap
 
 export function isShelved(copy: DisplayPlacement): copy is Placement {
   return copy.orientation !== 'flat'
+}
+
+// ── Bookcases ──────────────────────────────────────────────────────────────
+// Shelf numbers and offsets are relative to one bookcase, so a case can move without
+// touching its contents. Planners below work on a single bookcase: give them a `caseView`.
+
+export function placementCaseId(copy: { caseId?: string }) {
+  return copy.caseId ?? DEFAULT_BOOKCASE_ID
+}
+
+/** The same copy or gap, held by another bookcase. */
+export function withCase<T extends { caseId?: string }>(item: T, caseId: string): T {
+  if (placementCaseId(item) === caseId) return item
+  const { caseId: _, ...rest } = item
+  return (caseId === DEFAULT_BOOKCASE_ID ? rest : { ...rest, caseId }) as T
+}
+
+export function casePlacements(placements: DisplayPlacement[], caseId: string): Placement[] {
+  return placements.filter(isShelved).filter(p => placementCaseId(p) === caseId)
+}
+
+/** One bookcase's own shelf locks and reserved gaps. */
+export function caseProtection(protection: ShelfProtection | undefined, caseId: string): ShelfProtection {
+  return {
+    lockedShelves: (caseId === DEFAULT_BOOKCASE_ID
+      ? protection?.lockedShelves : protection?.lockedByCase?.[caseId]) ?? [],
+    reservedGaps: (protection?.reservedGaps ?? []).filter(gap => placementCaseId(gap) === caseId),
+  }
+}
+
+/** Put one bookcase's edited locks and gaps back beside those of the others. */
+export function replaceCaseProtection(
+  protection: ShelfProtection | undefined, caseId: string, next: ShelfProtection,
+): ShelfProtection | undefined {
+  const { [caseId]: _, ...others } = protection?.lockedByCase ?? {}
+  const original = caseId === DEFAULT_BOOKCASE_ID
+  return normalizeProtection({
+    lockedShelves: original ? next.lockedShelves : protection?.lockedShelves ?? [],
+    lockedByCase: original ? others : { ...others, [caseId]: next.lockedShelves },
+    reservedGaps: [
+      ...(protection?.reservedGaps ?? []).filter(gap => placementCaseId(gap) !== caseId),
+      ...next.reservedGaps.map(gap => withCase(gap, caseId)),
+    ],
+  })
+}
+
+/** The library as seen from one bookcase: its copies, locks, gaps and groups, plus the shared desk. */
+export function caseView<T extends {
+  placements: DisplayPlacement[]; protection?: ShelfProtection; groups?: ShelfGroup[]
+}>(library: T, caseId: string): T {
+  const placements = library.placements.filter(p => !isShelved(p) || placementCaseId(p) === caseId)
+  return {
+    ...library, placements,
+    protection: normalizeProtection(caseProtection(library.protection, caseId)),
+    groups: normalizeGroups(library.groups, placements),
+  }
+}
+
+/** Whether the shelf holding this copy is locked, whichever bookcase it stands in. */
+export function onLockedShelf(protection: ShelfProtection | undefined, copy: Placement): boolean {
+  return isShelfLocked(caseProtection(protection, placementCaseId(copy)), copy.shelf)
+}
+
+/** Names the bookcase before a position when there is more than one to choose from. */
+export function placeName(copy: DisplayPlacement, bookcases: Bookcase[] | undefined) {
+  const entry = isShelved(copy) && bookcases && bookcases.length > 1
+    ? bookcases.find(b => b.id === placementCaseId(copy)) : undefined
+  return (entry ? `${entry.name} · ` : '') + locationName(copy)
 }
 
 const orientationLabels: Record<ShelfOrientation, string> = {
@@ -263,10 +337,26 @@ export function normalizeProtection(protection?: ShelfProtection): ShelfProtecti
       offset: gap.offset,
       width: gap.width,
       ...(gap.label?.trim() ? { label: gap.label.trim() } : {}),
+      ...(gap.caseId ? { caseId: gap.caseId } : {}),
     }))
-    .sort((a, b) => a.shelf - b.shelf || a.offset - b.offset)
-  if (!lockedShelves.length && !reservedGaps.length) return undefined
-  return { lockedShelves, reservedGaps }
+    .sort((a, b) => compareCases(a, b) || a.shelf - b.shelf || a.offset - b.offset)
+  const lockedByCase = tidyCaseLocks(protection.lockedByCase)
+  if (!lockedShelves.length && !reservedGaps.length && !lockedByCase) return undefined
+  return { lockedShelves, reservedGaps, ...(lockedByCase ? { lockedByCase } : {}) }
+}
+
+/** The original bookcase first, then the others in a stable order. */
+function compareCases(a: { caseId?: string }, b: { caseId?: string }) {
+  const left = a.caseId ?? '', right = b.caseId ?? ''
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+function tidyCaseLocks(locks: Record<string, number[]> | undefined, keep = (_: number) => true) {
+  const entries = Object.entries(locks ?? {})
+    .map(([id, list]) => [id, [...new Set(list)].filter(keep).sort((a, b) => a - b)] as const)
+    .filter(([, list]) => list.length)
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+  return entries.length ? Object.fromEntries(entries) : undefined
 }
 
 export function filterProtection(protection: ShelfProtection | undefined, targetShelves: number[]): ShelfProtection {
@@ -275,8 +365,9 @@ export function filterProtection(protection: ShelfProtection | undefined, target
   const reservedGaps = (protection?.reservedGaps ?? [])
     .filter(g => allowed.has(g.shelf))
     .map(g => ({ ...g }))
-    .sort((a, b) => a.shelf - b.shelf || a.offset - b.offset)
-  return { lockedShelves, reservedGaps }
+    .sort((a, b) => compareCases(a, b) || a.shelf - b.shelf || a.offset - b.offset)
+  const lockedByCase = tidyCaseLocks(protection?.lockedByCase, shelf => allowed.has(shelf))
+  return { lockedShelves, reservedGaps, ...(lockedByCase ? { lockedByCase } : {}) }
 }
 
 export function sameProtection(a: ShelfProtection, b: ShelfProtection): boolean {
@@ -284,10 +375,11 @@ export function sameProtection(a: ShelfProtection, b: ShelfProtection): boolean 
     return false
   }
   if (a.lockedShelves.some((s, i) => s !== b.lockedShelves[i])) return false
+  if (JSON.stringify(tidyCaseLocks(a.lockedByCase)) !== JSON.stringify(tidyCaseLocks(b.lockedByCase))) return false
   return a.reservedGaps.every((gap, i) => {
     const other = b.reservedGaps[i]
     return gap.id === other.id && gap.shelf === other.shelf && gap.offset === other.offset &&
-      gap.width === other.width && gap.label === other.label
+      gap.width === other.width && gap.label === other.label && placementCaseId(gap) === placementCaseId(other)
   })
 }
 
@@ -429,8 +521,10 @@ export function planPlacement(
   }
 }
 
-export function shelfRow(placements: DisplayPlacement[], shelf: number) {
-  return placements.filter(isShelved).filter(copy => copy.shelf === shelf).sort(rowOrder)
+/** Copies on one shelf, left to right. Name the bookcase unless `placements` is already a `caseView`. */
+export function shelfRow(placements: DisplayPlacement[], shelf: number, caseId?: string) {
+  return (caseId === undefined ? placements.filter(isShelved) : casePlacements(placements, caseId))
+    .filter(copy => copy.shelf === shelf).sort(rowOrder)
 }
 
 export type Destination =
@@ -471,7 +565,7 @@ function shiftUnit(unit: ShelfUnit, offset: number, shelf?: number): ShelfUnit {
 }
 
 export function groupOrder(a: Placement, b: Placement) {
-  return a.shelf - b.shelf || a.offset - b.offset || (a.elevation ?? 0) - (b.elevation ?? 0)
+  return compareCases(a, b) || a.shelf - b.shelf || a.offset - b.offset || (a.elevation ?? 0) - (b.elevation ?? 0)
 }
 
 /** Combine selected copies into shelf units in reading order, preserving stacks that shared one offset. */
@@ -568,7 +662,7 @@ export function splitSavedGroups(
   const afterByCopy = new Map(nextPlacements.map(p => [p.copyId, p]))
   const movedSet = new Set(movedBookIds)
   const movedCopyIds = new Set(placements.filter(p => movedSet.has(p.bookId)).map(p => p.copyId))
-  const surface = (p: DisplayPlacement) => isShelved(p) ? p.shelf : 'desk'
+  const surface = (p: DisplayPlacement) => isShelved(p) ? `${placementCaseId(p)}:${p.shelf}` : 'desk'
 
   return groups.filter(group => {
     const moved = group.copyIds.filter(id => movedCopyIds.has(id))
@@ -2152,7 +2246,13 @@ export function validateArrangement(
   bookIds: Set<string>,
   protection?: ShelfProtection,
   groups?: ShelfGroup[],
+  /** Bookcases that exist; when given, every copy, lock and gap must belong to one of them. */
+  bookcases?: Bookcase[],
 ) {
+  const cases = bookcases && new Set(bookcases.map(entry => entry.id))
+  const validCase = (item: { caseId?: string }) =>
+    (!('caseId' in item) || (typeof item.caseId === 'string' && !!item.caseId.trim() && item.caseId !== DEFAULT_BOOKCASE_ID)) &&
+    (!cases || cases.has(placementCaseId(item)))
   const placed = new Set<string>()
   const copies = new Set<string>()
   const accepted: DisplayPlacement[] = []
@@ -2164,6 +2264,7 @@ export function validateArrangement(
       throw new PlacementConflict('Invalid displayed copy.')
     }
     if (isShelved(copy)) {
+      if (!validCase(copy)) throw new PlacementConflict('Invalid bookcase for a displayed copy.')
       if ('locked' in copy && copy.locked !== true) throw new PlacementConflict('Invalid book lock.')
       if ('surface' in copy || !shelfOrientations.includes(copy.orientation) ||
           !shelves.some(row => row[0].shelf === copy.shelf) ||
@@ -2178,12 +2279,13 @@ export function validateArrangement(
         throw new PlacementConflict('Invalid shelf position.')
       }
       if (accepted.some(other => isShelved(other) && other.shelf === copy.shelf &&
+          placementCaseId(other) === placementCaseId(copy) &&
           other.offset < copy.offset + fp.width && other.offset + occupiedWidth(other) > copy.offset &&
           !(other.orientation === 'stacked' && copy.orientation === 'stacked' && other.offset === copy.offset))) {
         throw new PlacementConflict('Invalid shelf position.')
       }
     } else if (copy.orientation !== 'flat' || copy.surface !== 'desk' ||
-        'shelf' in copy || 'offset' in copy || 'locked' in copy || 'elevation' in copy ||
+        'shelf' in copy || 'offset' in copy || 'locked' in copy || 'elevation' in copy || 'caseId' in copy ||
         dimensions.height > deskBook.limit.height || dimensions.depth > deskBook.limit.depth ||
         dimensions.thickness > deskBook.limit.thickness ||
         accepted.some(p => !isShelved(p))) {
@@ -2197,7 +2299,7 @@ export function validateArrangement(
   // Every stack is a contiguous column from the shelf: 0, h₀, h₀ + h₁, … within the clearance.
   const stacks = new Map<string, Placement[]>()
   for (const copy of accepted.filter(isShelved).filter(p => p.orientation === 'stacked')) {
-    const key = `${copy.shelf}:${copy.offset}`
+    const key = `${placementCaseId(copy)}:${copy.shelf}:${copy.offset}`
     stacks.set(key, [...(stacks.get(key) ?? []), copy])
   }
   for (const stack of stacks.values()) {
@@ -2212,22 +2314,27 @@ export function validateArrangement(
   if (protection !== undefined) {
     if (!protection || typeof protection !== 'object' ||
         !Array.isArray(protection.lockedShelves) || !Array.isArray(protection.reservedGaps) ||
-        (!protection.lockedShelves.length && !protection.reservedGaps.length)) {
+        (!protection.lockedShelves.length && !protection.reservedGaps.length && !protection.lockedByCase)) {
       throw new PlacementConflict('Invalid shelf protection.')
     }
-    const seenShelves = new Set<number>()
-    for (const shelf of protection.lockedShelves) {
-      if (!shelves.some(row => row[0].shelf === shelf) || seenShelves.has(shelf)) {
+    const { lockedByCase } = protection
+    if (lockedByCase !== undefined && (!lockedByCase || typeof lockedByCase !== 'object' || Array.isArray(lockedByCase) ||
+        !Object.keys(lockedByCase).length ||
+        Object.entries(lockedByCase).some(([caseId, list]) => !validCase({ caseId }) || !Array.isArray(list) || !list.length))) {
+      throw new PlacementConflict('Invalid bookcase locks.')
+    }
+    if (cases && protection.lockedShelves.length && !validCase({})) throw new PlacementConflict('Invalid bookcase locks.')
+    for (const locked of [protection.lockedShelves, ...Object.values(lockedByCase ?? {})]) {
+      if (new Set(locked).size !== locked.length || locked.some(s => !shelves.some(row => row[0].shelf === s))) {
         throw new PlacementConflict('Invalid locked shelf.')
       }
-      seenShelves.add(shelf)
     }
     const gapIds = new Set<string>()
     const seenGaps: ReservedGap[] = []
     for (const gap of protection.reservedGaps) {
       if (!gap || typeof gap !== 'object' || typeof gap.id !== 'string' || !gap.id.trim() ||
           gap.id.trim() !== gap.id || gapIds.has(gap.id) ||
-          !shelves.some(row => row[0].shelf === gap.shelf) ||
+          !shelves.some(row => row[0].shelf === gap.shelf) || !validCase(gap) ||
           !Number.isInteger(gap.width) || gap.width < 1 || gap.width > shelfWidth ||
           !Number.isInteger(gap.offset) || gap.offset < 0 || gap.offset + gap.width > shelfWidth) {
         throw new PlacementConflict('Invalid reserved gap.')
@@ -2236,11 +2343,11 @@ export function validateArrangement(
           (typeof gap.label !== 'string' || !gap.label.trim() || gap.label.trim() !== gap.label)) {
         throw new PlacementConflict('Invalid reserved gap label.')
       }
-      if (accepted.some(p => isShelved(p) && p.shelf === gap.shelf &&
+      if (accepted.some(p => isShelved(p) && p.shelf === gap.shelf && placementCaseId(p) === placementCaseId(gap) &&
           p.offset < gap.offset + gap.width && p.offset + occupiedWidth(p) > gap.offset)) {
         throw new PlacementConflict('Reserved gap overlaps a placed book.')
       }
-      if (seenGaps.some(other => other.shelf === gap.shelf &&
+      if (seenGaps.some(other => other.shelf === gap.shelf && placementCaseId(other) === placementCaseId(gap) &&
           other.offset < gap.offset + gap.width && other.offset + other.width > gap.offset)) {
         throw new PlacementConflict('Reserved gaps cannot overlap.')
       }

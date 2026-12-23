@@ -86,6 +86,14 @@ Choose **Explore** to enter the furnished room. Its three shelves show the same 
 - Tap a destination or use the four movement buttons. Travel keeps your view direction. Choose **Face bookcase** at the case to look straight at the shelves. Use **Zoom in** for smaller lettering.
 - Open **Controls** to change the walking keys, turn without dragging, show a joystick or switch to instant travel. Reduced motion uses instant travel automatically.
 
+## Move a bookcase
+
+Choose **Floor plan** in the organizer, or **Arrange** inside Explore. Tap the plan, pick a place from the list, step or type the position, or turn the case by 90°. Both views show a preview and save nothing until you choose **Confirm move**. Books, locks, reserved gaps and groups stay exactly where they are on their shelves.
+
+A bookcase can't block the Entrance, the inner door, or the walking route to a stop or another bookcase, even with instant travel on. A tight passage shows a warning that you can accept.
+
+Choose **Add bookcase** for another case, then switch between them above the shelves. Before **Remove** takes a loaded case away, choose whether its books transfer to another bookcase or become unshelved. The preview says how many keep their position, move or don't fit. Every book, reading history and journal stays in the catalog. **Undo** and **Redo** cover all these changes during the same session.
+
 ## Browse and inspect
 
 Choose **Focus shelf** from the organizer or Explore. If you picked a spine in the room, Shelf Focus starts on that book. Use the up and down buttons to change shelves, zoom in, then scroll sideways or use the arrows beside the title to browse individual copies. Select a spine or its caption to inspect it.

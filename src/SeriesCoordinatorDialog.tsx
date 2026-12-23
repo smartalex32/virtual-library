@@ -51,9 +51,11 @@ function badge(conflict: GroupHeightConflict, targetHeight: number) {
 }
 
 export function SeriesCoordinatorDialog({
-  library, history, initialBookIds, initialGroupId, onSaved, exit,
+  library, catalog, history, initialBookIds, initialGroupId, onSaved, exit,
 }: {
+  /** One bookcase's view, so a set is coordinated along its own shelves. */
   library: GuestLibrary
+  catalog: GuestLibrary
   history: ShelfHistory
   initialBookIds?: string[]
   initialGroupId?: string
@@ -475,7 +477,7 @@ export function SeriesCoordinatorDialog({
     </>}
 
     {inspecting && createPortal(
-      <CatalogInspection library={library} book={inspecting} backLabel="Back to series" exit={() => {
+      <CatalogInspection library={catalog} book={inspecting} backLabel="Back to series" exit={() => {
         setInspecting(undefined)
         requestAnimationFrame(() => inspectTrigger.current?.focus())
       }} />,

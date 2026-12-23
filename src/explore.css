@@ -123,6 +123,9 @@ body:has(.explore[open]) { overflow: hidden; }
   .dock nav button { padding: 6px 2px; font-size: 12px; flex-direction: column; gap: 3px; border-radius: 16px; }
   .dock p { font-size: 12px; }
   .dock p span { display: none; }
+  /* More than one bookcase: scroll the stops rather than squeeze their names. */
+  .dock nav:has(button:nth-child(5)) { justify-content: flex-start; overflow-x: auto; }
+  .dock nav:has(button:nth-child(5)) button { flex: 1 0 auto; padding-inline: 9px; }
 }
 @media (orientation: portrait) {
   .explore canvas { height: calc(100% - 195px); margin-top: 68px; }
@@ -190,4 +193,82 @@ body:has(.explore[open]) { overflow: hidden; }
 @media (max-height: 660px) {
   .room-info:has(.carry) .totals { display: none; }
   .explore .carry p { font-size: 13px; line-height: 1.35; }
+}
+
+/* Arranging puts the controls beside the room, or below it in portrait, never over the preview. */
+.explore .arrange {
+  --panel: 350px;
+  position: absolute;
+  z-index: 1;
+  top: calc(max(var(--pad), env(safe-area-inset-top)) + 52px);
+  right: var(--pad);
+  width: var(--panel);
+  max-height: calc(100% - 2 * var(--pad) - 52px - env(safe-area-inset-top));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #c79a5c80;
+  border-radius: 16px;
+  padding: 14px 16px;
+  background: linear-gradient(#35231a, #261912);
+  box-shadow: 0 8px 30px #110905aa;
+}
+.explore.arranging canvas { width: calc(100% - 350px - 2 * var(--pad)); }
+.explore.arranging .dock { left: calc((100% - 350px - 2 * var(--pad)) / 2); }
+.arrange-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.arrange-head h2 { font-size: 20px; outline: none; }
+.explore .arrange .planner { flex: 1; min-height: 0; }
+.explore .arrange .planner-body { overflow: auto; min-height: 0; margin: -4px; padding: 4px; }
+.explore .arrange button { border: 1px solid #c79a5c80; border-radius: 10px; background: #1d120c; color: #fff5dc; }
+.explore .arrange button:hover:enabled { background: #583924; }
+/* The panel is narrower than the floor plan dialog. */
+.explore .arrange .planner-facing button span { display: none; }
+.explore .arrange button:disabled { opacity: .5; cursor: default; }
+.explore .arrange .planner-modes [aria-pressed=true] { background: #f4dfb4; color: #332014; }
+.explore .arrange .planner-actions button:last-child:enabled { background: #d9a752; color: #241407; border-color: #f0cd8c; }
+.explore .arrange .planner-actions button.danger:enabled { background: #a5342b; color: #fff5dc; border-color: #e08a7f; }
+.explore .arrange select, .explore .arrange input[type=number] {
+  color: inherit;
+  background: #180e09;
+  border: 1px solid #c79a5c80;
+  border-radius: 8px;
+}
+.explore .arrange input[type=radio] { accent-color: #e7b45c; }
+.explore .arrange .planner-status[data-status=valid] { color: #f3d08a; }
+.explore .arrange .planner-status[data-status=narrow] { color: #ffb562; }
+.explore .arrange .planner-status[data-status=blocked] { color: #ffa99d; }
+.explore .arrange [role=alert] { color: #ffc8b5; }
+@media (max-width: 1100px) {
+  .explore.arranging .dock { display: none; }
+}
+@media (max-width: 580px) {
+  .explore .tools .arrange-trigger { padding: 0; }
+  .tools .arrange-trigger span { display: none; }
+}
+@media (max-width: 360px) {
+  .explore .tools { gap: 3px; }
+  .explore .tools button { padding-inline: 4px; }
+}
+@media (orientation: portrait) {
+  .explore.arranging { --sheet: min(370px, 56dvh); }
+  .explore.arranging canvas { width: 100%; height: calc(100% - 68px - var(--sheet)); }
+  .explore .arrange {
+    inset: auto 0 0;
+    width: auto;
+    height: var(--sheet);
+    max-height: none;
+    border-radius: 16px 16px 0 0;
+    border-width: 1px 0 0;
+    padding: 8px 12px max(10px, env(safe-area-inset-bottom));
+  }
+  .arrange-head { margin-bottom: 6px; }
+  .explore .arrange .planner { gap: 8px; }
+  .explore.arranging .dock { display: none; }
+}
+@media (max-height: 530px) and (orientation: landscape) {
+  .explore .arrange { top: 8px; right: 8px; max-height: calc(100% - 16px); padding: 8px 12px; }
+  .explore .arrange .planner { gap: 8px; }
+  .arrange-head { margin-bottom: 4px; }
+  .explore.arranging .tools { right: 374px; }
+  .explore.arranging .focus-trigger { display: none; }
+  .explore.arranging .planner-status { min-height: 0; }
 }

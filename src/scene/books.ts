@@ -4,9 +4,9 @@ import * as THREE from 'three'
 import { resolveBinding, type ResolvedBinding, type ResolvedFormat, type ResolvedWear } from '../binding'
 import type { GuestLibrary } from '../catalog'
 import { drawPanoramaSlice } from '../series'
-import { angledYawDeg, footprint, isShelved, leanAngleDeg, type Placement } from '../nook'
-import { bookcase } from './layout'
-import { bookcaseFrame, shelfTops, spineFront, type Shadow } from './furniture'
+import { angledYawDeg, footprint, isShelved, leanAngleDeg, placementCaseId, type Placement } from '../nook'
+import { activeBookcases, bookcase } from './layout'
+import { bookcaseFrame, bookcaseTurn, shelfTops, spineFront, type Shadow } from './furniture'
 import { hashString, makeCanvas, seeded } from './textures'
 
 /** Binding colours shared with the 2D organizer (src/nook.css: pine, oxblood, slate). */
@@ -543,10 +543,12 @@ export function buildBooks(
   bitmaps?: Map<Blob, ImageBitmap>,
 ): BookShelf | undefined {
   const titles = new Map(library.books.map(b => [b.id, b]))
+  const cases = activeBookcases(library.bookcases)
+  const caseIndex = (p: Placement) => cases.findIndex(entry => entry.id === placementCaseId(p))
   const placed = library.placements
     .filter(isShelved)
-    .filter(p => titles.has(p.bookId) && p.shelf >= 1 && p.shelf <= shelfTops.length)
-    .sort((a, b) => a.shelf - b.shelf || a.offset - b.offset || (a.elevation ?? 0) - (b.elevation ?? 0))
+    .filter(p => caseIndex(p) >= 0 && titles.has(p.bookId) && p.shelf >= 1 && p.shelf <= shelfTops.length)
+    .sort((a, b) => caseIndex(a) - caseIndex(b) || a.shelf - b.shelf || a.offset - b.offset || (a.elevation ?? 0) - (b.elevation ?? 0))
   if (!placed.length) return undefined
 
   const k = q >= 1 ? 1 : 0.5
@@ -561,13 +563,14 @@ export function buildBooks(
   const c = atlas.getContext('2d')!, rm = rmCanvas.getContext('2d')!
   rm.fillStyle = 'rgb(0,200,0)'; rm.fillRect(0, 0, W, H)
 
-  const B = bookcaseFrame()
+  const frames = cases.map(entry => ({ B: bookcaseFrame(entry), turn: bookcaseTurn(entry) }))
   const positions: number[] = [], normals: number[] = [], uvs: number[] = [], colours: number[] = []
   const ranges: { end: number; copyId: string }[] = []
   const x0 = -bookcase.innerWidth / 2 + bookcase.slotMargin
   const lean = leanAngleDeg * Math.PI / 180, yaw = angledYawDeg * Math.PI / 180
   let triangles = 0
   placed.forEach((copy, i) => {
+    const { B, turn } = frames[caseIndex(copy)]
     const book = titles.get(copy.bookId)!
     const resolved = resolveBinding(book)
     const t = copy.dimensions.thickness / 1000, h = copy.dimensions.height / 1000, d = copy.dimensions.depth / 1000
@@ -607,7 +610,7 @@ export function buildBooks(
       const base = new THREE.Vector3(cx, y0 + 0.001, zCentre).applyMatrix4(B)
       shadows.push({
         x: base.x, y: base.y, z: base.z, w: fp.depth / 1000 + 0.06, d: fp.width / 1000 + 0.045,
-        ry: 0, round: false, opacity: 0.78,
+        ry: turn, round: false, opacity: 0.78,
       })
     }
     let tile: [number, number, number, number] | undefined

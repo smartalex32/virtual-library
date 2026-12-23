@@ -26,6 +26,9 @@ export class Batch {
   private v = new THREE.Vector3()
   private n = new THREE.Vector3()
 
+  /** Carries finished parts to where they stand, after UVs, so timber grain travels with its piece. */
+  place?: THREE.Matrix4
+
   constructor(private bake: Bake) {}
 
   add(
@@ -42,6 +45,7 @@ export class Batch {
     g.applyMatrix4(matrix)
     const mode = options.uv ?? 'box'
     if (mode !== 'keep') this.boxUV(g, material, mode === 'boxV', options.offset ?? [0, 0])
+    if (this.place) g.applyMatrix4(this.place)
     this.colour(g)
     const list = this.parts.get(material) ?? []
     list.push({ geometry: g })
@@ -67,7 +71,8 @@ export class Batch {
     uv.needsUpdate = true
   }
 
-  private colour(g: THREE.BufferGeometry) {
+  /** Bakes the light each vertex receives; again after furniture moves. */
+  colour(g: THREE.BufferGeometry) {
     const pos = g.getAttribute('position'), nor = g.getAttribute('normal')
     const out = new Float32Array(pos.count * 3)
     for (let i = 0; i < pos.count; i++) {
@@ -75,7 +80,11 @@ export class Batch {
       this.n.fromBufferAttribute(nor, i).normalize()
       out.set(this.bake(this.v, this.n), i * 3)
     }
-    g.setAttribute('color', new THREE.BufferAttribute(out, 3))
+    const baked = g.getAttribute('color') as THREE.BufferAttribute | undefined
+    if (baked) {
+      baked.array.set(out)
+      baked.needsUpdate = true
+    } else g.setAttribute('color', new THREE.BufferAttribute(out, 3))
   }
 
   /** Merges everything into the scene, one mesh per material. */

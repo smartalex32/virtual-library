@@ -4,7 +4,9 @@ import { expireTrash, validateJournal, type JournalEntry } from './journal'
 import { historyOf, validateAttempts, validateHistory, validateImportRecord, listState } from './reading'
 import type { CatalogBook, GuestLibrary } from './catalog'
 import { validateBookBindings, type BindingCustomization } from './binding'
-import { isDefaultDimensions, isShelved, validateArrangement } from './nook'
+import { requireValidRoom } from './bookcases'
+import { isDefaultDimensions, isShelved, validateArrangement, type DisplayPlacement, type ShelfProtection } from './nook'
+import { activeBookcases } from './scene/layout'
 import { validateLayoutSnapshots } from './organize'
 import { validateCollections } from './collections'
 import { validatePlacementRules } from './destinations'
@@ -33,6 +35,15 @@ function hasLocalContext(book: CatalogBook) {
 
 function hasContributions(book: CatalogBook) {
   return book.readingHistory?.reads.some(read => read.pages !== undefined || read.audioMinutes !== undefined)
+}
+
+function usesBookcases(arrangement: { placements: DisplayPlacement[]; protection?: ShelfProtection }) {
+  return arrangement.placements.some(p => 'caseId' in p) || arrangement.protection?.lockedByCase !== undefined ||
+    !!arrangement.protection?.reservedGaps?.some(gap => 'caseId' in gap)
+}
+
+function hasBookcases(library: GuestLibrary) {
+  return library.bookcases !== undefined || usesBookcases(library) || !!library.layoutSnapshots?.some(usesBookcases)
 }
 
 export async function encodeCatalog(library: GuestLibrary) {
@@ -72,7 +83,8 @@ export async function encodeCatalog(library: GuestLibrary) {
   const hasSeries = library.books.some(book =>
     Object.values(book.bindings ?? {}).some(entry => entry?.binding?.series !== undefined),
   )
-  const version = hasSeries ? 23
+  const version = hasBookcases(library) ? 24
+    : hasSeries ? 23
     : hasEnrichment ? 22
     : hasCustomBindings || hasCustomDimensions ? 21
     : library.placementRules !== undefined ? 20
@@ -106,7 +118,7 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   const library: GuestLibrary = data.library
   const supported = (data.version === 1 && library.unfinished === undefined) ||
     (data.version === 2 && Array.isArray(library.unfinished)) ||
-    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
+    ([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24].includes(data.version) && (library.unfinished === undefined || Array.isArray(library.unfinished)))
   if (data.format !== format || !supported ||
       !Array.isArray(library.books) || !Array.isArray(library.placements) ||
       (library.anniversaries !== undefined && (data.version < 10 || typeof library.anniversaries !== 'boolean')) ||
@@ -227,9 +239,13 @@ export async function verifyCatalog(file: string): Promise<GuestLibrary> {
   )) {
     throw new Error('Unsupported volume dimensions.')
   }
+  if (data.version < 24 && hasBookcases(library)) {
+    throw new Error('Unsupported bookcase layout.')
+  }
+  if (library.bookcases !== undefined) requireValidRoom(library.bookcases)
   validateCollections(library.collections, ids)
   validatePlacementRules(library.placementRules, library.collections, ids)
-  validateArrangement(library.placements, intended, library.protection, library.groups)
+  validateArrangement(library.placements, intended, library.protection, library.groups, activeBookcases(library.bookcases))
   validateLayoutSnapshots(library.layoutSnapshots, intended, bindings)
   const managed = new Set(bindings.values())
   for (const { bookId, copyId } of library.placements) {

@@ -9,7 +9,7 @@ import {
   previewArrivals, type DestinationLocation, type OrganizationMode,
 } from './destinations'
 import { intendedVolumes } from './display'
-import { isShelfLocked, PlacementConflict, shelfGaps, shelfRow, shelves } from './nook'
+import { caseProtection, isShelfLocked, PlacementConflict, shelfGaps, shelfRow, shelves } from './nook'
 import {
   densityPreset, densityPresets, orderLabel, organizationOrders,
   type DensityPresetId, type OrganizationOrder,
@@ -51,12 +51,15 @@ const actionLabels: Record<string, string> = {
 
 export function DestinationsDialog({
   library,
+  caseId,
   history,
   initialSection = 'rules',
   onSaved,
   exit,
 }: {
   library: GuestLibrary
+  /** The bookcase that receives arrivals. */
+  caseId?: string
   history: ShelfHistory
   initialSection?: 'rules' | 'arrivals'
   onSaved: (library: GuestLibrary, notice?: string, close?: boolean) => void
@@ -90,7 +93,8 @@ export function DestinationsDialog({
     [rules?.assignments],
   )
   const reviews = useMemo(() => listDestinationReviews(library), [library])
-  const arrivals = useMemo(() => previewArrivals(library, { modeFilter: 'all' }), [library])
+  const arrivals = useMemo(() => previewArrivals(library, { modeFilter: 'all', caseId }), [library, caseId])
+  const protection = caseId === undefined ? undefined : caseProtection(library.protection, caseId)
   const displayBooks = useMemo(
     () => intendedVolumes(library.books).map(volume => volume.book),
     [library.books],
@@ -124,7 +128,7 @@ export function DestinationsDialog({
     setError('')
     setNotice('')
     try {
-      const saved = await history.confirmArrivals(library)
+      const saved = await history.confirmArrivals(library, undefined, caseId)
       const count = arrivals.readyCount
       onSaved(
         saved,
@@ -255,8 +259,8 @@ export function DestinationsDialog({
           <div className="dest-shelf-rules">
             {shelves.map(([first]) => {
               const shelfNum = first.shelf
-              const locked = isShelfLocked(library.protection, shelfNum)
-              const gaps = shelfGaps(library.protection, shelfNum)
+              const locked = isShelfLocked(protection, shelfNum)
+              const gaps = shelfGaps(protection, shelfNum)
               const override = rules?.shelfRules?.find(entry => entry.shelf === shelfNum)
               const summary = arrivals.shelves.find(entry => entry.shelf === shelfNum)!
               return (
@@ -563,7 +567,7 @@ export function DestinationsDialog({
             <div className="organize-shelves dest-arrivals-shelves">
               {arrivals.shelves.map(summary => {
                 const row = shelfRow(arrivals.previewPlacements, summary.shelf)
-                const gaps = shelfGaps(library.protection, summary.shelf)
+                const gaps = shelfGaps(protection, summary.shelf)
                 return (
                   <div className="editor-row" key={summary.shelf}>
                     <div className="shelf-summary-line">
