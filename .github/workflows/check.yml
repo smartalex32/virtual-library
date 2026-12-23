@@ -5,8 +5,8 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    # Serial browser tests with software WebGL can take ten minutes on hosted runners.
-    timeout-minutes: 15
+    # Serial browser tests with software WebGL can exceed fifteen minutes on hosted runners.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
         with:
