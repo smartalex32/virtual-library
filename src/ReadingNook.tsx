@@ -100,7 +100,7 @@ export function ReadingNook({
   const editing = precise || !!current ||
     (!!selectedDimensions && !isDefaultDimensions(selectedDimensions)) ||
     (!!selected && caseShelves(config).every(row =>
-      row.every(position => !hasOpenQuickSlot(placements, library.protection, position, config)),
+      row.every(position => !hasOpenQuickSlot(placements, library.protection, position, config, selectedDimensions)),
     ))
   const [preview, setPreview] = useState<Position>()
   const [saving, setSaving] = useState(false)
@@ -401,7 +401,7 @@ export function ReadingNook({
                     </span>
                   )}
                   {selected && row.map(position => {
-                    if (!hasOpenQuickSlot(placements, library.protection, position, config)) return null
+                    if (!hasOpenQuickSlot(placements, library.protection, position, config, selectedDimensions)) return null
                     const name = locationName(position)
                     return (
                       <label className="space" key={name} style={{ gridColumn: position.offset / 30 + 1 }}>

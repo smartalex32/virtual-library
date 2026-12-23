@@ -5,9 +5,11 @@ import { historyOf, validateAttempts, validateHistory, validateImportRecord, lis
 import type { CatalogBook, GuestLibrary } from './catalog'
 import { validateBookBindings, type BindingCustomization } from './binding'
 import { requireValidRoom } from './bookcases'
-import { isDefaultDimensions, isShelved, validateArrangement, type DisplayPlacement, type ShelfProtection } from './nook'
+import {
+  isDefaultDimensions, isShelved, shelfNumbers, validateArrangement, type DisplayPlacement, type ShelfProtection,
+} from './nook'
 import { activeBookcases } from './scene/layout'
-import { validateLayoutSnapshots } from './organize'
+import { validateLayoutSnapshots, type LayoutSnapshot } from './organize'
 import { validateCollections } from './collections'
 import { validatePlacementRules } from './destinations'
 import { validateDisplay, volumes } from './display'
@@ -46,8 +48,23 @@ function hasBookcases(library: GuestLibrary) {
   return library.bookcases !== undefined || usesBookcases(library) || !!library.layoutSnapshots?.some(usesBookcases)
 }
 
-function hasBookcaseConfig(library: GuestLibrary) {
-  return !!library.bookcases?.some(entry => 'config' in entry)
+/** Whether every bookcase in a saved layout could have the original size. */
+function fitsOriginalCase({ placements, protection, groups }: LayoutSnapshot) {
+  try {
+    validateArrangement(placements, new Set(placements.map(p => p.bookId)), protection, groups)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Rules and saved layouts can outlast the customized bookcase they were made for. */
+function hasBookcaseConfig({ bookcases, placementRules, layoutSnapshots }: GuestLibrary) {
+  const beyond = (shelf: number) => shelf > shelfNumbers().length
+  return !!bookcases?.some(entry => 'config' in entry) ||
+    !!placementRules?.shelfRules?.some(rule => beyond(rule.shelf)) ||
+    !!placementRules?.assignments?.some(({ target }) => target.scope === 'shelf' && beyond(target.shelf)) ||
+    !!layoutSnapshots?.some(saved => !fitsOriginalCase(saved))
 }
 
 export async function encodeCatalog(library: GuestLibrary) {

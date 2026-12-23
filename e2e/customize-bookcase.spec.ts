@@ -52,6 +52,63 @@ async function draftSmallerCase(page: Page) {
   await button(dialog(page), 'Add divider').click()
 }
 
+/** Controls that are small, clipped, covered, overlapping or cut short, after scrolling each into view. */
+const layoutProblems = (container: Locator) => container.evaluate(panel => {
+  const found: string[] = []
+  const edge = panel.getBoundingClientRect()
+  if (edge.left < 0 || edge.right > innerWidth || edge.top < 0 || edge.bottom > innerHeight) found.push('panel leaves the screen')
+  for (const area of [panel, ...panel.querySelectorAll('*')]) {
+    if (/auto|scroll/.test(getComputedStyle(area).overflowX) && area.scrollWidth > area.clientWidth) {
+      found.push(`${area.className || area.tagName} scrolls sideways`)
+    }
+  }
+  const pen = document.createElement('canvas').getContext('2d')!
+  const targets: { name: string; target: Element }[] = []
+  for (const control of panel.querySelectorAll<HTMLElement>('button, select, input')) {
+    control.scrollIntoView({ block: 'center' })
+    const name = control.getAttribute('aria-label') ?? control.textContent!
+    const target = control.matches('[type=radio]') ? control.closest('label')! : control
+    const box = target.getBoundingClientRect()
+    if (box.width < 44 || box.height < 44) found.push(`${name} is ${box.width} × ${box.height}`)
+    if (box.left < edge.left || box.right > edge.right || box.top < edge.top || box.bottom > edge.bottom) found.push(`${name} is clipped`)
+    if (control.matches('button')) {
+      if (control.scrollWidth > control.clientWidth + 1) found.push(`${name} overflows`)
+      const words = document.createTreeWalker(control, NodeFilter.SHOW_TEXT)
+      while (words.nextNode()) {
+        // A word broken across lines has more than one box.
+        for (const { 0: word, index } of words.currentNode.textContent!.matchAll(/\S+/g)) {
+          const range = document.createRange()
+          range.setStart(words.currentNode, index)
+          range.setEnd(words.currentNode, index + word.length)
+          if (new Set([...range.getClientRects()].map(line => line.top)).size > 1) found.push(`${name} breaks “${word}”`)
+        }
+      }
+    }
+    if (control instanceof HTMLSelectElement) {
+      const style = getComputedStyle(control)
+      pen.font = style.font
+      // 20 px for the arrow.
+      const room = control.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 20
+      const text = control.selectedOptions[0].text
+      if (pen.measureText(text).width > room) found.push(`${name} cuts “${text}” short`)
+    }
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+    if (!hit || !target.contains(hit)) found.push(`${name} is covered`)
+    for (const other of targets) {
+      const rival = other.target.getBoundingClientRect()
+      if (Math.min(box.right, rival.right) - Math.max(box.left, rival.left) > 1 &&
+          Math.min(box.bottom, rival.bottom) - Math.max(box.top, rival.top) > 1) {
+        // Boxes in separate scrollers may cross while out of sight; both must be visible to overlap.
+        const x = rival.left + rival.width / 2, y = rival.top + rival.height / 2
+        const shown = document.elementFromPoint(x, y)
+        if (shown && other.target.contains(shown)) found.push(`${name} overlaps ${other.name}`)
+      }
+    }
+    targets.push({ name, target })
+  }
+  return found
+})
+
 test('a new finish keeps every book in place in the organizer and the room', async ({ page }) => {
   test.setTimeout(webglJourneyTimeout)
   await loadBookcase(page)
@@ -150,26 +207,72 @@ test('the dialog keeps every control whole and in reach on small screens', async
   await expect(dialog(page).getByText(/^Leave at least 30 mm/)).toBeVisible()
   for (const [width, height] of [[320, 568], [390, 844], [844, 390], [1280, 800]]) {
     await page.setViewportSize({ width, height })
-    const problems = await dialog(page).evaluate(modal => {
-      const found: string[] = []
-      const edge = modal.getBoundingClientRect()
-      if (edge.left < 0 || edge.right > innerWidth || edge.top < 0 || edge.bottom > innerHeight) found.push('dialog leaves the screen')
-      for (const area of [modal, modal.querySelector('.customize-body')!]) {
-        if (area.scrollWidth > area.clientWidth) found.push('scrolls sideways')
-      }
-      for (const control of modal.querySelectorAll<HTMLElement>('button, select, input')) {
-        control.scrollIntoView({ block: 'center' })
-        const name = control.getAttribute('aria-label') ?? control.textContent
-        const target = control.matches('[type=radio]') ? control.closest('label')! : control
-        const box = target.getBoundingClientRect()
-        if (box.width < 44 || box.height < 44) found.push(`${name} is ${box.width} × ${box.height}`)
-        if (box.left < edge.left || box.right > edge.right) found.push(`${name} is clipped`)
-        if (control.matches('button') && control.scrollWidth > control.clientWidth + 1) found.push(`${name} overflows`)
-        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
-        if (!hit || !target.contains(hit)) found.push(`${name} is covered`)
-      }
-      return found
-    })
-    expect(problems, `${width} × ${height}`).toEqual([])
+    expect(await layoutProblems(dialog(page)), `${width} × ${height}`).toEqual([])
   }
+})
+
+test('the Arrange panel fits its Customize button on every screen', async ({ page }) => {
+  test.setTimeout(webglJourneyTimeout)
+  await page.goto('/')
+  await explore(page)
+  await button(page, 'Arrange').click()
+  const arrange = page.getByRole('region', { name: 'Arrange bookcases' })
+  await expect(button(arrange, 'Customize bookcase')).toBeVisible()
+  // The longest names the two lists can show.
+  await arrange.getByLabel('X position in metres').fill('1.5')
+  await expect(arrange.getByLabel('Place', { exact: true })).toHaveValue('')
+  for (const [width, height] of [[320, 568], [390, 844], [844, 390], [1280, 800]]) {
+    await page.setViewportSize({ width, height })
+    for (const facing of ['north', 'south', 'east', 'west']) {
+      await arrange.getByLabel('Facing').selectOption(facing)
+      expect(await layoutProblems(arrange), `${width} × ${height}, facing ${facing}`).toEqual([])
+    }
+  }
+})
+
+test('a shelf too low for the book offers no quick position', async ({ page }) => {
+  await loadBookcase(page)
+  await button(page, 'Customize bookcase').click()
+  await dialog(page).getByLabel('Shelf 1 height in millimetres').fill('150')
+  await expect(dialog(page).locator('.status-line').first()).toHaveAttribute('data-status', 'narrow')
+  await button(dialog(page), 'Apply changes').click()
+  await expect(page.getByText('Customized Walnut bookcase. 1 book moved to open space.')).toBeVisible()
+  await page.getByLabel('Book title').fill('Powers')
+  await page.getByLabel('Author').fill('Ursula K. Le Guin')
+  await page.getByRole('checkbox', { name: 'I finished this book' }).check()
+  await button(page, 'Add to library').click()
+  await button(page, 'Place on shelf · Powers').click()
+  await expect(page.getByRole('radio', { name: /^Shelf 2, position/ }).first()).toBeVisible()
+  await expect(page.getByRole('radio', { name: /^Shelf 1, position/ })).toHaveCount(0)
+  await button(page, 'Cancel').click()
+
+  // Once every shelf is too low, the shelf editor opens so the book can lie down.
+  await button(page, 'Customize bookcase').click()
+  for (const shelf of [2, 3]) await dialog(page).getByLabel(`Shelf ${shelf} height in millimetres`).fill('150')
+  await dialog(page).getByRole('radio', { name: /Unshelve displaced books/ }).check()
+  await button(dialog(page), 'Apply changes').click()
+  await button(page, 'Place on shelf · Powers').click()
+  await expect(page.getByRole('radio', { name: /^Shelf \d, position/ })).toHaveCount(0)
+  await page.getByRole('combobox', { name: 'Orientation' }).selectOption('stacked')
+  await button(page, 'Confirm placement').click()
+  await expect(button(page, 'Move · Powers')).toBeVisible()
+})
+
+test('a long list of displaced books scrolls beside the controls with the drawing in view', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await loadBookcase(page)
+  await button(page, 'Customize bookcase').click()
+  await draftSmallerCase(page)
+  const status = dialog(page).getByRole('region', { name: 'What changes' })
+  const summary = status.locator('.status-line').first()
+  await expect(summary).toHaveAttribute('data-status', 'narrow')
+  await expect(summary.locator('.lucide-triangle-alert')).toBeVisible()
+  const figure = await dialog(page).getByRole('group', { name: 'Bookcase preview' }).boundingBox()
+  await button(dialog(page), 'Add divider').scrollIntoViewIfNeeded()
+  const last = status.getByRole('listitem').last()
+  await last.scrollIntoViewIfNeeded()
+  const [item, card, foot] = await Promise.all([last.boundingBox(), status.boundingBox(), dialog(page).locator('.customize-foot').boundingBox()])
+  expect(item!.y + item!.height).toBeLessThanOrEqual(card!.y + card!.height + 1)
+  expect(card!.y + card!.height).toBeLessThanOrEqual(foot!.y)
+  expect(await dialog(page).getByRole('group', { name: 'Bookcase preview' }).boundingBox()).toEqual(figure)
 })

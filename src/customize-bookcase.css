@@ -132,12 +132,20 @@
 .customize-foot [role=alert] { flex-basis: 100%; margin: 0; }
 .customize-foot button { flex: 1; }
 
-/* With room to spare the actions stay below a scrolling body, never over it.
+/* With room to spare the actions stay below the body, and each column scrolls by itself
+   so the drawing stays in view beside the controls and above a long list of books.
    On smaller screens the whole dialog scrolls and they come last. */
 @media (min-width: 760px) and (min-height: 600px) {
   .customize-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
-  .customize-body { overflow: auto; min-height: 0; }
-  .customize-preview { position: sticky; top: 0; }
+  .customize-body { display: flex; flex-direction: column; min-height: 0; }
+  .customize-body > * { flex: none; }
+  .customize-body > .customize-layout { flex: 0 1 auto; min-height: 0; grid-template-rows: minmax(0, 1fr); gap: 20px; }
+  /* The padding leaves room for focus rings and the crown of the drawing. */
+  .customize-preview, .customize-controls { max-height: 100%; overflow: auto; margin: -6px; padding: 6px; }
+  .customize-preview { display: flex; flex-direction: column; }
+  .customize-preview > * { flex: none; }
+  .customize-status:has(.displaced-list) { flex: 0 1 auto; min-height: 200px; overflow: auto; }
+  .customize-status:focus-visible { outline-offset: -3px; }
   .customize-foot { flex: none; justify-content: flex-end; }
   .customize-foot button { flex: 0 1 200px; }
 }

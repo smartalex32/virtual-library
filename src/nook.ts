@@ -321,13 +321,16 @@ export function gapLabel(gap: Pick<ReservedGap, 'offset' | 'width'>): string {
   return `${gap.offset}–${gap.offset + gap.width} mm`
 }
 
+/** Whether an upright copy of this size could be placed at a quick position. */
 export function hasOpenQuickSlot(
   placements: DisplayPlacement[],
   protection: ShelfProtection | undefined,
   position: Position,
   config: BookcaseConfig = defaultBookcaseConfig,
+  dimensions: Dimensions = defaultDimensions,
 ): boolean {
-  return caseShelves(config).some(row => row.some(p => p.shelf === position.shelf && p.offset === position.offset)) &&
+  return takesUpright(config, position.shelf, dimensions) &&
+    caseShelves(config).some(row => row.some(p => p.shelf === position.shelf && p.offset === position.offset)) &&
     !isShelfLocked(protection, position.shelf) &&
     !occupant(placements, position) &&
     !gapAt(protection, position)

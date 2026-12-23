@@ -249,13 +249,16 @@ export function CustomizeBookcaseDialog({ library, history, caseId: initialCaseI
     }
   }
 
-  const status = invalid || preview.problem ? 'blocked' : preview.unchanged ? undefined : preview.warning ? 'narrow' : 'valid'
+  const releases = droppedLocks.length > 0 || droppedGaps.length > 0
+  const status = invalid || preview.problem ? 'blocked' : preview.unchanged ? undefined
+    : preview.warning || displaced.length || releases ? 'narrow' : 'valid'
   const Icon = status && { blocked: Ban, narrow: AlertTriangle, valid: Check }[status]
   const summary = invalid ?? preview.problem ?? (preview.unchanged
     ? `${held ? `${countBooks(held)} in ${held === 1 ? 'its saved place' : 'their saved places'}. ` : ''}Change anything to preview it.`
     : preview.materialOnly ? `Only the finish changes. ${held ? `All ${countBooks(held)} keep their exact places.` : 'No book is touched.'}`
     : displaced.length ? `${countBooks(displaced.length)} no longer ${displaced.length === 1 ? 'fits' : 'fit'}. ${countBooks(preview.preserved.length)} ${preview.preserved.length === 1 ? 'keeps its' : 'keep their'} exact ${preview.preserved.length === 1 ? 'place' : 'places'}.`
-    : held ? `Every book keeps its exact place.` : 'This bookcase is empty, so nothing moves.')
+    : (held ? 'Every book keeps its exact place' : 'This bookcase is empty, so nothing moves') +
+      (releases ? ', but some shelf protection is removed.' : '.'))
 
   return <dialog ref={dialog} className="history customize-dialog" aria-labelledby={group + 'title'}
     onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation() }}
@@ -276,7 +279,8 @@ export function CustomizeBookcaseDialog({ library, history, caseId: initialCaseI
             </select>
           </label>}
           <Schematic preview={preview} config={shown} caseId={caseId} books={books} />
-          <section className="customize-status" aria-label="What changes">
+          {/* Focusable so the keyboard can scroll it. */}
+          <section className="customize-status" aria-label="What changes" tabIndex={displaced.length ? 0 : undefined}>
             <div aria-live="polite" aria-atomic="true">
               <p className="status-line" data-status={status}>{Icon && <Icon size={17} aria-hidden />}<span>{summary}</span></p>
               {!invalid && !preview.problem && preview.warning && !preview.unchanged &&

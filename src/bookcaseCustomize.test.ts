@@ -6,12 +6,12 @@ import {
   turnBookcase, validateRoomBookcases,
 } from './bookcases'
 import {
-  addCompletedBook, caseConfig, exportCatalog, openLibrary, placeBook, reserveGap, restoreCatalog, saveShelfGroup,
-  setBookLocked, setShelfLocked, ShelfHistory, type GuestLibrary,
+  addCompletedBook, assignCollectionDestination, caseConfig, createManualCollection, exportCatalog, openLibrary, placeBook, reserveGap, restoreCatalog, saveShelfGroup,
+  setBookLocked, setShelfLocked, setShelfPlacementRule, ShelfHistory, type GuestLibrary,
 } from './catalog'
 import { previewArrivals } from './destinations'
 import {
-  caseShelves, casePlacements, PlacementConflict, planReservedGap, previewCompact, previewGroupMove,
+  caseShelves, casePlacements, defaultDimensions, hasOpenQuickSlot, PlacementConflict, planReservedGap, previewCompact, previewGroupMove,
   previewMove, previewResize, shelfRow, suggestAlternatives, validateArrangement, type Placement,
 } from './nook'
 import { previewOrganization } from './organize'
@@ -281,6 +281,22 @@ test('shelves of different heights take only the books that fit them', () => {
   expect(() => previewMove([], 'x', { shelf: 3, offset: 0 }, undefined, undefined, undefined, config)).toThrow(PlacementConflict)
 })
 
+test('quick positions appear only where the book can stand upright', () => {
+  const open = (config: BookcaseConfig, dimensions = defaultDimensions) => caseShelves(config)
+    .map(row => row.filter(position => hasOpenQuickSlot([], undefined, position, config, dimensions)).length)
+  expect(open(defaultBookcaseConfig)).toEqual([10, 10, 10])
+  expect(open(built({ shelfHeights: [150, 220, 219] }))).toEqual([0, 10, 0])
+  expect(open(built({ shelfHeights: [150, 220] }), { ...defaultDimensions, height: 150 })).toEqual([10, 10])
+  expect(open(built({ depth: 120 }))).toEqual([10, 10, 10])
+
+  // With no quick position left at all, the nook opens the shelf editor, where a book can lie down.
+  const short = built({ shelfHeights: [150, 150] })
+  expect(open(short)).toEqual([0, 0])
+  expect(open(built({ depth: 110 }))).toEqual([0, 0, 0])
+  expect(previewMove([], 'new', { shelf: 1, offset: 0, orientation: 'stacked' }, undefined, undefined, undefined, short))
+    .toMatchObject([{ orientation: 'stacked' }])
+})
+
 test('saved edits, arrivals and organizing follow the customized case', async () => {
   const history = new ShelfHistory()
   const books = []
@@ -360,6 +376,62 @@ test('customized bookcases travel as version 25 and are refused in older or dama
   await restoreCatalog(file)
   expect(byId(await openLibrary())).toEqual(byId(saved))
   expect(moved.bookcases).toHaveLength(1)
+})
+
+test('rules and saved layouts made for a customized bookcase still need version 25 once it is reset', async () => {
+  const refusedBefore25 = async () => {
+    const file = await exportCatalog()
+    const data = JSON.parse(file)
+    expect(data.library.bookcases).toBeUndefined()
+    expect(data.version).toBe(25)
+    await expect(verifyCatalog(JSON.stringify({ ...data, version: 24 }))).rejects.toThrow('Unsupported bookcase customization.')
+    await verifyCatalog(file)
+  }
+  const history = new ShelfHistory()
+  const book = await add('Tehanu')
+  const four = await history.customizeBookcase(await openLibrary(), main, built({ shelfHeights: [225, 225, 225, 225] }))
+  await setShelfPlacementRule(4, { order: 'title' })
+  await history.customizeBookcase(four, main, defaultBookcaseConfig)
+  await refusedBefore25()
+
+  await setShelfPlacementRule(4, null)
+  const { collections } = await createManualCollection('Earthsea', [book.id])
+  await assignCollectionDestination(collections![0].id, { scope: 'shelf', shelf: 4 })
+  await refusedBefore25()
+  await assignCollectionDestination(collections![0].id, { scope: 'shelf', shelf: 3 })
+  expect(JSON.parse(await exportCatalog()).version).toBe(20)
+  await assignCollectionDestination(collections![0].id, null)
+
+  // Organizing saves the layout it replaces, here with a book past 300 mm.
+  const wide = await history.customizeBookcase(await openLibrary(), main, built({ width: 330 }))
+  await placeBook(book.id, { shelf: 1, offset: 300 })
+  const placed = await openLibrary()
+  const organized = await history.confirmOrganization(placed, previewOrganization(placed))
+  expect(wide.layoutSnapshots).toBeUndefined()
+  expect(at({ ...placed, placements: organized.layoutSnapshots![0].placements }, book.id).offset).toBe(300)
+  await history.customizeBookcase(organized, main, defaultBookcaseConfig)
+  await refusedBefore25()
+
+  // Every other way a saved layout can exceed the original case.
+  const { layoutSnapshots, ...library } = await openLibrary()
+  const saved = layoutSnapshots![0]
+  const versionWith = async (change: Partial<typeof saved>) => JSON.parse(await encodeCatalog({
+    ...library, layoutSnapshots: [{ ...saved, placements: [copy(book.id, 1, 0)], ...change }],
+  })).version
+  const size = (dimensions: object) => ({
+    placements: [copy(book.id, 1, 0, { dimensions: { ...defaultDimensions, ...dimensions } })],
+  })
+  expect(await versionWith({})).toBe(19)
+  expect(await versionWith(size({ height: 225, depth: 210 }))).toBe(21)
+  for (const change of [
+    { placements: [copy(book.id, 4, 0)] }, size({ height: 226 }), size({ depth: 211 }),
+    { placements: ['a', 'b'].map((id, i) => copy(id, 1, 0, {
+      orientation: 'stacked', dimensions: { ...defaultDimensions, thickness: 113 }, ...(i ? { elevation: 113 } : {}),
+    })) },
+    { protection: { lockedShelves: [4], reservedGaps: [] } },
+    { protection: { lockedShelves: [], reservedGaps: [{ id: 'g', shelf: 4, offset: 0, width: 30 }] } },
+    { protection: { lockedShelves: [], reservedGaps: [{ id: 'g', shelf: 1, offset: 280, width: 30 }] } },
+  ]) expect(await versionWith(change)).toBe(25)
 })
 
 test('a bookend stands clear of dividers and case sides', () => {
