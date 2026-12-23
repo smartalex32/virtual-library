@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import { BindingDialog } from './BindingDialog'
 import { recordedDimensionsFor, resolveBinding } from './binding'
 import type { CompletedBook, DisplayAction, GuestLibrary, ShelfHistory } from './catalog'
+import { EnrichEditionDialog } from './EnrichEditionDialog'
 import { Credit, OmnibusEditor } from './OmnibusEditor'
 import { completedEditions, volumes } from './display'
 import { defaultDimensions, locationName, PlacementConflict, sameDimensions } from './nook'
@@ -21,7 +22,9 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
   const omnibus = book.display?.omnibus
   const [confirm, setConfirm] = useState<DisplayAction>()
   const [bindingVolume, setBindingVolume] = useState<{ volumeBookId: string; edition?: Edition }>()
+  const [enrichVolume, setEnrichVolume] = useState<{ volumeBookId: string; edition?: Edition }>()
   const bindingTrigger = useRef<HTMLButtonElement | null>(null)
+  const enrichTrigger = useRef<HTMLButtonElement | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -37,10 +40,10 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
   }, [])
 
   useLayoutEffect(() => {
-    if (bindingVolume) return
+    if (bindingVolume || enrichVolume) return
     heading.current?.focus({ preventScroll: true })
     dialog.current!.scrollTop = 0
-  }, [book, confirm, editing, error, bindingVolume])
+  }, [book, confirm, editing, error, bindingVolume, enrichVolume])
 
   async function save(action: DisplayAction) {
     if (busy) return
@@ -152,6 +155,10 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
                 bindingTrigger.current = event.currentTarget
                 setBindingVolume({ volumeBookId: volume.id, edition })
               }}>Personalize binding</button>
+              <button className="secondary" disabled={busy} onClick={event => {
+                enrichTrigger.current = event.currentTarget
+                setEnrichVolume({ volumeBookId: volume.id, edition })
+              }}>Enrich edition</button>
               {position && <button className="secondary" disabled={busy}
                 onClick={() => save({ type: 'unshelve', bookId: volume.id })}>Unshelve</button>}
               {extra && <button className="secondary" disabled={busy}
@@ -178,6 +185,22 @@ export function DisplayOptions({ library, book, history, onSaved, exit }: {
         exit={() => {
           setBindingVolume(undefined)
           requestAnimationFrame(() => bindingTrigger.current?.focus())
+        }}
+      />
+    )}
+    {enrichVolume && (
+      <EnrichEditionDialog
+        library={library}
+        work={book}
+        volumeBookId={enrichVolume.volumeBookId}
+        edition={enrichVolume.edition}
+        onSaved={saved => {
+          onSaved(saved)
+          setNotice('Edition details updated.')
+        }}
+        exit={() => {
+          setEnrichVolume(undefined)
+          requestAnimationFrame(() => enrichTrigger.current?.focus())
         }}
       />
     )}

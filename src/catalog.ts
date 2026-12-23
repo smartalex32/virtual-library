@@ -27,6 +27,9 @@ import {
   volumeBindingKey, type BindingCustomization, type BookBindings,
 } from './binding'
 import {
+  normalizeIsbn, type EditionEnrichment, type EnrichmentFieldKey, type EnrichmentMatch,
+} from './enrichment'
+import {
   emptyProtection, filterProtection, isShelved, isShelfLocked, isValidDimensions, normalizeGroups,
   normalizeProtection, occupiedHeight, PlacementConflict, planPlacement, planReservedGap, planShelfGroup,
   previewCompact, previewDesk, previewGroupMove, previewMove, previewResize, sameGroups, sameProtection,
@@ -936,10 +939,186 @@ export async function saveVolumeBinding(
       }
       entry.recordedDimensions = { ...update.recordedDimensions }
     }
-    if (entry.binding || entry.recordedDimensions) nextBindings[key] = entry
+    if (entry.binding || entry.recordedDimensions || entry.enrichment) nextBindings[key] = entry
     else delete nextBindings[key]
     const { bindings: _prev, ...rest } = book
     return Object.keys(nextBindings).length ? { ...rest, bindings: nextBindings } : rest
+  })
+}
+
+export async function applyEditionEnrichment(
+  workId: string,
+  volumeBookId: string,
+  input: {
+    match: EnrichmentMatch
+    selectedFields: EnrichmentFieldKey[]
+    editionId?: string
+    enrichedAt?: string
+  },
+): Promise<GuestLibrary> {
+  const selected = [...new Set(input.selectedFields)]
+  if (!selected.length) {
+    throw new ReadingError('Select at least one edition field or cover artwork to apply.')
+  }
+  const selectedSet = new Set(selected)
+  let coverBlob: Blob | undefined
+  if (selectedSet.has('coverImage')) {
+    if (input.match.cover.permission !== 'permitted' || !input.match.cover.blob) {
+      throw new ReadingError('Provider cover artwork is unavailable or restricted for this match.')
+    }
+    coverBlob = new Blob([await input.match.cover.blob.arrayBuffer()], { type: input.match.cover.blob.type })
+    await checkOriginal(coverBlob)
+  }
+
+  return editBook(workId, book => {
+    if (!book.completed) throw new ReadingError('Confirm your first completion before enriching this edition.')
+    const volume = volumes(book).find(v => v.book.id === volumeBookId)
+    if (!volume) throw new ReadingError('This copy is unavailable. Reload your library.')
+
+    const isPrimaryEditable = volumeBookId === workId && !book.display?.omnibus?.split
+    const next: CompletedBook = { ...book }
+    const applied: EnrichmentFieldKey[] = []
+
+    if (selectedSet.has('title')) {
+      if (!isPrimaryEditable) throw new ReadingError('Title can only be enriched for the whole work.')
+      const title = input.match.title.trim()
+      if (!title) throw new ReadingError('Matched title cannot be empty.')
+      next.title = title
+      applied.push('title')
+    }
+    if (selectedSet.has('author')) {
+      if (!isPrimaryEditable) throw new ReadingError('Author can only be enriched for the whole work.')
+      const author = input.match.author.trim()
+      if (!author) throw new ReadingError('Matched author cannot be empty.')
+      next.author = author
+      applied.push('author')
+    }
+    if (selectedSet.has('genre')) {
+      if (!isPrimaryEditable || !input.match.genre?.trim()) {
+        throw new ReadingError('Matched genre is unavailable for this copy.')
+      }
+      next.genre = input.match.genre.trim()
+      applied.push('genre')
+    }
+    if (selectedSet.has('series')) {
+      if (!isPrimaryEditable || !input.match.series?.trim()) {
+        throw new ReadingError('Matched series is unavailable for this copy.')
+      }
+      next.series = input.match.series.trim()
+      applied.push('series')
+    }
+    if (selectedSet.has('editionName')) {
+      const proposedName = input.match.editionName?.trim()
+      if (!proposedName) throw new ReadingError('Matched edition name is unavailable.')
+      const history = structuredClone(historyOf(book))
+      const targetId = input.editionId ?? volume.edition?.id
+      const existingTarget = targetId ? history.editions.find(e => e.id === targetId) : undefined
+      if (existingTarget) {
+        existingTarget.name = proposedName
+      } else {
+        const format = input.match.format ?? 'Print'
+        const sameEdition = history.editions.find(e => e.format === format && e.name === proposedName)
+        let attachId = sameEdition?.id
+        if (!attachId) {
+          const created: Edition = { id: crypto.randomUUID(), format, name: proposedName }
+          history.editions.push(created)
+          attachId = created.id
+        }
+        let attached = false
+        for (const read of history.reads) {
+          if (!read.editionIds.length) {
+            read.editionIds = [attachId]
+            attached = true
+          }
+        }
+        if (!attached && history.reads[0] && !history.reads[0].editionIds.includes(attachId)) {
+          history.reads[0].editionIds = [...history.reads[0].editionIds, attachId]
+        }
+      }
+      validateHistory(history)
+      next.readingHistory = history
+      applied.push('editionName')
+    }
+
+    const key = volumeBindingKey(workId, volumeBookId)
+    const nextBindings: BookBindings = { ...(book.bindings ?? {}) }
+    const entry = { ...(nextBindings[key] ?? {}) }
+
+    if (selectedSet.has('recordedDimensions')) {
+      if (!input.match.dimensions || !isValidDimensions(input.match.dimensions)) {
+        throw new ReadingError('Enter valid whole-millimetre dimensions.')
+      }
+      entry.recordedDimensions = { ...input.match.dimensions }
+      applied.push('recordedDimensions')
+    }
+
+    if (coverBlob) {
+      const draftBinding: BindingCustomization = {
+        ...(entry.binding ?? {}),
+        coverImage: coverBlob,
+        ...(input.match.cover.squareArt !== undefined ? { frameSquareArt: input.match.cover.squareArt } : {}),
+      }
+      const normalized = normalizeBindingCustomization(volumeBookId, draftBinding)
+      if (normalized) entry.binding = normalized
+      applied.push('coverImage')
+    }
+
+    const prev = entry.enrichment
+    let nextIsbn = prev?.isbn
+    if (selectedSet.has('isbn')) {
+      const parsedIsbn = normalizeIsbn(input.match.isbn)
+      if (!parsedIsbn) throw new ReadingError('Matched ISBN is invalid or unavailable.')
+      nextIsbn = parsedIsbn
+      applied.push('isbn')
+    }
+    let nextPublisher = prev?.publisher
+    if (selectedSet.has('publisher')) {
+      const publisher = input.match.publisher?.trim()
+      if (!publisher) throw new ReadingError('Matched publisher is unavailable.')
+      nextPublisher = publisher
+      applied.push('publisher')
+    }
+    let nextPublishYear = prev?.publishYear
+    if (selectedSet.has('publishYear')) {
+      if (input.match.publishYear === undefined) throw new ReadingError('Matched publish year is unavailable.')
+      nextPublishYear = input.match.publishYear
+      applied.push('publishYear')
+    }
+    let nextPages = prev?.pages
+    if (selectedSet.has('pages')) {
+      if (input.match.pages === undefined) throw new ReadingError('Matched page count is unavailable.')
+      nextPages = input.match.pages
+      applied.push('pages')
+    }
+
+    const artworkStatus: EditionEnrichment['artworkStatus'] = coverBlob
+      ? 'applied'
+      : input.match.cover.permission === 'restricted'
+        ? 'restricted'
+        : input.match.cover.permission === 'missing'
+          ? 'missing'
+          : entry.binding?.coverImage
+            ? 'kept-reader'
+            : 'unchanged'
+
+    entry.enrichment = {
+      provider: input.match.source.trim(),
+      recordId: input.match.id.trim(),
+      ...(input.match.sourceUrl ? { sourceUrl: input.match.sourceUrl } : {}),
+      matchedTitle: input.match.title.trim(),
+      matchedAuthor: input.match.author.trim(),
+      enrichedAt: input.enrichedAt ?? new Date().toISOString(),
+      ...(nextIsbn ? { isbn: nextIsbn } : {}),
+      ...(nextPublisher ? { publisher: nextPublisher } : {}),
+      ...(nextPublishYear !== undefined ? { publishYear: nextPublishYear } : {}),
+      ...(nextPages !== undefined ? { pages: nextPages } : {}),
+      appliedFields: applied,
+      artworkStatus,
+    }
+    nextBindings[key] = entry
+    next.bindings = nextBindings
+    validateBookBindings(next)
+    return next
   })
 }
 

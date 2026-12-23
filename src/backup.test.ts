@@ -2,7 +2,7 @@ import { encodeCatalog, verifyCatalog } from './backup'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
-  addCompletedBook, assignCollectionDestination, createManualCollection, createSmartCollection,
+  addCompletedBook, applyEditionEnrichment, assignCollectionDestination, createManualCollection, createSmartCollection,
   exportCatalog, openLibrary, placeBook, planBook, removeWorkFromCollection, reserveGap,
   resolveDestinationReview, restoreCatalog, saveShelfGroup, saveVolumeBinding, setBookLocked,
   setBookcasePlacementRule, setShelfLocked, setShelfPlacementRule, ShelfHistory, type GuestLibrary,
@@ -407,6 +407,57 @@ test('version 21 export and restore preserve personalized bindings, artwork blob
   ]
   for (const invalid of [
     JSON.stringify({ ...JSON.parse(exported), version: 20 }),
+    ...await Promise.all(invalidEdits.map(edit => rewrite(exported, edit))),
+  ]) {
+    await expect(restoreCatalog(invalid)).rejects.toThrow()
+    expect(await openLibrary()).toEqual({ books: [], placements: [] })
+  }
+})
+
+test('version 22 export and restore preserve edition enrichment metadata while rejecting older versions or invalid enrichment payloads', async () => {
+  const base = await example()
+  expect(JSON.parse(await exportCatalog()).version).toBeLessThan(22)
+
+  const targetId = base.placements.find(p => p.orientation !== 'flat')!.bookId
+  const targetIndex = base.books.findIndex(b => b.id === targetId)
+  const lib = await applyEditionEnrichment(targetId, targetId, {
+    match: {
+      id: 'OL7353617M',
+      source: 'Open Library',
+      sourceHost: 'openlibrary.org',
+      sourceUrl: 'https://openlibrary.org/books/OL7353617M',
+      title: 'Dune',
+      author: 'Frank Herbert',
+      isbn: '9780441172719',
+      publisher: 'Ace Books',
+      publishYear: 1965,
+      pages: 688,
+      dimensions: { thickness: 41, height: 235, depth: 160 },
+      cover: { permission: 'missing', attribution: 'Open Library' },
+    },
+    selectedFields: ['isbn', 'publisher', 'publishYear', 'pages', 'recordedDimensions'],
+    enrichedAt: '2026-12-15T12:00:00.000Z',
+  })
+
+  const exported = await exportCatalog()
+  expect(JSON.parse(exported).version).toBe(22)
+
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  const restored = await restoreCatalog(exported)
+  expect(restored.placements).toEqual(lib.placements)
+  expect(restored.books.find(b => b.id === targetId)?.bindings?.primary?.enrichment).toEqual(
+    lib.books.find(b => b.id === targetId)?.bindings?.primary?.enrichment,
+  )
+  expect(await openLibrary()).toEqual(restored)
+
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  const invalidEdits: ((data: GuestLibrary) => void)[] = [
+    data => { data.books[targetIndex].bindings!.primary.enrichment!.isbn = 'bad' },
+    data => { data.books[targetIndex].bindings!.primary.enrichment!.appliedFields = [] },
+    data => { (data.books[targetIndex].bindings!.primary.enrichment as Record<string, unknown>).artworkStatus = 'bogus' },
+  ]
+  for (const invalid of [
+    JSON.stringify({ ...JSON.parse(exported), version: 21 }),
     ...await Promise.all(invalidEdits.map(edit => rewrite(exported, edit))),
   ]) {
     await expect(restoreCatalog(invalid)).rejects.toThrow()
